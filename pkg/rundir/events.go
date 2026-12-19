@@ -33,6 +33,9 @@ const (
 	EventJobLaunch = "job_launch"
 	// EventJobAbandoned records that a resume dropped a job whose launch was not finished.
 	EventJobAbandoned = "job_abandoned"
+	// EventTimeoutOverruled records that a recorded timeout was dropped: the job's exit file
+	// says it ended before the deadline (design.md §5).
+	EventTimeoutOverruled = "timeout_overruled"
 )
 
 // Event is one line of events.jsonl: a flat JSON object with the common keys time, type, step

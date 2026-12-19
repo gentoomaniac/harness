@@ -6,6 +6,7 @@
 #   fakerun.sh full [SECONDS [RESULT [sameid]]]   RESULT: done (default), failed, stale
 #
 # State lives in ./fakerun.state (id=, phase=): tests seed it to set up the state before a run.
+# Every `full` appends its id to ./fakerun.starts.
 state=fakerun.state
 
 load() {
@@ -45,6 +46,7 @@ full)
 	if [ "$4" != sameid ]; then id=run-$$; fi
 	phase=running
 	save
+	echo "$id" >> fakerun.starts # one line per job that really started: tests count them
 	echo "run $id started"
 	sleep "$seconds"
 	phase=$result

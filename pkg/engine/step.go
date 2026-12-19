@@ -65,6 +65,9 @@ func (e *Engine) runStep(ctx context.Context, step runsheet.Step) (*Outcome, err
 	if reattach != nil && reattach.StepID != step.ID {
 		reattach = nil
 	}
+	if reattach, err = e.reconcileJob(reattach); err != nil {
+		return nil, err
+	}
 	for {
 		attempt, err := e.beginAttempt(step.ID, reattach)
 		if err != nil {
@@ -112,6 +115,8 @@ func (e *Engine) execute(ctx context.Context, step runsheet.Step, attempt int, r
 	switch step.Kind {
 	case runsheet.KindCommand:
 		return e.runCommandStep(ctx, step, attempt)
+	case runsheet.KindLongCommand:
+		return e.runLongCommandStep(ctx, step, attempt, reattach)
 	case runsheet.KindEdit:
 		return e.runEditStep(ctx, step, attempt)
 	case runsheet.KindCommit:

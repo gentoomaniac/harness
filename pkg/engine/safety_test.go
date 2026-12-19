@@ -35,6 +35,32 @@ steps:
 	}
 }
 
+func TestLongCommandExpectSeesTheWholeLogNotOnlyTheTail(t *testing.T) {
+	ws := newWorkspace(t)
+	ws.bigLog()
+	ws.cfg.Commands.Allow = append(ws.cfg.Commands.Allow, []string{"./status.sh"})
+	script := ws.write("status.sh", "#!/bin/sh\necho DONE\n")
+	if err := os.Chmod(script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	engine, _ := ws.engine(`
+name: big
+steps:
+  - id: big
+    kind: long_command
+    command: cat big.txt
+    status: ./status.sh
+    done: '^DONE$'
+    expect: {not_contains: '^FAIL early'}
+    poll: 50ms
+    settle: 200ms
+    timeout: 30s
+`)
+	if outcome := mustRun(t, engine); outcome.Reason != "expect_failed" {
+		t.Fatalf("outcome = %+v: a forbidden line before the tail passed", outcome)
+	}
+}
+
 func TestExpectFilesGoThroughPathguard(t *testing.T) {
 	ws := newWorkspace(t)
 	ws.write("secret/key.txt", "token\n")
@@ -52,6 +78,84 @@ func TestExpectFilesGoThroughPathguard(t *testing.T) {
 
 // A status that cannot be read says nothing: not an empty baseline before the start, not a
 // verdict after it.
+func (w *workspace) addFlakyStatus(script string) {
+	w.t.Helper()
+	w.cfg.Commands.Allow = append(w.cfg.Commands.Allow, []string{"./status.sh"})
+	path := w.write("status.sh", script)
+	if err := os.Chmod(path, 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// unreadable makes the status output incomplete: a process outside the group keeps the pipe open.
+const unreadable = "setsid sleep 4 &\nsleep 0.3\n" // the sleep lets setsid move out of the group first
+
+func statusSheet(command string) string {
+	return `
+name: status
+steps:
+  - id: job
+    kind: long_command
+    command: ` + command + `
+    status: ./status.sh
+    status_id: '^STATUS run=(\S+)'
+    fresh: true
+    done: '^STATUS run=new done$'
+    fail: ['^STATUS FAIL']
+    poll: 100ms
+    settle: 300ms
+    timeout: 30s
+`
+}
+
+func TestUnreliableStatusBeforeTheStartFailsTheStep(t *testing.T) {
+	ws := newWorkspace(t)
+	ws.addFlakyStatus("#!/bin/sh\n" + unreadable + "echo 'STATUS run=old done'\n")
+	engine, run := ws.engine(statusSheet("./fakerun.sh full 0.2"))
+	outcome := mustRun(t, engine)
+	if outcome.Reason != "status_unreliable" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if countType(eventTypes(t, run), "job_launch") != 0 || ws.starts() != 0 {
+		t.Error("the job was started with a baseline that could not be read")
+	}
+}
+
+func TestUnreliableStatusAfterTheStartIsIgnored(t *testing.T) {
+	ws := newWorkspace(t)
+	// 1st call (the baseline) is fine, the 2nd cannot be read and says FAIL, the 3rd and later say done.
+	ws.addFlakyStatus(`#!/bin/sh
+n=$(cat calls 2>/dev/null || echo 0)
+n=$((n + 1))
+echo $n > calls
+case $n in
+1) echo 'STATUS run=old running' ;;
+2) setsid sleep 4 &
+   sleep 0.3
+   echo 'STATUS FAIL from an unreadable status' ;;
+*) echo 'STATUS run=new done' ;;
+esac
+`)
+	engine, run := ws.engine(statusSheet("./fakerun.sh full 0.3"))
+	outcome := mustRun(t, engine)
+	if outcome.Status != rundir.StatusDone {
+		t.Fatalf("outcome = %+v: an unreadable status counted as a verdict", outcome)
+	}
+	events, err := run.ReadEvents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreliable := 0
+	for _, event := range events {
+		if _, ok := event["unreliable"]; ok && event["type"] == "job_status" {
+			unreliable++
+		}
+	}
+	if unreliable == 0 {
+		t.Error("no job_status event records the unreliable status")
+	}
+}
+
 func TestResumeUsesTheStoredVariablesAndRefusesOthers(t *testing.T) {
 	ws := newWorkspace(t)
 	sheet := `
@@ -108,6 +212,27 @@ func rewriteState(t *testing.T, run *rundir.Run, change func(*rundir.State)) {
 
 // All steps passed and the crash came before run_end: the resume must end the run as done
 // without running anything again.
+func TestResumeAfterTheLastStepFinishesWithoutRerunning(t *testing.T) {
+	ws := newWorkspace(t)
+	sheet := "name: one\nsteps:\n  - id: a\n    kind: command\n    command: ./fakerun.sh full 0\n"
+	engine, run := ws.engine(sheet)
+	mustRun(t, engine)
+	rewriteState(t, run, func(s *rundir.State) {
+		s.Status, s.EndedAt = rundir.StatusRunning, nil
+		s.Step, s.StepID = 1, ""
+	})
+	outcome, err := ws.engineOn(run, sheet).Resume(context.Background())
+	if err != nil || outcome.Status != rundir.StatusDone {
+		t.Fatalf("Resume = %+v, %v", outcome, err)
+	}
+	if got := ws.starts(); got != 1 {
+		t.Errorf("the command ran %d times in total, want 1", got)
+	}
+	if got := countType(eventTypes(t, run), "run_end"); got != 2 {
+		t.Errorf("run_end events = %d", got)
+	}
+}
+
 func TestResumeAtTheStartRunsEverything(t *testing.T) {
 	ws := newWorkspace(t)
 	engine, run := ws.engine(twoSteps)

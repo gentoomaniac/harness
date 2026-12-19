@@ -120,7 +120,8 @@ type Engine struct {
 type testHooks struct {
 	// afterLaunchStage is called after each stage of the job launch handshake: "launching" (the
 	// launch is in the state), "started" (the wrapper runs, its PID is not saved), "recorded"
-	// (the PID is saved) and "released" (the go file exists).
+	// (the PID is saved), "releasing" (the state says the release is under way, the go file does
+	// not exist yet) "released" (the go file exists, the state does not say `running` yet) and "running" (the state says so).
 	afterLaunchStage func(stage string) error
 	// beforeAbortSignal is called after an abort verdict is saved and before the wrapper is
 	// signalled.
@@ -132,7 +133,7 @@ type testHooks struct {
 func New(opts Options) (*Engine, error) {
 	for _, step := range opts.Sheet.Steps {
 		switch step.Kind {
-		case runsheet.KindCommand, runsheet.KindEdit, runsheet.KindCommit:
+		case runsheet.KindCommand, runsheet.KindLongCommand, runsheet.KindEdit, runsheet.KindCommit:
 		default:
 			return nil, fmt.Errorf("step %s: kind %s is not supported yet", step.ID, step.Kind)
 		}
