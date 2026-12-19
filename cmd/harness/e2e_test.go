@@ -295,21 +295,18 @@ func TestRunRefusesBadInputWithExitOne(t *testing.T) {
 	}
 }
 
-func TestRunWithAModelStepFailsClearlyAndLeavesNoRunFolder(t *testing.T) {
+func TestRunWithAnUnsupportedStepFailsClearlyAndLeavesNoRunFolder(t *testing.T) {
 	p := newProject(t)
-	p.write("sheet.yaml", `name: model
+	p.write("sheet.yaml", `name: unsupported
 steps:
   - id: ask
-    kind: edit_from_words
-    instruction: change the greeting
-    files: [greeting.txt]
-    verify: {command: "true"}
+    kind: report
 `, 0o644)
 	_, stderr, code := p.harness("run", "sheet.yaml")
 	if code != 1 {
 		t.Errorf("exit %d", code)
 	}
-	wantContains(t, "stderr", stderr, "kind edit_from_words is not supported yet")
+	wantContains(t, "stderr", stderr, "kind report is not supported yet")
 	entries, _ := os.ReadDir(filepath.Join(p.dir, "harness", "runs"))
 	if len(entries) > 0 {
 		t.Errorf("run folders left: %v", entries)

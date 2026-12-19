@@ -147,6 +147,10 @@ func New(opts Options) (*Engine, error) {
 	for _, step := range opts.Sheet.Steps {
 		switch step.Kind {
 		case runsheet.KindCommand, runsheet.KindLongCommand, runsheet.KindEdit, runsheet.KindCommit:
+		case runsheet.KindEditFromWords:
+			if opts.Model == nil {
+				return nil, fmt.Errorf("step %s: kind %s needs a model, and none is configured", step.ID, step.Kind)
+			}
 		default:
 			return nil, fmt.Errorf("step %s: kind %s is not supported yet", step.ID, step.Kind)
 		}

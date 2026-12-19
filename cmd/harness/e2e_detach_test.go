@@ -53,10 +53,7 @@ func TestDetachRefusesABadSheetWithoutLeavingARunFolder(t *testing.T) {
 	p.write("sheet.yaml", `name: model
 steps:
   - id: ask
-    kind: edit_from_words
-    instruction: change the greeting
-    files: [greeting.txt]
-    verify: {command: "true"}
+    kind: report
 `, 0o644)
 	_, stderr, code := p.harness("run", "sheet.yaml", "--detach")
 	if code != 1 {

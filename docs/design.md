@@ -567,6 +567,15 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   reachable, not found) makes the triage fail, which the engine already turns into an
   escalation with `triage failed: <error>` in the incident: a run whose model is down ends
   at the first failed step, not at the start.
+- **`edit_from_words`** (`editfromwords.go`): one agent call with `read_excerpt` and `edit` on
+  the files the step names (and no others), the instruction and the anchor in the task text.
+  The model's answer is never the result: after a `done` the step's `verify` runs and decides.
+  Fails with `edit_failed` when the model answers `escalate`/`retry`, when it says `done` and
+  made no edit while the step has no `verify`, or when the call could not be made (model down);
+  with `no_finish_step` or `invalid_answer` when the nudges ran out, with `limit` for the tool
+  round cap. A failed step then goes through retries, triage and `on_fail` like any other; edits
+  already made stay in the files (the next attempt, a person or a `known_fixes` entry takes it
+  from there). A sheet with such a step and no model is refused by `engine.New`.
 
 ## 7. Safety (R5, R15)
 

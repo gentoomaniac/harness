@@ -120,6 +120,8 @@ func (e *Engine) execute(ctx context.Context, step runsheet.Step, attempt int, r
 		return e.runLongCommandStep(ctx, step, attempt, reattach)
 	case runsheet.KindEdit:
 		return e.runEditStep(ctx, step, attempt)
+	case runsheet.KindEditFromWords:
+		return e.runEditFromWordsStep(ctx, step, attempt)
 	case runsheet.KindCommit:
 		return e.runCommitStep(ctx, step, attempt)
 	}

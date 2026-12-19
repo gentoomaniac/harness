@@ -40,6 +40,13 @@ func (e *Engine) Plan() ([]PlannedAction, error) {
 			if resolved.Verify != nil {
 				action.Actions = append(action.Actions, "verify: "+resolved.Verify.Command)
 			}
+		case runsheet.KindEditFromWords:
+			action.Actions = []string{
+				fmt.Sprintf("the model edits %s: %s", strings.Join(resolved.Files, ", "), resolved.Instruction),
+			}
+			if resolved.Verify != nil {
+				action.Actions = append(action.Actions, "verify: "+resolved.Verify.Command)
+			}
 		case runsheet.KindCommit:
 			action.Actions = []string{
 				"git add -- " + strings.Join(resolved.Files, " "),
@@ -63,7 +70,7 @@ func (e *Engine) firstRefusal(step runsheet.Step) string {
 		commands = []string{step.Command}
 	case runsheet.KindLongCommand:
 		commands = []string{step.Status, step.Command}
-	case runsheet.KindEdit:
+	case runsheet.KindEdit, runsheet.KindEditFromWords:
 		if step.Verify != nil {
 			commands = []string{step.Verify.Command}
 		}
