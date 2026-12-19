@@ -1,0 +1,102 @@
+# Config reference (`harness.toml`)
+
+The config holds what belongs to a project but not to one run sheet: where the harness may work,
+which commands it may start, the limits, the model and the judge. `harness run` looks for it
+as `--config`, else `harness.toml` in the current directory, else next to the run sheet, else in
+`--workspace` (see [usage.md](usage.md)).
+
+Unknown keys are errors, all problems found are reported together, and every key has a default
+except `workspace.root`, which is required (or comes from `--workspace`).
+
+```toml
+[workspace]
+root = "~/work/my-project"
+cwd = "build"
+deny = ["secrets"]
+
+[commands]
+allow = [
+  ["make", "check"],
+  ["scripts/runner", "re:^[a-z0-9_]+$", "*"],
+  ["git", "log", "*"],
+]
+
+[git]
+author = "Build Bot <bot@example.com>"
+```
+
+## `[workspace]`
+
+Where commands run and what the harness may touch. The harness writes only inside `root`, and
+never into `deny`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `workspace.root` | required | existing directory; `~` is expanded, a relative path is relative to where you run `harness` (so `"."` is the current directory). Stored absolute with symlinks resolved. Runs are kept in `<root>/harness/runs/` |
+| `workspace.cwd` | `.` | working directory of commands, relative to `root` (an absolute path inside `root` is accepted); it must stay inside `root` |
+| `workspace.deny` | none | paths that stay forbidden even inside `root`; relative ones are relative to `root` |
+
+## `[commands]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `commands.allow` | none | list of argv patterns; a command from a run sheet may start only if one matches |
+
+A pattern is a list of tokens matched against the command's words: a token is a literal or
+`re:<regex>`; a final `"*"` allows any further arguments, without it the length must match
+exactly. `["make", "check"]` allows exactly `make check`. Some programs are never allowed, whatever
+the list says (shells, interpreters, `rm`, network tools, installers, `git` except read-only
+subcommands): see [design.md](design.md) section 7.
+
+## `[git]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `git.author` | `harness <harness@localhost>` | `"Name <email>"`, author and committer of the `commit` step. The harness runs git without your own git config, so it needs its own identity; a sheet with a `commit` step and no `git.author` gets a warning |
+
+## `[model]`
+
+The chat endpoint for the small judgement calls (used once model steps exist).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `model.endpoint` | `http://127.0.0.1:11434` | base URL of the server |
+| `model.api` | `ollama` | `ollama` (native `/api/chat`) or `openai` (`/v1/chat/completions`) |
+| `model.name` | `gpt-oss:20b` | model name; `--model` replaces it for one run |
+| `model.context` | `32768` | context window in tokens, sent as `num_ctx` |
+
+## `[limits]`
+
+Counters that bound what a run may spend; reaching one escalates instead of looping.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `limits.nudges` | 2 | how often a model that answers without the required structured answer is reminded |
+| `limits.triage` | 1 | model triage calls per step after a failure |
+| `limits.tool_rounds` | 12 | tool-call rounds in one model call; greater than 0 |
+| `limits.judge_rounds` | 3 | judge rounds per run |
+| `limits.output_lines` | 40 | lines of command output shown to a model or in an incident; greater than 0 |
+| `limits.output_bytes` | 4096 | bytes of the same; greater than 0 |
+
+## `[judge]`
+
+What happens when a run escalates.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `judge.mode` | `stop` | `stop`: the run waits for a verdict handed in from outside; `call`: the harness runs `judge.command` |
+| `judge.command` | none | required for mode `call`; must contain `{packet}`, where the packet's path goes |
+
+## `[[mcp.servers]]`
+
+MCP servers whose tools a model may be offered (planned). One table per server.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mcp.servers.name` | required | unique name; tools are called `<name>.<tool>` |
+| `mcp.servers.command` | none | program to start for a stdio server |
+| `mcp.servers.args` | none | arguments of `command` |
+| `mcp.servers.env` | none | environment of `command`, a table of strings |
+| `mcp.servers.url` | none | address of an HTTP server |
+
+Exactly one of `command` and `url` is required.

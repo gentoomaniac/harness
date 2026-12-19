@@ -4,8 +4,8 @@ Global rules (`~/.claude/CLAUDE.md`, `~/git/claude/docs/`) apply; these are the 
 
 - **Generic core.** No project-specific names, commands or paths in Go code. Project behaviour
   is data: run sheets, `harness.toml`, `fixes.json`. Projects write their own run sheets and
-  configs and keep them in their own repos; this repo ships the user docs (`docs/runsheet.md`,
-  `docs/config.md`, planned) and generic examples in `examples/`.
+  configs and keep them in their own repos; this repo ships the user docs (`docs/usage.md`, `docs/runsheet.md`,
+  `docs/config.md`) and generic examples in `examples/`.
 - **Document everything.** This is also a learning and research project. Every change updates
   `docs/design.md` (how), the diagrams in `docs/architecture.md` when a flow or a
   dependency changes, and, for decisions, experiments or surprises, `docs/learning-log.md`

@@ -1,0 +1,30 @@
+name: hello
+vars:
+  seconds: "2"
+steps:
+  # A command whose result must look right.
+  - id: greet
+    kind: command
+    command: echo hello
+    expect: {last_line: '^hello$'}
+
+  # A long job: start it, then read its status until it says done. `fresh` makes sure the
+  # status belongs to this job and not to an older one.
+  - id: build
+    kind: long_command
+    command: ./job.sh run ${seconds}
+    status: ./job.sh status
+    status_id: '^STATUS \w+ (\S+)$'
+    fresh: true
+    done: '^STATUS done '
+    fail: ['^STATUS failed ']
+    poll: 1s
+    settle: 1s
+    timeout: 1m
+
+  # An exact edit: `old` must occur exactly once.
+  - id: edit-notes
+    kind: edit
+    file: notes.txt
+    old: draft
+    new: final

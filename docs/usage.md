@@ -1,0 +1,231 @@
+# Using the harness
+
+The harness runs a **run sheet** (a list of steps, in YAML) in a **workspace** (a folder it
+may write to), under the rules of a **config** (`harness.toml`). It runs the commands, waits for
+long jobs, checks every result against the real output and stops or escalates when a step
+fails. This page is the quickstart and the reference of the commands. The formats are in
+[runsheet.md](runsheet.md) and [config.md](config.md).
+
+Model steps (`edit_from_words`, `judge`, ...) are not built yet; sheets with `command`,
+`long_command`, `edit` and `commit` steps run today.
+
+## Quickstart
+
+Install (needs Go and `gofumpt`, see the README):
+
+```bash
+make install            # puts the binary in ~/bin/harness
+harness -V
+```
+
+[`examples/hello/`](../examples/hello) has everything below (copy it and run it there). A project
+needs a config, the scripts its sheet runs (the example has a fake long job, `job.sh`), and a run
+sheet:
+
+`harness.toml`
+
+```toml
+[workspace]
+root = "."                       # the folder the harness may write to (relative to where you run it)
+
+[commands]
+allow = [["echo", "*"], ["./job.sh", "*"]]   # only commands that match may run
+```
+
+`sheet.yaml` (three steps: a command, a long job and an exact edit; the example has comments)
+
+```yaml
+name: hello
+vars:
+  seconds: "2"
+steps:
+  - id: greet
+    kind: command
+    command: echo hello
+    expect: {last_line: '^hello$'}
+  - id: build
+    kind: long_command
+    command: ./job.sh run ${seconds}
+    status: ./job.sh status
+    status_id: '^STATUS \w+ (\S+)$'
+    fresh: true
+    done: '^STATUS done '
+    poll: 1s
+    settle: 1s
+  - id: edit-notes
+    kind: edit
+    file: notes.txt
+    old: draft
+    new: final
+```
+
+Run it:
+
+```console
+$ harness run sheet.yaml --dry-run      # what would happen; changes nothing
+$ harness run sheet.yaml                # do it
+run 20261219-232331
+folder /work/harness/runs/20261219-232331
+23:23:31 run started: /work/sheet.yaml (3 steps)
+23:23:31 [greet] attempt 1 (command)
+23:23:31 [greet]   $ echo hello
+23:23:31 [greet]   exit 0, last line "hello"
+23:23:31 [greet]   expect ok
+23:23:31 [greet] ok
+23:23:31 [build] attempt 1 (long_command)
+23:23:31 [build]   launching job: ./job.sh run 2
+23:23:31 [build]   job started, pid 1684002
+23:23:32 [build]   job status pending: "STATUS running run-1684011"
+23:23:33 [build]   job ended with exit 0
+23:23:33 [build]   job status done: "STATUS done run-1684011"
+23:23:33 [build]   expect ok
+23:23:33 [build] ok
+23:23:33 [edit-notes] attempt 1 (edit)
+23:23:33 [edit-notes] ok
+23:23:33 run ended: done
+result: done, exit code 0, took 2.082s
+$ harness status                        # the latest run, on one screen
+$ harness tail                          # its events again
+$ harness runs                          # all runs, newest first
+```
+
+If a step fails the run ends (`stopped` or `escalated`), the incident file says why, and after
+you fixed the cause `harness resume <run-id>` continues at that step. Ctrl-C during a run stops
+it cleanly and leaves it resumable; a long job that was started keeps running and is found again
+by `resume`.
+
+For a job that takes hours, start the run in the background and look at it when you like:
+
+```console
+$ harness run sheet.yaml --detach
+run 20261219-103500
+folder /work/harness/runs/20261219-103500
+log /work/harness/runs/20261219-103500/harness.log
+follow it with: harness tail -f 20261219-103500
+$ harness status --json
+```
+
+## Where the harness looks
+
+- **Config:** `--config`, else `harness.toml` in the current directory, else next to the run
+  sheet, else in the `--workspace` folder. The first that exists wins.
+- **Workspace:** `workspace.root` of the config. `--workspace DIR` replaces it (and stands in
+  for the config when `--workspace` is the only thing you know, for `status`, `tail` and `runs`
+  need only the workspace). Commands run in `workspace.root` + `workspace.cwd`. Runs live in
+  `<workspace>/harness/runs/<run-id>/`.
+- `status`, `tail`, `runs` and `resume` find their config the same way (without a sheet, so
+  `harness.toml` next to the sheet is not looked at: run them in the project folder or pass
+  `--workspace`/`--config`).
+
+## Commands
+
+Global flags (before or after the command): `--workspace DIR`, `-v/--verbose` (debug log lines
+on stderr; `--log-json` makes them JSON), `-V` (version). Human output goes to stdout, warnings
+and logs to stderr.
+
+### `harness run <sheet.yaml>`
+
+| Flag | Meaning |
+|---|---|
+| `--config F` | the config file |
+| `--var NAME=VALUE` | set or replace a variable of the sheet (`${name}`); repeatable |
+| `--model NAME` | model name for this run, replacing `[model] name`. Accepted and stored now; used once model steps exist. A `resume` of such a run needs the same `--model`, because the harness refuses a resume with a changed config |
+| `--dry-run` | print the plan and run nothing; no run folder is made |
+| `--detach` | run in the background: print the run id and return at once; the output goes to `<run>/harness.log` |
+
+`--dry-run` shows each step with its commands (variables filled in, values a step captures
+shown as `${name}`), its `expect`, `timeout`, `retries`, `on_fail` and, for long jobs, `poll` and
+`settle`, then warnings. A run with a `commit` step and no `[git] author` in the config warns that
+commits use the default author `harness <harness@localhost>` (the same warning goes to stderr
+at the start of a real run). A command the allowlist or the built-in denies would refuse is a
+warning too, and `--dry-run` then exits 1.
+
+While it runs, the command prints `run <id>` and `folder <path>`, then one line per event (step
+start with its attempt, the command and its exit code, `expect` results, job status readings,
+retries, the failure reason when a step ends, escalations). While a long job is awaited and
+nothing new happened for 30 s it prints `waiting for the job (pid, running for ...)`. The last
+line is `result: <status>, exit code N, took T`, followed by `, reason R`, `, incident PATH` and
+`, report PATH` when there are any.
+
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | the run is `done`; also `--dry-run` and `--detach` when they worked |
+| 1 | error: bad sheet, config or flags, a sheet the engine cannot run (a model-step kind is "not supported yet"), a refused `--dry-run`, an internal error |
+| 2 | a step failed and its `on_fail` is `stop` (status `stopped`); see the incident |
+| 3 | a step failed and the run escalated (status `escalated`); see the incident |
+| 4 | interrupted by SIGINT or SIGTERM; the run is not finished, `harness resume <id>` continues it |
+
+### `harness status [<run-id>] [--json]`
+
+One screen about a run (the latest if no id):
+
+```text
+run       20261219-103500  (/work/harness/runs/20261219-103500)
+sheet     /work/sheet.yaml
+status    waiting_job
+step      2/3  full-run  long_command  attempt 1
+job       pid 4242 alive, started 2m10s ago, phase running
+status:   STATUS run=7 running
+counters  attempts 2, retries 0, triage calls 0, judge round 0
+time      started 2026-12-19 10:35:00, running for 2m15s
+```
+
+A run that says `running` or `waiting_job` but that no harness process drives (it was
+interrupted or killed) says so and names `harness resume`.
+
+`--json` prints the same as an object; the names are stable, new fields may be added:
+
+| Field | Meaning |
+|---|---|
+| `run_id`, `folder`, `sheet` | the run's id, folder and the sheet path |
+| `status` | `starting` (no state yet), `running`, `waiting_job`, `escalated`, `stopped`, `done`, `failed` |
+| `driven` | a harness process holds the run's lock; false for an interrupted run |
+| `started_at`, `ended_at` | RFC 3339; `ended_at` only once the run ended |
+| `elapsed_seconds` | age of the run, or its duration once it ended |
+| `step` | current step: `index` (from 1), `total`, `id`, `kind`, `attempt`; absent when all steps passed |
+| `job` | the long job awaited: `pid`, `alive`, `phase`, `elapsed_seconds`, `last_status` |
+| `counters` | sums over all steps: `attempts`, `retries`, `triage_calls`, `judge_round` |
+| `last_incident` | newest incident: `path`, `reason` |
+
+Exit code 0, or 1 when the run cannot be found.
+
+### `harness tail [<run-id>] [-f]`
+
+Prints the events of a run (the latest if no id) as the same lines `run` shows. With `-f` it keeps
+following until the run ends (`run ended` line) or you press Ctrl-C (exit 0). A run that was
+interrupted has no end, so `tail -f` of it waits for Ctrl-C.
+
+### `harness resume <run-id> [--config F] [--model NAME]`
+
+Continues a run that was interrupted (exit 4), `stopped` or `escalated`: it re-attaches to the
+long job the run recorded, or runs the current step again from its start, and prints only the new
+events, then the result line like `run`. It uses the sheet file and variables the run
+recorded, and refuses, with exit 1 and a clear message, when
+
+- the run is `done` or `failed` (start a new run instead),
+- the sheet file changed since the run started,
+- the config changed (a different `--model` counts),
+- another harness process drives the run (`locked by another harness process`).
+
+### `harness runs`
+
+One line per run, newest first: id, status (`running (no process)` marks one nobody drives),
+sheet file, start time, duration.
+
+## The run folder
+
+`<workspace>/harness/runs/<run-id>/` (the id is the start time, `YYYYMMDD-HHMMSS`, with `-2`,
+`-3` if two runs start in the same second):
+
+| Path | What |
+|---|---|
+| `state.json` | where the run is: status, current step, counters, the job it waits for. Written atomically after every change; `resume` starts from it |
+| `events.jsonl` | one JSON object per event, in order; what `tail` prints |
+| `outputs/<step>-<attempt>.log` | the full output of a command, or of a job's wrapper |
+| `outputs/<step>-<attempt>.exit` | a long job's exit code and end time |
+| `incidents/<n>-<step>.md` | why a run stopped or escalated: step, command, reason, capped output |
+| `harness.log` | the output of a `--detach`ed run |
+| `lock` | held by the process that drives the run |
+| `model/`, `judge/`, `report.md` | for model calls, the judge and the report (later tasks) |

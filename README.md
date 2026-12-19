@@ -15,6 +15,10 @@ Status: under construction, see [TASKS.md](TASKS.md).
 
 | File | What |
 |---|---|
+| [docs/usage.md](docs/usage.md) | **start here:** quickstart, every command with its flags and exit codes, the run folder |
+| [docs/runsheet.md](docs/runsheet.md) | every run sheet field and step kind |
+| [docs/config.md](docs/config.md) | every `harness.toml` key |
+| [examples/hello](examples/hello) | a small example that runs as is |
 | [docs/architecture.md](docs/architecture.md) | the inner workings in diagrams: layers, step flow, long jobs, model calls, safety, MCP |
 | [docs/design.md](docs/design.md) | the exact rules, package by package |
 | [docs/learning-log.md](docs/learning-log.md) | decisions, experiments and lessons (research notes) |
@@ -35,13 +39,15 @@ Needs Go 1.25+ and `gofumpt`. The installed `staticcheck` is too old for Go 1.27
 (`export data version 5`); update it with `go install honnef.co/go/tools/cmd/staticcheck@latest`
 and it goes back into `make check`.
 
-## Usage (planned, R14)
+## Usage (R14)
 
 ```bash
-harness run <sheet.yaml> [--config harness.toml] [--model NAME] [--var k=v] [--dry-run]
-harness status [<run-id>]
-harness tail [<run-id>]
+harness run <sheet.yaml> [--config harness.toml] [--var k=v] [--model NAME] [--dry-run] [--detach]
+harness status [<run-id>] [--json]
+harness tail [<run-id>] [-f]
 harness resume <run-id>
-harness report <run-id>
-harness mcp                 # MCP server over stdio for coordinators (Claude Code)
+harness runs
 ```
+
+Sheets with `command`, `long_command`, `edit` and `commit` steps run today; the model steps
+are planned, as are `harness report` and `harness mcp`. See [docs/usage.md](docs/usage.md).

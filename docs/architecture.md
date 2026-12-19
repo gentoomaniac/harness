@@ -143,6 +143,46 @@ stateDiagram-v2
     done --> [*]
 ```
 
+`running` and `waiting_job` also stay in `state.json` when the harness process is interrupted
+(SIGINT/SIGTERM, exit 4) or killed; `harness status` tells such a run from a driven one by
+trying the run's lock.
+
+### What the CLI does around a run
+
+`harness run` and `harness resume` drive the engine in their own process and show the run by
+following `events.jsonl`, the same file `harness tail` reads and a detached run writes into.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as person / coordinator
+    participant C as harness run
+    participant E as engine (same process)
+    participant F as run folder
+    participant J as job wrapper (own session)
+    U->>C: harness run sheet.yaml
+    C->>F: create run folder, print run id
+    C->>E: Run(ctx)
+    E->>F: state.json, events.jsonl
+    loop every 200 ms
+        C->>F: read new events, print lines
+    end
+    E->>J: start job (long_command)
+    U-->>C: Ctrl-C (SIGINT)
+    C->>E: cancel ctx
+    C-->>U: interrupted, exit 4
+    Note over J,F: the job keeps running, state.json says waiting_job
+    U->>C: harness resume id
+    C->>E: Resume(ctx)
+    E->>J: re-attach, read exit file
+    E->>F: events, state.json (done)
+    C-->>U: result line, exit 0
+```
+
+`harness run --detach` makes the run folder, starts a second `harness run --run-id <id>` in its
+own session with its output in `harness.log`, and returns once that process has written
+`state.json`.
+
 ## 4. Long jobs: detached, crash-safe, never polled by the model
 
 A full run can take hours, so the harness starts it detached and waits for events. The model is

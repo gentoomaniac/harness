@@ -21,6 +21,10 @@ what, why, and (for experiments) what we saw. Claims are *checked* (seen, with h
   the run folder first, so it can print the id and the child needs no way to report it back; the
   parent waits for `state.json` so `status` right after `run --detach` always finds the run.
   The child's output is what the foreground run would print, in `harness.log`.
+- **Docs that tests can break.** `docs/runsheet.md` and `docs/config.md` are checked by tests
+  that walk the Go structs (`yaml`/`toml` tags) and fail when a field or kind is not in the
+  doc; `examples/hello` is run by an end-to-end test on the built binary. A field added without
+  documentation, or an example that stops working, now fails `make check`.
 - **`--model` is part of the config the run hashes.** Setting it changes `config_hash`, so a
   `resume` must be given the same `--model`; otherwise the engine says the config changed.
   Accepted for now (nothing uses the model before task 3a); a stored override would need a

@@ -1,0 +1,10 @@
+# Run from this folder: `harness run sheet.yaml`. Runs are kept in ./harness/runs/.
+[workspace]
+root = "."
+
+# Only these commands may start. job.sh is the fake long job of this example.
+[commands]
+allow = [
+  ["echo", "*"],
+  ["./job.sh", "*"],
+]

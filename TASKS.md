@@ -9,12 +9,12 @@ from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design
 | 1a | Core data: `capout`, `expect`, `runsheet` (+ vars, validation), `config` | R1, R13 | done |
 | 1b | `execx`: argv parsing, allowlist and built-in denies, `harness _job` wrapper, detached start, PID + start-time checks, exit file | R4, R5, R15 | done |
 | 2a | Engine without model: `rundir` (state, events, lock), kinds `command`, `long_command` (fresh rule), `edit`, `commit`; `on_fail`, retries, escalation, resume | R3, R4, R10, R12; AT 1, 2, 5 | done |
-| 2b | CLI: `run`, `status`, `tail`, `resume`, `--dry-run`, `--var`, `--model` | R14 | open |
+| 2b | CLI: `run`, `status`, `tail`, `resume`, `--dry-run`, `--var`, `--model`, `--detach`, `runs`; user docs `usage.md`, `runsheet.md`, `config.md`; `examples/hello` | R14 | done |
 | 3a | Model calls: `model` (Ollama, OpenAI-compatible, replay fake), `tools`, `agent` (tool loop, nudges, `finish_step`; each `model/*.json` stores the rendered request and template id, for R22); triage and `edit_from_words` in the engine | R2, R5-R7; AT 4, 6 | open |
 | 3b | Model roles: `anthropic` client (Messages API, tools, streaming, caching), role router with fallback chains, `[models]`/`[roles]`/`[external]` config, external-call events and limits, `local_only`, judge as a profile | R21; AT 14 | open |
 | 4 | Judge and fixes: `judge` kind, file checks, `apply_fixes`, limits, judge `stop`/`call` | R8, R9; AT 3, 7 | open |
 | 5 | MCP client and `harness mcp` server | R16 | open |
-| 6 | `report.md` metrics; user docs `docs/runsheet.md` and `docs/config.md`; generic examples in `examples/` (a fake project modelled on the failures F1-F6, used by our own tests); a live smoke test with a fake job | R11; AT 8 prep | open |
+| 6 | `report.md` metrics; generic examples in `examples/` beyond `hello` (a fake project modelled on the failures F1-F6, used by our own tests); a live smoke test with a fake job | R11; AT 8 prep | open |
 | 7 | AT 8: a real project's run end to end. The project writes and runs its own sheet and config with `~/bin/harness`; it's a test, run only after asking marco; we read the run folder and fix findings | AT 8 | waits for task 6 |
 | 8a | Chat sessions (`pkg/session`): turn loop, chat tools, interrupt, context compaction (via the `compaction` role), session folder, `harness chat` for the terminal | R17, R21; AT 10, 13 | open |
 | 8b | Chat permissions: requests bound to ids and file hashes, modes, always-ask paths, `allow_session` grants, restart with a pending request, `start_run` and sessions from incidents | R17; AT 9 | open |

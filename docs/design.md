@@ -20,11 +20,11 @@ what that call needs, and each call must end with a structured `finish_step` ans
 
 Nothing project-specific lives in the Go code. A project brings:
 
-| What | Where | Documented in (planned) |
+| What | Where | Documented in |
 |---|---|---|
 | Steps, commands, expected output | run sheet YAML (R1) | `docs/runsheet.md`, `examples/` |
 | Allowed commands, workspace, model, limits, judge, MCP servers | `harness.toml` (R13) | `docs/config.md`, `examples/` |
-| Fix lists from a judge | `fixes.json` (R9) | `docs/runsheet.md` |
+| Fix lists from a judge | `fixes.json` (R9) | `docs/runsheet.md` (planned) |
 
 If a feature only makes sense for one project, it becomes a field in the run sheet or the
 config, not a code path (for example the packet's `SUMMARY.md` checks are `contains` patterns
@@ -631,6 +631,10 @@ CLI flags beyond the spec: `--model NAME` overrides `[model] name` for one run (
 `--var k=v` sets a run sheet variable.
 
 ### CLI (`cmd/harness`, `pkg/cli`, R14)
+
+User documentation: `docs/usage.md` (quickstart, commands, exit codes, run folder),
+`docs/runsheet.md`, `docs/config.md`; `pkg/runsheet` and `pkg/config` have a test that every
+field of their types appears in the doc, and `examples/hello` is run by an end-to-end test.
 
 `cmd/harness/main.go` only declares the Kong commands and flags; every command is a method of
 `cli.Env` (global `--workspace`, stdout for human output, stderr for warnings and logs), so

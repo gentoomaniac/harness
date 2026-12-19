@@ -1,0 +1,217 @@
+# Run sheet reference
+
+A run sheet is a YAML file with a name, optional variables and a list of steps. The harness runs
+the steps in order. A step succeeds only when its `expect` (or, for `edit`, its work) really
+holds; nothing else marks it done. Unknown fields are errors, and every problem found is
+reported at once, with the step and the field.
+
+```yaml
+name: nightly-build
+vars: {target: site}
+steps:
+  - id: tests
+    kind: command
+    command: make check
+    expect: {last_line: '^OK$'}
+    on_fail: escalate
+```
+
+A field a kind does not use (`command` on an `edit`) is an error: it would never be looked at.
+Kinds marked **planned** parse and validate, but the engine does not run them yet: `harness run`
+fails at the start with `kind <kind> is not supported yet` and makes no run folder.
+
+## The sheet
+
+| Field | Meaning |
+|---|---|
+| `name` | required; names the sheet in output |
+| `vars` | map of variables for `${name}`; `--var name=value` replaces one |
+| `report` | options for `report.md` (planned); see below |
+| `steps` | required; at least one step |
+
+`report` has one field: `failure_names` maps a failure type (`expect_failed`,
+`stale_or_not_fresh`, `timeout`, `killed`, `limit`, `check_failed`, `refused`, `capture_failed`,
+`edit_failed`, `commit_failed`, `job_failed`, `status_unreliable`, `no_finish_step`,
+`invalid_answer`) to the sheet's own name, e.g. `expect_failed: F3`.
+
+## Variables
+
+`${name}` in any text field of a step is replaced by a sheet variable, a `--var` value, or a value
+an earlier step captured (`capture`). A name that does not exist, or that a *later* step
+captures, is an error when the sheet is loaded. `$$` is a literal `$`; any other `$` (a regex
+anchor) stays as it is. Values from `vars` and `--var` are inserted as written, also into
+regexes; captured values are quoted when they go into a regex, since they come from program
+output.
+
+## Fields of every step
+
+| Field | Meaning |
+|---|---|
+| `id` | required, unique; 1-64 letters, digits, `_`, `-` (it names files in the run folder) |
+| `title` | free text for people |
+| `kind` | one of the kinds below |
+| `on_fail` | what happens when the step fails and its retries are used up: `stop` (default; the run ends `stopped`, exit 2), `retry` (needs `retries` greater than 0; once they are used up the run escalates), `escalate` (the run ends `escalated`, exit 3) |
+| `retries` | how many times a failed step is run again when `on_fail` is `retry` (default 0) |
+| `timeout` | how long the step may take: `90s`, `5m`, `3h`. Default 10m, for `long_command` 3h |
+| `model_tools` | allowlist of tool names a model may use in this step (planned; used with model steps) |
+| `known_fixes` | map of fix id to a list of `command` or `edit` steps a triage may apply (planned; used with model steps). Ids are lowercase letters, digits, `_`, `-` |
+| `capture` | map of variable name to a regex with exactly one group; the first matching line of the step's output sets the variable for later steps. A pattern that matches nothing fails the step (`capture_failed`). Only for `command` and `long_command` |
+
+Every failed step writes an incident file (`incidents/<n>-<step>.md`) before the run stops or
+escalates.
+
+## `expect`
+
+The checks on a command's result; all that are given must pass. Without an `expect` the exit code
+must be 0.
+
+| Field | Meaning |
+|---|---|
+| `exit_code` | the exit code that counts as success (default 0) |
+| `last_line` | regex the last non-blank line of the output must match |
+| `output_empty` | true: the output holds only whitespace |
+| `contains` | regex, or a list of regexes; each must match some line |
+| `not_contains` | regex, or a list; none may match any line |
+| `files` | list of file checks (below) |
+
+Each entry of `files` has `path` (relative to the working directory, inside the workspace) and
+`contains` / `not_contains` as above, matched against the file's lines.
+
+```yaml
+expect:
+  exit_code: 0
+  last_line: '^OK$'
+  not_contains: ['^FAIL', 'panic:']
+  files:
+    - {path: out/report.txt, contains: 'all passed'}
+```
+
+## Kinds
+
+### `command`
+
+Runs one command (no shell: words split on blanks, quotes allowed, no pipes or `$`) and checks
+`expect`. The command must be allowed by the config (`[commands] allow`).
+
+| Field | Meaning |
+|---|---|
+| `command` | required |
+| `expect` | see above |
+
+```yaml
+- id: build
+  kind: command
+  command: make build
+  expect: {last_line: 'built'}
+```
+
+### `long_command`
+
+Starts a command that may run for hours, waits for it and reads a separate status command to know
+how it is doing. The job survives the harness: after a crash or Ctrl-C, `harness resume` finds it
+again. The step is done when the status's last line matches `done` and the job ended with an
+exit that satisfies `expect`.
+
+| Field | Meaning |
+|---|---|
+| `command` | required; starts the job |
+| `status` | required; a command whose output tells how the job is doing |
+| `done` | required; regex the status output's last line must match for success |
+| `fail` | regex or list; a status line matching one of them fails the step (per line) |
+| `status_id` | regex with one group: the job's id in the status's last line |
+| `fresh` | true: only a status with an id that is new since before the start counts (needs `status_id`); this keeps the status of an older run from passing for this one |
+| `poll` | how often `status` runs (default 5m) |
+| `settle` | how long after the job ended the status may still change before a missing `done` fails the step (default 1m) |
+| `expect` | checks on the job's own output and exit code |
+
+```yaml
+- id: full-run
+  kind: long_command
+  command: scripts/runner ${target} all --full
+  status: scripts/runner ${target} status
+  status_id: '^STATUS run=(\S+)'
+  fresh: true
+  done: '^STATUS run=\S+ mode=full 11/11 ok; next: done$'
+  fail: ['^STATUS run=\S+ STALE', '^\S+ +FAIL']
+  poll: 5m
+  timeout: 3h
+```
+
+### `edit`
+
+Replaces one text in one file, exactly; `old` must occur exactly once. Optionally runs a command to
+verify the result.
+
+| Field | Meaning |
+|---|---|
+| `file` | required; path inside the workspace |
+| `old` | required; the text to replace (exactly one occurrence) |
+| `new` | the replacement (may be empty) |
+| `verify` | `command` (required) and `expect` to run after the edit |
+
+```yaml
+- id: bump
+  kind: edit
+  file: version.txt
+  old: '1.2.3'
+  new: '1.2.4'
+  verify: {command: 'cat version.txt', expect: {last_line: '1\.2\.4'}}
+```
+
+### `commit`
+
+Commits exactly the named files with a fixed message, using the identity of `[git] author` in the
+config (without it, `harness <harness@localhost>`; `--dry-run` warns about that). It never
+commits other files and fails if a named file already has staged changes.
+
+| Field | Meaning |
+|---|---|
+| `files` | required; the files to commit |
+| `message` | required |
+
+```yaml
+- id: save
+  kind: commit
+  files: [version.txt]
+  message: Bump the version
+```
+
+### `edit_from_words` (planned)
+
+A model makes an edit described in words, then `verify` checks it.
+
+| Field | Meaning |
+|---|---|
+| `instruction` | required; what to change |
+| `files` | required; the files the model may read and edit |
+| `anchor` | text near the place to change |
+| `verify` | `command` and `expect`, as for `edit` |
+
+### `judge` (planned)
+
+Builds a packet and hands it to a judge for a verdict.
+
+| Field | Meaning |
+|---|---|
+| `packet` | required; a `command` (that produces the packet) with its `expect` |
+| `checks` | list of file checks (`path`, `contains`, `not_contains`) on the packet |
+| `round` | which judge round this step is |
+
+### `apply_fixes` (planned)
+
+Applies a fix list (`fixes.json`) a judge returned: exact `edit` entries by the harness, the others
+through a model, then commits and starts a follow-up sheet.
+
+| Field | Meaning |
+|---|---|
+| `fixes` | required; path to `fixes.json` |
+| `commit_message` | message of the commit that follows |
+| `then` | path of the follow-up run sheet |
+
+### `report` (planned)
+
+Writes `report.md` from the run's events.
+
+| Field | Meaning |
+|---|---|
+| `summary` | true: add a short model-written summary |
