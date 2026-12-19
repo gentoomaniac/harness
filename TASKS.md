@@ -8,7 +8,7 @@ from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design
 | 0 | Scaffold from go-template, docs, task list | - | done |
 | 1a | Core data: `capout`, `expect`, `runsheet` (+ vars, validation), `config` | R1, R13 | done |
 | 1b | `execx`: argv parsing, allowlist and built-in denies, `harness _job` wrapper, detached start, PID + start-time checks, exit file | R4, R5, R15 | done |
-| 2a | Engine without model: `rundir` (state, events, lock), kinds `command`, `long_command` (fresh rule), `edit`, `commit`; `on_fail`, retries, escalation, resume | R3, R4, R10, R12; AT 1, 2, 5 | open |
+| 2a | Engine without model: `rundir` (state, events, lock), kinds `command`, `long_command` (fresh rule), `edit`, `commit`; `on_fail`, retries, escalation, resume | R3, R4, R10, R12; AT 1, 2, 5 | done |
 | 2b | CLI: `run`, `status`, `tail`, `resume`, `--dry-run`, `--var`, `--model` | R14 | open |
 | 3a | Model calls: `model` (Ollama, OpenAI-compatible, replay fake), `tools`, `agent` (tool loop, nudges, `finish_step`; each `model/*.json` stores the rendered request and template id, for R22); triage and `edit_from_words` in the engine | R2, R5-R7; AT 4, 6 | open |
 | 3b | Model roles: `anthropic` client (Messages API, tools, streaming, caching), role router with fallback chains, `[models]`/`[roles]`/`[external]` config, external-call events and limits, `local_only`, judge as a profile | R21; AT 14 | open |
