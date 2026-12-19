@@ -16,6 +16,11 @@ what, why, and (for experiments) what we saw. Claims are *checked* (seen, with h
   a failed step (2) or an escalation (3): nothing ended, the job still runs and `resume`
   re-attaches. The signal only cancels the engine's context; the state was already saved before
   every side effect, so the CLI adds nothing but the hint.
+- **Detach is a second `run`, not a fork.** Go cannot fork, so `--detach` re-executes the binary
+  in its own session (as `StartJob` does for `_job`) with a hidden `--run-id`. The parent makes
+  the run folder first, so it can print the id and the child needs no way to report it back; the
+  parent waits for `state.json` so `status` right after `run --detach` always finds the run.
+  The child's output is what the foreground run would print, in `harness.log`.
 - **`--model` is part of the config the run hashes.** Setting it changes `config_hash`, so a
   `resume` must be given the same `--model`; otherwise the engine says the config changed.
   Accepted for now (nothing uses the model before task 3a); a stored override would need a

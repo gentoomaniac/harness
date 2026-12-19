@@ -659,6 +659,15 @@ tests call it directly and the end-to-end tests run the built binary
   `waiting for the job (pid, running for ...)` line. The last line is
   `result: <status>, exit code N, took T[, reason R][, incident P][, report P]`, and for
   anything but `done` a hint to resume.
+- **`--detach`**: the parent loads and checks everything (config, sheet, `engine.New`), makes the
+  run folder, and starts `harness run <sheet> --config <abs> --run-id <id> ...` of the same
+  binary in a new session (`Setsid`) with stdout and stderr in `<run>/harness.log` and stdin on
+  /dev/null. The child opens that folder (the hidden `--run-id`), takes the lock and drives the
+  run like a foreground run; its log is what `run` would have printed. The parent waits (at most
+  10 s) until the child has written `state.json`, prints `run`, `folder`, `log` and a
+  `harness tail -f <id>` hint and exits 0; if the child ends first, the parent exits 1 with the
+  log. A detached run is never cancelled by the terminal; stop it with `kill <pid>` of the
+  `harness run` process (SIGTERM; it leaves the run resumable).
 - **`resume <run-id> [--config F] [--model NAME]`**: opens the run in the workspace of the
   config, loads the sheet from the `sheet_path` stored in `state.json` (the CLI stores the
   absolute path) with the stored `vars`, and calls `engine.Resume`, showing only the events the

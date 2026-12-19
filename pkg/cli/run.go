@@ -38,6 +38,11 @@ type RunArgs struct {
 	Model string
 	// DryRun prints the plan and runs nothing.
 	DryRun bool
+	// Detach starts the run in a background process (see detach) and returns at once.
+	Detach bool
+	// RunID is the run folder a detaching `run` made for its background process to use; not
+	// for people.
+	RunID string
 }
 
 // Run is `harness run`. It returns the exit code of design.md §13; the error is for problems
@@ -51,7 +56,11 @@ func (e Env) Run(ctx context.Context, args RunArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	cfg, err := e.loadConfig(args.Config, sheetPath)
+	configPath, err := e.findConfig(args.Config, sheetPath)
+	if err != nil {
+		return 0, err
+	}
+	cfg, err := config.LoadWithWorkspace(configPath, e.Workspace)
 	if err != nil {
 		return 0, err
 	}
@@ -70,18 +79,32 @@ func (e Env) Run(ctx context.Context, args RunArgs) (int, error) {
 	for _, warning := range Warnings(cfg, sheet) {
 		fmt.Fprintln(e.Stderr, "warning: "+warning)
 	}
-	run, err := rundir.Create(cfg.Workspace.Root, cfg.Workspace.Deny)
+	run, err := openOrCreateRun(cfg, args.RunID)
 	if err != nil {
 		return 0, err
 	}
 	opts.Run = run
 	eng, err := engine.New(opts)
 	if err != nil {
-		// Nothing was started, so no empty run folder is left behind.
-		_ = os.RemoveAll(run.Dir)
+		// Nothing was started, so no empty run folder is left behind (the folder of a detached
+		// child stays: its log says what went wrong).
+		if args.RunID == "" {
+			_ = os.RemoveAll(run.Dir)
+		}
 		return 0, err
 	}
+	if args.Detach {
+		return e.detach(run, configPath, args)
+	}
 	return e.drive(ctx, run, false, eng.Run)
+}
+
+// openOrCreateRun makes a new run folder, or opens the one a detaching parent made (id).
+func openOrCreateRun(cfg *config.Config, id string) (*rundir.Run, error) {
+	if id != "" {
+		return rundir.Open(cfg.Workspace.Root, cfg.Workspace.Deny, id)
+	}
+	return rundir.Create(cfg.Workspace.Root, cfg.Workspace.Deny)
 }
 
 // Warnings are things in the sheet and config that are legal but probably not what the author
