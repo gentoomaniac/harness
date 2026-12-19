@@ -111,12 +111,12 @@ flowchart TD
     Retry -- no --> Triage{"triage allowed?<br/>(Triager set, limit not reached)"}
     Triage -- yes --> Ask["one model call<br/>(fresh conversation)"]
     Ask --> Decision{"decision"}
-    Decision -- retry --> Exec
-    Decision -- "fix + fix_id" --> Fix["apply known_fixes entry"] --> Exec
-    Decision -- "escalate / done / invalid" --> Esc
+    Decision -- "retry, a retry left" --> Exec
+    Decision -- "fix + fix_id<br/>(counts as one retry)" --> Fix["apply known_fixes entry"] --> Exec
+    Decision -- "retry without retries left,<br/>escalate / done / error" --> OnFail
     Triage -- no --> OnFail{"on_fail"}
-    OnFail -- stop --> Stop(["stopped, exit 2"])
-    OnFail -- escalate --> Esc["write incident file"] --> Escalated(["escalated, exit 3"])
+    OnFail -- stop --> Stop["write incident file"] --> Stopped(["stopped, exit 2"])
+    OnFail -- "escalate / retry" --> Esc["write incident file"] --> Escalated(["escalated, exit 3"])
 ```
 
 A triage answer of `done` is treated as `escalate`: the model can't declare success (F3 in
@@ -130,18 +130,17 @@ A triage answer of `done` is treated as `escalate`: the model can't declare succ
 stateDiagram-v2
     [*] --> running: harness run
     running --> waiting_job: long_command started
-    waiting_job --> running: job done, expect ok
+    waiting_job --> running: job ended (the step then passes or fails)
     running --> done: last step passed
     running --> stopped: on_fail stop
     running --> escalated: escalation
-    waiting_job --> escalated: fail pattern / timeout / killed
-    escalated --> running: resume or submit_verdict *planned*
+    escalated --> running: resume (submit_verdict planned)
+    stopped --> running: resume
     note right of waiting_job
         If the harness dies here, the job keeps running.
         harness resume re-attaches and keeps waiting.
     end note
     done --> [*]
-    stopped --> [*]
 ```
 
 ## 4. Long jobs: detached, crash-safe, never polled by the model
@@ -161,9 +160,14 @@ sequenceDiagram
     E->>S: status (before start)
     S-->>E: "STATUS run=old ... next: done"
     Note over E: baseline id = old<br/>done/fail ignored here
-    E->>W: setsid, stdin /dev/null
-    W->>J: start in its own process group
-    E->>F: state.json: waiting_job, PID + start time + boot id
+    E->>F: (a) state.json: waiting_job, job phase "launching" + paths
+    E->>W: (b) setsid, stdin /dev/null, --go-file
+    Note over W: waits for the go file,<br/>starts nothing yet
+    E->>F: (c) state.json: PID + start time + boot id, phase "started"
+    E->>F: (d) state.json: phase "releasing" (fsynced): from here the job may have run
+    E->>F: (e) create step-attempt.exit.go, fsync it and its folder
+    E->>F: (f) state.json: phase "running"
+    W->>J: go file seen: start in its own process group
     loop every poll interval, and once after exit
         E->>S: status
         S-->>E: last line
@@ -172,14 +176,19 @@ sequenceDiagram
     J-->>W: exits with code n
     Note over E: after the exit: one more status,<br/>within settle (default 1m)
     W->>W: kill what's left of the group
-    W->>F: write step-attempt.exit = n (atomic)
+    W->>F: write step-attempt.exit = n + end time (atomic)
     E->>F: read exit file, check expect on the job log
     E->>F: state.json: running, next step
 ```
 
 If the harness dies in the middle, the job keeps running (its own session). `harness resume`
 takes the lock, reads the PID, start time and boot id from `state.json`, and either keeps
-waiting (`Alive`) or reads the exit file the wrapper left behind.
+waiting (`Alive`) or reads the exit file the wrapper left behind. A crash before step (d)
+leaves a wrapper that never gets its go file: the resume abandons that attempt and starts a new
+one. From phase `releasing` on the job may have run, so the resume never abandons it: it
+re-attaches, or judges the exit file (none and the wrapper gone = `killed`), so no job runs
+twice. Signals to the wrapper go through a pidfd that is opened before the identity check. When the engine decides a job failed it saves that verdict in
+`state.json` before it signals the wrapper, and the verdict wins on a resume.
 
 ### The "fresh" rule (F1, F2)
 
@@ -280,10 +289,10 @@ Everything a run does is on disk, so it can be resumed, inspected and measured.
 ├── state.json               current step, status, counters, job PID, captures
 ├── events.jsonl             one event per action (the source for report.md)
 ├── outputs/
-│   ├── <step>-<n>.log       full command output, attempt n
+│   ├── <step>-<n>.log       full command output, attempt n (<step>-verify-<n>.log for a verify)
 │   └── <step>-<n>.exit      exit code written by the _job wrapper
 ├── model/<step>-<n>.json    each model conversation (planned)
-├── incidents/<n>-<step>.md  why a step escalated
+├── incidents/<nn>-<step>.md why a step stopped or escalated
 ├── judge/                   packet, verdict.md, fixes.json (planned)
 └── report.md                metrics (planned)
 ```

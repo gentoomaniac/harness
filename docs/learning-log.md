@@ -206,3 +206,68 @@ across a crash.
   logic; the engine keeps the first write error and stops at the next step boundary.
 - **Paths are relative to the working directory**, not the workspace root, for `edit` and
   `commit`: the sheet's commands run there, so one relative path means one file everywhere.
+
+## 2026-12-19: review of the step engine (task 2a, round 2)
+
+A security and correctness review (GPT Sol) and a second one (Sonnet) found what tests written
+by the author had not. The engine decides whether a step succeeded, so a false success is the
+worst bug and a lost or doubled job the second worst; most findings were one of those.
+
+- **A check on the tail is no check.** `not_contains` read the 8 MiB tail kept in memory, so a
+  `FAIL` line early in a long log passed. Lesson: any check that can say "fine" must read what
+  it judges in full; the in-memory tail is for display (`last_line`, incidents). The checks now
+  stream the log file and fail closed when they cannot read it.
+- **"Could not read" is not "empty".** A status command that timed out gave an empty baseline,
+  and then an old `done` looked fresh. An unreliable reading must never be turned into a value.
+- **Decide, record, then act.** The engine stopped a job and only then thought of writing why;
+  a crash in between, and a job that exited 0 afterwards, turned a failure into a success on
+  resume. The verdict now goes to disk before the signal. Same rule for the launch of a job:
+  start the wrapper, but let it run nothing until the state knows it (go file). Four crash
+  points, each with a test that injects the crash.
+- **Remembering a write error is not handling it.** The sticky `journalErr` let one more
+  command run after state.json could not be written. Every write now returns its error to a
+  caller that stops.
+- **Names are paths.** Fix ids and step ids became file names; `commit` took `*` as a glob and
+  would have committed whatever was staged; `expect.files` and the run folder followed
+  symlinks. All of them now go through pathguard or a strict format, and the commit step
+  checks the index against the named files before it commits.
+- **A resume is a new process with new inputs.** `--var` values and the config were not part
+  of what a resume compared; the run now stores them and refuses a change.
+- Chosen over the alternative: an unfinished launch is abandoned (new attempt) instead of
+  creating the missing go file, because the wrapper may be giving up at that very moment.
+
+## 2026-12-19: second re-review of the step engine (task 2a, round 3)
+
+A second GPT Sol pass over round 2 found what the fixes themselves left open; almost every item
+was the same lesson one level down.
+
+- **The check has to read what it judges, again.** `last_line` still read the in-memory tail, so
+  a long last line was judged by its end only. It now reads the file backwards from its end up
+  to the previous newline.
+- **"Durable" has an order.** The go file was created and the job recorded `started`: a crash
+  after the file but before it reached the disk could lose the file while the wrapper had
+  already run the command, and the resume would start a second job. The state now says
+  `releasing` (fsynced) before the file exists, and a job in that phase is never abandoned; the
+  cost is that a job whose go file was lost ends as `killed` instead of being re-run, which is
+  the safe failure.
+- **Check the identity of what you signal, then signal that thing.** `Alive` followed by
+  `kill(pid)` has a gap in which the PID can be reused. A pidfd opened first and checked after
+  closes it; without pidfd support we send nothing.
+- **The clock of the resume is not the clock of the job.** After a late resume the timeout fired
+  at once and a job that had ended in time was stopped or failed. The exit file now records the
+  end time and a finished job is judged by it.
+- **A path in a check is not a path in a write.** `commit` joined an absolute path to the working
+  directory, and the run folder was created before the deny list was consulted; `CheckIn` looked
+  at names only, not at links. All checks now run before any `mkdir`, folders are `Lstat`ed
+  down from the root, and new files are opened `O_EXCL|O_NOFOLLOW`.
+- **A bound on one thing needs a bound on its parts.** A status poll could run 10 minutes past
+  the step's deadline; each poll is now cut at the deadline or the end of the settle window (and
+  a poll cut short at the end of the window does not turn earlier good readings into
+  `status_unreliable`, which our own tests showed).
+- **A verdict from the clock is a guess until the exit file is read.** A timeout was final once
+  saved, even when the job had really ended before the deadline and only the wrapper's exit file
+  came late; the exit file is now always consulted at the end (event `timeout_overruled`).
+  Likewise: `command_end` carried the tail's last line, and a tail cut exactly at a line
+  boundary lost its first line to the capture (`TailStartsAtLine`).
+- Chosen over the alternative: a `commit` step fails when a named file is already staged, instead
+  of committing it or overwriting the index, so its cleanup can only undo what it added.

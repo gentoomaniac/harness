@@ -114,7 +114,11 @@ Details fixed in `pkg/expect` and `pkg/capout`:
 - `Result.OutputFile` is the file with the **whole** output. `output_empty`, `contains` and
   `not_contains` then stream it line by line (a line over 16 MiB, or an unreadable file, fails
   the check: fail closed), so they see everything and not only the 8 MiB tail kept in memory.
-  `last_line` and `capture` use the tail.
+  `last_line` reads the file **backwards from its end** (`capout.LastLineOfFile`) up to the
+  previous newline, so it always sees the complete last non-blank line, of any length up to
+  16 MiB; a longer one fails the check with a clear reason. The `last_line` the engine shows
+  in events, incidents and triage is that complete line too. `capture` uses the in-memory
+  tail and skips its first line when the tail was cut, as that line may be a fragment.
 - `Check` lists **every** failed check, one short reason each, for the incident file. Patterns
   are compiled once by `Compile` when the sheet is loaded.
 - Capped output (`capout.Cap`) keeps the **last** lines, cut at a line (or, for one huge line,
@@ -186,7 +190,8 @@ for each step from state.current:
 - **Long jobs:** the harness starts its own binary as a tiny wrapper,
   `harness _job --exit-file outputs/<step>.exit -- <argv>`, with `setsid`, stdin `/dev/null`
   and stdout/stderr to `outputs/<step>-<attempt>.log`. The wrapper runs the command (no shell), and when
-  it ends writes the exit code to the exit file (temp file + rename). So the exit code survives
+  it ends writes the exit code and the end time (Unix nanoseconds, second line) to the exit
+  file (temp file + rename). So the exit code survives
   a harness that died meanwhile. The wrapper's PID and start time (from `/proc/<pid>/stat`, to
   rule out PID reuse) go into `state.json` at once (`execx.Job` is that plain record).
   - The wrapper is `harness _job --exit-file <path> -- <argv...>`, a hidden command. It runs
@@ -199,9 +204,11 @@ for each step from state.current:
     that file (poll every 20 ms, default timeout 30 s) **before** it starts the command. If the
     file never appears it ends with code 125, a signal while waiting with `128+signal`; either
     way it starts nothing and writes no exit file. `execx.StartJob` takes `GoPath`/`GoTimeout`
-    (the path must not exist yet), `execx.ReleaseJob` creates the file. The engine records the
-    job between the two, so a crash in between can never leave a job running that no state
-    knows (§5, `long_command`).
+    (the path must not exist yet), `execx.ReleaseJob` creates the file (`O_EXCL`, so never
+    through a symlink) and makes it durable: it fsyncs the file and its folder. The engine
+    records the job between the two, so a crash in between can never leave a job running that
+    no state knows (§5, `long_command`). The log is opened with `O_NOFOLLOW`, as the wrapper and
+    the job append to it through that descriptor.
   - `LogPath` and `ExitPath` must be absolute, and **`ExitPath` must not exist**: the engine
     uses a fresh path per attempt (`<step>-<attempt>.exit`), so an old file can never pass for
     the result of this job.
@@ -210,16 +217,25 @@ for each step from state.current:
   - **Failed start:** everything that can fail (the boot ID) is read before the wrapper starts.
     If reading the start time fails afterwards, the wrapper gets SIGTERM, so it stops the job's
     own process group, and is waited for (at most its kill grace plus 5 s, then SIGKILL).
-  - **PID reuse:** `Alive` is true only if `kill(pid, 0)` succeeds, the process is not a
+  - **Signals go through a pidfd:** `execx.SignalJob(job, sig)` opens a pidfd for the recorded
+    PID **first**, then checks the identity (boot ID and start time below, not a zombie), then
+    sends the signal with `pidfd_send_signal`. A PID reused before the open fails the identity
+    check; one reused after it cannot be reached through the pidfd. The engine has no
+    `kill(pid)` anywhere. Without pidfd support (before Linux 5.3, or a sandbox that forbids
+    it) `SignalJob` sends nothing and returns `ErrNoPidfd`: the step then fails with an
+    internal error (exit 1), because a stop that might hit an unrelated process is worse than
+    no stop. (Same rule as the degraded mode of process groups above, which only signals the
+    leader through `os.Process`.)
+  - **PID reuse:** `Alive` is true only if the process is not a
     zombie (`Z`), the kernel boot ID (`/proc/sys/kernel/random/boot_id`, stored in the `Job`)
     is the same, and field 22 of `/proc/<pid>/stat` (start time in clock ticks since boot)
     equals the recorded one. The stat line is parsed after its last `)`, because the command
     name in field 2 may contain spaces and parentheses.
   - `Job.Wait()` works only in the process that started the job; after a resume the job is
-    polled with `Alive` and the exit file read with `ReadExit` (missing = still running or
-    killed, garbage = error).
+    polled with `Alive` and the exit file read with `ReadExitFile` (code and end time; missing =
+    still running or killed, garbage or no end time = error).
 - **Waiting** is event-based: `Wait()` on the wrapper while this harness process started it;
-  after a resume, a liveness check (`kill(pid, 0)` plus the start time) every few seconds. The
+  after a resume, a liveness check (`/proc` start time and boot ID) every few seconds. The
   `status` command runs every `poll` interval and once after the job ends. The model is never
   called while waiting.
 - **Job outcome:** **done** = the `done` pattern on the status's last line (for a fresh id, see
@@ -275,7 +291,7 @@ for each step from state.current:
   `command` (`command`, `log`), `command_end` (`exit`, `last_line`, `duration_ms`, `timed_out`,
   `incomplete`, `group_not_cleaned`), `job_start` (`command`, `pid`, `log`, `exit_file`,
   `baseline_id`), `job_status` (`last_line`, `id`, `verdict`: pending, done or failed),
-  `job_end` (`exit`, or `reason` when it was stopped or killed), `expect` (`passed`,
+  `job_end` (`exit` and `ended_at`, or `reason` when it was stopped or killed), `expect` (`passed`,
   `failures`), `step_end` (`ok`, `reason`), `retry` (`retry`, `retries`, `why`), `triage`
   (`decision`, `fix_id`, `notes`), `escalation` (`reason`, `incident`), `resume`
   (`from_status`, `job`), `run_end` (`status`, `reason`, `incident`).
@@ -290,46 +306,79 @@ for each step from state.current:
 - **`commit`:** commits exactly the named files, through `execx.Run` without the policy (the
   policy denies `git add` and `git commit` for everybody else), with `GIT_LITERAL_PATHSPECS=1`
   (a file named `*` is a file, not a glob):
-  1. every path goes through pathguard (root and deny list); a path outside the workspace or
-     denied fails with `refused`;
-  2. a path must be a regular file (Lstat on the name as written: a symlink or a directory fails
-     with `commit_failed`), or a **tracked file that is gone**, which commits its deletion; a
-     missing file that git does not track fails;
-  3. `git add -- <files>`, then `git diff --cached --name-only --no-renames -z` must list nothing
+  1. a path is absolute (taken as it is) or relative (to the working directory); it goes through
+     pathguard (root and deny list); a path outside the workspace or denied fails with
+     `refused`;
+  2. a path must be a regular file (Lstat on the path as written, before symlinks are resolved:
+     a symlink or a directory fails with `commit_failed`), or a **tracked file that is gone**,
+     which commits its deletion; a missing file that git does not track fails;
+  3. a named file that **already has staged changes** (`git diff --cached` on the named paths)
+     fails the step with `commit_failed` before anything is added. We chose failing over
+     committing the staged version or over overwriting the index: either would commit
+     something other than what the person staged, or lose it. It also means the cleanup below
+     only ever undoes what this step added;
+  4. `git add -- <files>`, then `git diff --cached --name-only --no-renames -z` must list nothing
      but the named files (and at least one). Any other staged change, say one staged earlier
      by a person, makes the step fail with the files named in the incident, and the named
      files are unstaged again (`git reset -q -- <files>`; the foreign staged file is left alone);
-  4. `git commit -q -m <message> -- <files>`; if it fails the named files are unstaged too.
+  5. `git commit -q -m <message> -- <files>`; if it fails the named files are unstaged too.
   Author and committer are `[git] author` of the config (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`),
   passed to these git commands only: execx gives git an environment without the user's config.
   A named file that has no changes is no error as long as another named file has.
 - **`long_command`:** both the command and the `status` command go through the policy before
   anything starts (a refusal is the step's failure). With `fresh`, the baseline status runs
   first (its exit code and `done`/`fail` are ignored; only the id is read).
-  - **Unreliable status:** a status command that timed out, whose output is `Incomplete`, or
-    that cannot be run is *unreliable*; its exit code alone is never a reason. Before the start
+  - **Unreliable status:** a status command that was refused by the policy, could not be started
+    (exit code 127: not found, not executable), timed out, whose output was **truncated** (more
+    than the 8 MiB kept) or is `Incomplete` is *unreliable*; any other exit code alone is never
+    a reason. Before the start
     (the baseline) it fails the step with `status_unreliable`: an empty baseline comes only
     from a reliable status without an id, never from a failed read, or an old `done` could pass
     as fresh. After the start an unreliable status is ignored: no verdict, the wait goes on, the
     `job_status` event carries `unreliable`. If the settle window ends with the last status
-    unreliable, the failure is `status_unreliable` too.
-  - **Launch handshake** (a crash must never leave a job no state knows, nor start two):
-    (a) `state.json` gets the `job` record in phase `launching` (attempt, log, exit and go
-    paths), `waiting_job`; (b) `execx.StartJob` starts the wrapper with `--go-file`: it runs
-    nothing until that file exists; (c) the PID, start time and boot ID are saved (phase
-    `started`) and `job_start` is written; (d) `execx.ReleaseJob` creates `<exit-path>.go`.
-    A failure to write at any stage stops the run before the next one. On a resume the job is
-    re-attached only if its phase is `started` **and** the go file exists. Otherwise the
-    attempt is **abandoned** (event `job_abandoned`): a `launching` record has no PID, and its
-    wrapper, if it exists, never got a go file and ends on its own after the go timeout (30 s);
-    a `started` record without a go file is killed with SIGKILL if `Alive` (it has started
-    nothing, so no process group is left). We chose abandoning over creating the missing go
-    file because the file might have been created in the very moment the wrapper gave up;
-    a new attempt (new number, new files) has no such race. Abandoned attempts are not
-    counted as retries.
+    unreliable, the failure is `status_unreliable` too (a poll that was only cut short by the end
+    of the window does not count once an earlier poll was reliable).
+  - **Bounded polls:** every status command runs for at most
+    `min(10 min, time left until the step's deadline, or until the end of the settle window)`.
+    When the deadline passes during a poll, the expiry is handled like any timeout: the verdict
+    is saved, then the wrapper is signalled (abort verdict below).
+  - **Launch handshake** (a crash must never leave a job no state knows, nor start two, nor
+    lose one that ran). The job record has four phases, each saved before the next step:
+    (a) `launching` (attempt, log, exit and go paths), `waiting_job`; (b) `execx.StartJob`
+    starts the wrapper with `--go-file`: it runs nothing until that file exists; (c) `started`:
+    PID, start time and boot ID, `job_start` written; (d) `releasing`, saved **before** the go
+    file exists, so from here on the state says "this job may have run"; (e) `ReleaseJob`
+    creates `<exit-path>.go` and fsyncs the file and its folder; (f) `running`.
+    A failure to write at any stage stops the run before the next one.
+    On a resume:
+    - `launching` or `started` (and no go file): the command never ran. The attempt is
+      **abandoned** (event `job_abandoned`); a wrapper that was recorded and lives is killed
+      through its pidfd (it has started nothing, so no process group is left), one that was not
+      recorded ends on its own after the go timeout (30 s). A new attempt (new number, new
+      files) starts. Abandoned attempts are not counted as retries.
+    - `releasing` or `running`: the job may have run (the go file can exist and the wrapper
+      can have started the command even if the file is lost in the crash), so it is **never
+      abandoned**: with the wrapper alive the run re-attaches, with the wrapper gone the exit
+      file is read, and a missing exit file means `killed`, never a second run. A job that
+      never got its go file thus ends as `killed` once its wrapper gave up; `on_fail` decides
+      what follows.
+    We chose judging over completing the release on resume (creating the missing go file)
+    because the file might be created in the very moment the wrapper gives up.
   - The job gets `outputs/<step>-<attempt>.log`, `.exit` and `.exit.go` (absolute, new per
     attempt). Waiting: `Job.Wait` in a goroutine when this process started the job, else
     `Alive` every `AliveInterval` (3 s); `status` every `poll`.
+  - **Deadline and late resume:** the deadline is the recorded start time plus `timeout`. A
+    resume first checks whether the job already ended (wrapper gone): it is then settled
+    before any timeout is armed and judged by the **end time in its exit file**: ended after
+    the deadline = `timeout`, ended before it = judged on its merits (status, `expect`), however
+    late the resume is. The same check decides the race where the timer fires just after the
+    job ended. A job still running past its deadline at the resume is aborted as `timeout`.
+  - **Timeout adjudication:** a recorded `timeout` abort is provisional. When the wrapper has
+    ended (after SIGTERM, or SIGKILL after the grace period; on a resume the same), the exit
+    file is read: its end time at or before the deadline means the job ended in time and only
+    the exit file came late, so the abort is dropped (event `timeout_overruled`) and the job
+    is judged on its merits (exit code, status, `expect`). No exit file, or an end time after
+    the deadline, stays `timeout`. Other aborts (fail pattern, stale) are final.
   - **Abort verdict:** when the engine decides a job failed (a `fail` match on a status with
     a new id, or `timeout`, counted from the job's recorded start time so a resume keeps the
     deadline), the reason goes into `state.json` (`job.abort`, `job.abort_detail`) **before**
@@ -534,12 +583,20 @@ Details fixed in `pkg/rundir`:
   (workspace root and deny list) and refuse when `harness/`, `harness/runs/` or the run folder
   is a symlink, not a directory, outside the root or denied; `List` sorts by length, then name (so `-10`
   follows `-2`); `Latest` is the last of it.
+- **Writes stay inside the run folder:** `rundir.Create` runs every deny-list, containment and
+  symlink check on `harness/runs` **before** it creates a folder, so a refused workspace is
+  left untouched. `CheckIn` (used for every attempt file and incident) looks at each folder
+  from the workspace root down to the file's folder with `Lstat` and refuses a symlink on the
+  way, not only a path that leaves the folder lexically. New files of an attempt are created
+  with `O_CREATE|O_EXCL|O_NOFOLLOW` (`rundir.CreateFile`: an existing file or link is an
+  error, never overwritten or followed); `events.jsonl` and `lock` are opened with
+  `O_NOFOLLOW`; the temp-file-and-rename writes replace a link instead of following it.
 - `state.json` is written through a temp file in the same folder, fsynced, renamed, and the
   folder fsynced. Fields: `run_id`, `sheet_path`, `sheet_hash` (SHA-256 of the sheet file),
   `status` (`running`, `waiting_job`, `escalated`, `stopped`, `done`, `failed`), `step` (index)
   and `step_id`, `vars` (effective variables), `config_hash`, `counters` (by step id:
   `attempts`, `retries`, `triage_calls`), `captured`,
-  `job` (the `execx.Job` fields plus `phase` (`launching`, `started`), `step_id`, `attempt`,
+  `job` (the `execx.Job` fields plus `phase` (`launching`, `started`, `releasing`, `running`), `step_id`, `attempt`,
   `log_path`, `exit_path`, `go_path`, `baseline_id`, and `abort`/`abort_detail` once the engine
   decided to stop it; only while a job is running), `parent`, `followup`, `judge_round`,
   `started_at`, `ended_at`, `version` (harness build).
