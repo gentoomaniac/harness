@@ -90,3 +90,13 @@ across a crash.
   symlink is refused outright: its target is unknown, so it cannot be judged. `..` is cleaned
   lexically before resolving; that is safe because the cleaned path is what is checked and
   returned.
+
+## 2026-12-19: execx parsing and policy
+
+- **Refuse shell syntax instead of keeping it literal.** `a | b` could be read as a pipe by the
+  model and as three literal words by us; an error that names the character removes the
+  mismatch. A backslash outside quotes is refused for the same reason.
+- **Unknown git global options are refused.** `git --opt x push` hides the subcommand if we do
+  not know that `--opt` takes an argument, so only options we know are skipped.
+- **Denies match the basename of argv[0]**, so a path (`/bin/rm`, `./rm`) cannot slip past a
+  name check. The deny tables are package-level data with their reasons, so the error says why.

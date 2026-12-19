@@ -274,10 +274,44 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   symlink-free; `cwd` is relative to it (an absolute one inside it is accepted) and must stay
   inside it after symlinks; `deny` entries are made absolute against the root. `judge.command`
   must contain `{packet}`. An MCP server has exactly one of `command` and `url`.
-- **Built-in denies**, whatever the allowlist says: `git push`, `git add`/`git commit` (only
-  the `commit` step kind commits, and only its named files), `rm`, `sudo`, package managers,
-  `curl`/`wget`/`ssh`. Deleting is never offered; the harness itself writes only in the run
-  folder and through `edit`/`commit`.
+- **Parsing** (`execx.Split`): words split on blanks; single quotes are literal; double quotes
+  allow only the escapes `\"` and `\\`. Outside quotes `| ; & < > $ \` ( ) * ? \`, a newline
+  and `~` at the start of a word are errors that name the character: nothing is expanded or
+  globbed, so a command never means more than it says. Unterminated quotes and an empty
+  command are errors too.
+- **Built-in denies** (`execx/denies.go`), checked before the allowlist and whatever it says;
+  a program is matched by the basename of `argv[0]`, so `/bin/rm` and `./rm` count as `rm`:
+  - launchers: `sh bash zsh dash fish ksh csh tcsh busybox env xargs nohup setsid timeout nice
+    ionice exec eval command builtin time chroot unshare nsenter stdbuf flock script watch
+    parallel`
+  - interpreters and debuggers: `perl python python3 ruby node lua awk gawk gdb strace ltrace`
+  - file writers: `find` (`-exec`, `-delete`), `tee`, `dd`
+  - privilege: `sudo su doas pkexec`; deleting: `rm rmdir shred unlink`
+  - network: `curl wget ssh scp sftp rsync nc ncat socat telnet ftp`
+  - installers: `emerge apt apt-get dnf yum pacman pip pip3 npm npx yarn pnpm cargo gem brew
+    flatpak snap`; containers: `podman docker`
+  - `git` is **read-only**: the subcommand is found after the global options and must be one
+    of `status log diff show rev-parse describe ls-files blame grep shortlog cat-file`;
+    everything else (also aliases and subcommands added by later git versions) is denied.
+    Global options `-c`, `--config-env`, `--exec-path`, `--git-dir`, `--work-tree`,
+    `--namespace` are denied in every spelling; `-C <dir>` and a few argument-less flags
+    (`--no-pager`, ...) are skipped; any other global option is refused, since it might take an
+    argument and hide the subcommand. After the subcommand, `--output*`, `--ext-diff`,
+    `--textconv`, `--open-files-in-pager` (also abbreviated, as git allows) and, for `grep`,
+    `-O` are denied: they write files or run programs. Every token after the subcommand is
+    checked, also after a `--` (an option operand such as `--format=--` must not hide what
+    follows), so a path literally named `--output...` is refused too. Only the `commit` step kind commits,
+    and only its named files.
+  - `make` has no deny: it runs only if an allowlist pattern names it, as written
+    (`["make", "check"]`, not `["make", "*"]` unless the project means it).
+  - Allowlist literals for `argv[0]` match as written: `/tmp/make` is not `make`. The deny
+    check uses the basename, the allowlist does not.
+- **Environment for git** (set by `execx` for every caller): `GIT_CONFIG_GLOBAL=/dev/null`,
+  `GIT_CONFIG_NOSYSTEM=1`, `GIT_NO_LAZY_FETCH=1`, `GIT_TERMINAL_PROMPT=0`, `GIT_PAGER=cat`, and
+  `GIT_EXTERNAL_DIFF` removed. The repository's own `.git/config` stays in effect (a `diff`
+  driver or alias there could run a program): the project and its repository are trusted.
+  Deleting is never offered; the harness itself writes only in the run folder and through
+  `edit`/`commit`.
 - All harness-made writes and reads (edits, excerpts, run folder) must resolve inside
   `workspace.root` (symlinks resolved); `workspace.deny` lists paths that stay forbidden even
   inside it. `pkg/pathguard` does this: relative paths are taken against the root (or a base),
