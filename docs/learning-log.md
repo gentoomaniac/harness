@@ -100,3 +100,10 @@ across a crash.
   not know that `--opt` takes an argument, so only options we know are skipped.
 - **Denies match the basename of argv[0]**, so a path (`/bin/rm`, `./rm`) cannot slip past a
   name check. The deny tables are package-level data with their reasons, so the error says why.
+- **Process groups, not just the child.** `make check` starts compilers, which start more
+  processes; killing only the child would leave them running into the next step. `Setpgid` plus
+  `kill(-pgid)` reaches all of them, and a final SIGKILL to the group after the leader ends
+  catches children that outlive it. A process that escapes the group (own `setsid`) can still
+  hold the output pipe, so `Wait` is bounded by `WaitDelay`.
+- **A log that fails must not kill the command.** Writing to a closed log would break the pipe
+  and the child would die of SIGPIPE; `Run` keeps going and reports the log error afterwards.

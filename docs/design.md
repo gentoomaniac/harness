@@ -154,6 +154,19 @@ for each step from state.current:
 ```
 
 - **Success is only `expect`.** The model's words never mark a step done.
+- **Commands** (`execx.Run`): no shell, stdin `/dev/null`, stdout and stderr on one pipe so
+  their order is kept, teed to the run folder's log and to an in-memory tail (last 8 MiB, with
+  a `Truncated` flag). The child leads its own process group. On timeout or cancel the group
+  gets SIGTERM, and SIGKILL after 5 s, so a grandchild that ignores SIGTERM does not outlive
+  the step. On **every** end of the command the rest of its group is killed. To never signal a
+  reused group ID, the leader is waited for with `waitid(WEXITED|WNOWAIT)`: it stays a zombie
+  and keeps its PID (the group ID) until the group is killed, and only then is it reaped.
+  Only a successful `waitid` leads to the group kill; if it fails (say a sandbox forbids it),
+  the error is logged, the command is just waited for, the group is left alone (its ID might
+  be reused by then) and the result says `GroupNotCleaned`. Run reads the output through a
+  pipe of its own: if a process outside the group still holds it 2 s after the command ended,
+  the result says `Incomplete`, whatever the exit status. A command that cannot start (not found, not executable) is a step failure: exit
+  code 127 with the error text as output, not an internal error.
 - **Long jobs:** the harness starts its own binary as a tiny wrapper,
   `harness _job --exit-file outputs/<step>.exit -- <argv>`, with `setsid`, stdin `/dev/null`
   and stdout/stderr to `outputs/<step>.log`. The wrapper runs the command (no shell), and when
@@ -320,6 +333,9 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   input. **Known limit:** a symlink swapped in between check and use is not caught (the model
   has no way to make links, but a project script could). Code that writes must open the final
   path component with `O_NOFOLLOW`.
+- **Known limit:** descendants that leave the process group (`setsid`, daemonizing) are not
+  tracked or killed; only cgroups would catch them, and they need system tooling (root or a
+  delegated cgroup) that a plain user binary cannot assume.
 - **Known limit:** an allowed command (`make check`, a project script) can itself write
   anywhere. R15 binds what the harness and the model do; the project's scripts are trusted as
   written by their authors.
