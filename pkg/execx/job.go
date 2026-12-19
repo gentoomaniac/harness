@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // bootIDPath holds a random ID that changes with every boot.
@@ -34,6 +36,13 @@ type JobSpec struct {
 	// It must not exist yet: use a fresh path for every attempt (`<step>-<attempt>.exit`), so a
 	// leftover file can never be mistaken for the result of this job.
 	ExitPath string
+	// GoPath, if set, is an absolute path the wrapper waits for before it starts the command:
+	// the caller records the job first and then releases it with ReleaseJob. A wrapper that
+	// never gets the file (the caller crashed in between) ends after GoTimeout without running
+	// anything. It must not exist yet. Use a fresh path per attempt, like ExitPath.
+	GoPath string
+	// GoTimeout is how long the wrapper waits for GoPath; zero means its default of 30s.
+	GoTimeout time.Duration
 }
 
 // Job identifies a started wrapper process. It is plain data so it can go into state.json;
@@ -84,7 +93,9 @@ func StartJob(spec JobSpec) (*Job, error) {
 			return nil, fmt.Errorf("find own binary: %w", err)
 		}
 	}
-	log, err := os.OpenFile(spec.LogPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	// O_NOFOLLOW: the wrapper and the job append to this file through the inherited descriptor,
+	// so a symlink swapped in at the path must not redirect that.
+	log, err := os.OpenFile(spec.LogPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("open job log: %w", err)
 	}
@@ -96,7 +107,14 @@ func StartJob(spec JobSpec) (*Job, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read boot id: %w", err)
 	}
-	args := append([]string{jobCommand, "--exit-file", spec.ExitPath, "--"}, spec.Argv...)
+	args := []string{jobCommand, "--exit-file", spec.ExitPath}
+	if spec.GoPath != "" {
+		args = append(args, "--go-file", spec.GoPath)
+		if spec.GoTimeout > 0 {
+			args = append(args, "--go-timeout", spec.GoTimeout.String())
+		}
+	}
+	args = append(append(args, "--"), spec.Argv...)
 	cmd := exec.Command(self, args...)
 	cmd.Dir = spec.Dir
 	cmd.Env = buildEnv(spec.Argv, spec.Env)
@@ -134,15 +152,49 @@ func stopStartedWrapper(cmd *exec.Cmd) {
 }
 
 func checkJobPaths(spec JobSpec) error {
-	for name, path := range map[string]string{"log": spec.LogPath, "exit": spec.ExitPath} {
+	paths := map[string]string{"log": spec.LogPath, "exit": spec.ExitPath}
+	if spec.GoPath != "" {
+		paths["go"] = spec.GoPath
+	}
+	for name, path := range paths {
 		if !filepath.IsAbs(path) {
 			return fmt.Errorf("job %s path %q must be absolute", name, path)
 		}
 	}
-	if _, err := os.Lstat(spec.ExitPath); err == nil {
-		return fmt.Errorf("job exit file %s already exists; use a fresh path per attempt", spec.ExitPath)
+	// A leftover go file would release the wrapper at once; a leftover exit file could be
+	// taken for this job's result.
+	for _, path := range []string{spec.ExitPath, spec.GoPath} {
+		if _, err := os.Lstat(path); path != "" && err == nil {
+			return fmt.Errorf("job file %s already exists; use a fresh path per attempt", path)
+		}
 	}
 	return nil
+}
+
+// ReleaseJob creates the go file of a job started with JobSpec.GoPath, so its wrapper starts
+// the command, and makes the file durable: it syncs the file and its directory before it
+// returns. It fails if the file exists already. The wrapper may see the file, and run the
+// command, before the sync is done; a crash in between can lose the file though the command
+// ran, so a caller must record "release under way" durably before it calls ReleaseJob and
+// treat that record as "the job may have run".
+func ReleaseJob(goPath string) error {
+	file, err := os.OpenFile(goPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(goPath))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 // Wait blocks until the wrapper has ended and reaps it. It only works for a job started by
@@ -166,28 +218,85 @@ func Alive(job Job) bool {
 	if bootID, err := readBootID(); err != nil || bootID != job.BootID {
 		return false
 	}
-	if err := syscall.Kill(job.PID, 0); err != nil && !errors.Is(err, syscall.EPERM) {
-		return false
-	}
 	state, startTime, err := readProcStat(job.PID)
 	return err == nil && state != "Z" && state != "X" && startTime == job.StartTime
 }
 
-// ReadExit reads the exit file of a job. ok is false while the file does not exist yet; a file
-// that exists but holds no exit code is an error.
+// ErrNoPidfd means the kernel offers no pidfd (before Linux 5.3). Without one a signal to a
+// recorded PID could hit an unrelated process that reused it, so SignalJob sends nothing.
+var ErrNoPidfd = errors.New("pidfd_open is not supported: a recorded process cannot be signalled safely, so the harness sends no signal (needs Linux 5.3 or later)")
+
+// pidfdOpen is a variable only so tests can make the kernel lack pidfd.
+var pidfdOpen = unix.PidfdOpen
+
+// SignalJob sends sig to the wrapper process of job, if that process is still the one that was
+// started, and reports whether it did. The order matters: a pidfd is opened first, it stays
+// bound to the process it was opened for, and only then is the identity (boot ID, start time,
+// not a zombie) checked. A PID that was reused before the open fails that check; one reused
+// after it cannot be reached through the pidfd. So the signal never goes to another process. A
+// process that is gone is not an error. Without pidfd support the result is ErrNoPidfd.
+func SignalJob(job Job, sig syscall.Signal) (signalled bool, err error) {
+	fd, err := pidfdOpen(job.PID, 0)
+	switch {
+	case errors.Is(err, syscall.ESRCH):
+		return false, nil
+	case errors.Is(err, syscall.ENOSYS), errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EINVAL):
+		return false, fmt.Errorf("%w: %v", ErrNoPidfd, err)
+	case err != nil:
+		return false, err
+	}
+	defer unix.Close(fd)
+	if !Alive(job) {
+		return false, nil
+	}
+	if err := unix.PidfdSendSignal(fd, sig, nil, 0); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// Exit is what the wrapper writes to the exit file when the job ends.
+type Exit struct {
+	Code int
+	// EndedAt is the wall-clock time the job ended, as the wrapper saw it. A wall-clock time, so
+	// it can be compared after a restart of the harness (a monotonic reading would not survive
+	// one).
+	EndedAt time.Time
+}
+
+// ReadExit reads the exit code from the exit file of a job; see ReadExitFile.
 func ReadExit(path string) (code int, ok bool, err error) {
+	exit, ok, err := ReadExitFile(path)
+	return exit.Code, ok, err
+}
+
+// ReadExitFile reads the exit file of a job: the exit code on the first line and, on the second,
+// the end time in Unix nanoseconds. ok is false while the file does not exist yet; a file that
+// exists but holds no exit code and end time is an error.
+func ReadExitFile(path string) (exit Exit, ok bool, err error) {
 	content, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return 0, false, nil
+		return Exit{}, false, nil
 	}
 	if err != nil {
-		return 0, false, err
+		return Exit{}, false, err
 	}
-	code, err = strconv.Atoi(strings.TrimSpace(string(content)))
+	fields := strings.Fields(string(content))
+	if len(fields) != 2 {
+		return Exit{}, false, fmt.Errorf("exit file %s: %q is not an exit code and an end time", path, content)
+	}
+	if exit.Code, err = strconv.Atoi(fields[0]); err != nil {
+		return Exit{}, false, fmt.Errorf("exit file %s: %q is not an exit code", path, fields[0])
+	}
+	nanos, err := strconv.ParseInt(fields[1], 10, 64)
 	if err != nil {
-		return 0, false, fmt.Errorf("exit file %s: %q is not an exit code", path, content)
+		return Exit{}, false, fmt.Errorf("exit file %s: %q is not an end time", path, fields[1])
 	}
-	return code, true, nil
+	exit.EndedAt = time.Unix(0, nanos)
+	return exit, true, nil
 }
 
 func readBootID() (string, error) {

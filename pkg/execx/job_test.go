@@ -255,7 +255,9 @@ func TestReadExit(t *testing.T) {
 		wantErr  bool
 	}{
 		{name: "missing", path: filepath.Join(dir, "none")},
-		{name: "code", path: write("code", "12\n"), wantCode: 12, wantOK: true},
+		{name: "code and end time", path: write("code", "12\n1700000000000000000\n"), wantCode: 12, wantOK: true},
+		{name: "code only", path: write("code-only", "12\n"), wantErr: true},
+		{name: "bad end time", path: write("bad-time", "12\nsoon\n"), wantErr: true},
 		{name: "garbage", path: write("garbage", "oops"), wantErr: true},
 		{name: "empty", path: write("empty", ""), wantErr: true},
 		{name: "not a file", path: dir, wantErr: true},

@@ -195,6 +195,13 @@ for each step from state.current:
     When the job ends, what is left of its group is killed (same `WNOWAIT` rule as for
     commands), then the exit file is written: `128+signal` for a signalled job, `127` for one
     that could not start. Stopping a job: signal the wrapper.
+  - **Launch handshake:** `--go-file <path> [--go-timeout <dur>]` makes the wrapper wait for
+    that file (poll every 20 ms, default timeout 30 s) **before** it starts the command. If the
+    file never appears it ends with code 125, a signal while waiting with `128+signal`; either
+    way it starts nothing and writes no exit file. `execx.StartJob` takes `GoPath`/`GoTimeout`
+    (the path must not exist yet), `execx.ReleaseJob` creates the file. The engine records the
+    job between the two, so a crash in between can never leave a job running that no state
+    knows (§5, `long_command`).
   - `LogPath` and `ExitPath` must be absolute, and **`ExitPath` must not exist**: the engine
     uses a fresh path per attempt (`<step>-<attempt>.exit`), so an old file can never pass for
     the result of this job.
