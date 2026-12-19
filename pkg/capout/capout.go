@@ -61,6 +61,18 @@ func tailAtRuneBoundary(line string, maxBytes int) string {
 	return line[start:]
 }
 
+// TruncateBytes shortens text to at most size bytes, without cutting a character.
+func TruncateBytes(text string, size int) string {
+	size = max(size, 0)
+	if len(text) <= size {
+		return text
+	}
+	for size > 0 && !utf8.RuneStart(text[size]) {
+		size--
+	}
+	return text[:size]
+}
+
 // LastLine returns the last line of output that is not blank, without trailing whitespace.
 // It returns "" when there is none.
 func LastLine(output []byte) string {

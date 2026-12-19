@@ -100,3 +100,23 @@ func TestLastLine(t *testing.T) {
 		})
 	}
 }
+
+func TestTruncateBytes(t *testing.T) {
+	tests := []struct {
+		text string
+		size int
+		want string
+	}{
+		{"abc", 5, "abc"},
+		{"abc", 2, "ab"},
+		{"abc", 0, ""},
+		{"abc", -3, ""},
+		{"aéb", 2, "a"}, // the cut would fall inside é
+		{"aéb", 3, "aé"},
+	}
+	for _, tt := range tests {
+		if got := TruncateBytes(tt.text, tt.size); got != tt.want {
+			t.Errorf("TruncateBytes(%q, %d) = %q, want %q", tt.text, tt.size, got, tt.want)
+		}
+	}
+}
