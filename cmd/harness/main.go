@@ -29,6 +29,7 @@ type app struct {
 
 	Run    runCmd    `cmd:"" help:"Run a run sheet."`
 	Status statusCmd `cmd:"" help:"Show where a run stands, on one screen."`
+	Tail   tailCmd   `cmd:"" help:"Print the events of a run as readable lines."`
 	Runs   runsCmd   `cmd:"" help:"List the runs of the workspace, newest first."`
 
 	// Job is the wrapper that execx.StartJob runs around a detached command; not for people.
@@ -72,6 +73,15 @@ type statusCmd struct {
 }
 
 func (c *statusCmd) Run(a *app) error { return a.env().Status(c.RunID, c.JSON) }
+
+type tailCmd struct {
+	RunID  string `arg:"" optional:"" name:"run-id" help:"Run id; default: the latest run."`
+	Follow bool   `short:"f" help:"Keep printing new events until the run ends (Ctrl-C stops)."`
+}
+
+func (c *tailCmd) Run(a *app) error {
+	return a.env().Tail(context.Background(), c.RunID, c.Follow)
+}
 
 type runsCmd struct{}
 

@@ -668,6 +668,9 @@ tests call it directly and the end-to-end tests run the built binary
   without `state.json` (a detached run that is still starting) is `starting`. `--json` prints the
   same `StatusView`; its field names are an interface (documented in `docs/usage.md`). No id
   means the latest run.
+- **`tail [<run-id>] [-f]`**: prints every event with the same printer `run` uses. With `-f` it
+  keeps polling until `run_end` has been printed or SIGINT/SIGTERM arrives (exit 0); an
+  interrupted run has no `run_end`, so `tail -f` of it waits until Ctrl-C.
 - **`runs`**: id, status, sheet file, start and duration, newest first (`rundir.List`).
 - **Signals:** the first SIGINT or SIGTERM cancels the engine's context. The state stays as
   written, so a waiting job keeps `waiting_job` and the job (own session) goes on; the CLI
