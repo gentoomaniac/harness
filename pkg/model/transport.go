@@ -12,13 +12,12 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 )
 
 const (
-	// connectAttempts is how often a request is sent when the connection is refused or reset:
+	// connectAttempts is how often a request is sent when no connection can be made:
 	// the first try and two retries. Nothing else is retried: a request the server got may have
 	// been answered in part, and a timeout would only wait as long again.
 	connectAttempts = 3
@@ -101,7 +100,7 @@ func (t *transport) do(ctx context.Context, method, path string, payload []byte,
 			return fmt.Errorf("request to %s failed: %w", target, err)
 		}
 		if attempt == connectAttempts {
-			return fmt.Errorf("%w: %s refused the connection %d times (is the server running?): %v", ErrUnreachable, t.profile.Endpoint, attempt, err)
+			return fmt.Errorf("%w: %s could not be connected to, %d tries (is the server running?): %v", ErrUnreachable, t.profile.Endpoint, attempt, err)
 		}
 		select {
 		case <-time.After(delay):
@@ -112,12 +111,9 @@ func (t *transport) do(ctx context.Context, method, path string, payload []byte,
 	}
 }
 
-// isConnectionError is true for a connection that could not be made or was reset, where the
-// request cannot have been handled.
+// isConnectionError is true for a connection that could not be made, where the server cannot
+// have seen the request.
 func isConnectionError(err error) bool {
-	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) {
-		return true
-	}
 	var opError *net.OpError
 	return errors.As(err, &opError) && opError.Op == "dial" && !opError.Timeout()
 }

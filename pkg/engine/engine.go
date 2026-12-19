@@ -183,6 +183,7 @@ func (e *Engine) Run(ctx context.Context) (Outcome, error) {
 		return Outcome{}, err
 	}
 	defer e.run.Unlock()
+	defer e.guard.Close() // the root fd the file tools opened
 	// Only under the lock: before it, a second process that is about to start the same run could
 	// pass this check too.
 	if e.run.HasState() {
@@ -218,6 +219,7 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 		return Outcome{}, err
 	}
 	defer e.run.Unlock()
+	defer e.guard.Close() // the root fd the file tools opened
 	state, err := e.run.LoadState()
 	if err != nil {
 		return Outcome{}, err

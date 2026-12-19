@@ -75,8 +75,8 @@ func TestEditFailures(t *testing.T) {
 func TestEditOfALinkChangesItsTargetAndKeepsTheLink(t *testing.T) {
 	ws := newWorkspace(t)
 	ws.write("real.txt", "one\n")
-	// pathguard resolves the link, so the edit lands on the real file; the Lstat check in
-	// replaceOnce only guards against a link swapped in after that.
+	// pathguard resolves the link, so the edit lands on the real file; tools.ReplaceOnce opens
+	// the resolved path with openat2, which refuses a link swapped in after that.
 	if err := os.Symlink("real.txt", filepath.Join(ws.root, "link.txt")); err != nil {
 		t.Fatal(err)
 	}

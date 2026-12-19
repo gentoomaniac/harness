@@ -146,7 +146,7 @@ func TestOllamaRetriesOnlyRefusedConnections(t *testing.T) {
 	client, _ := New(ollamaProfile(url))
 	started := time.Now()
 	_, err := client.Chat(context.Background(), Request{})
-	if !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), url) || !strings.Contains(err.Error(), "3 times") {
+	if !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), url) || !strings.Contains(err.Error(), "3 tries") {
 		t.Fatalf("error = %v", err)
 	}
 	if took := time.Since(started); took > 2*time.Second {

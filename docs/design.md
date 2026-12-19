@@ -485,7 +485,7 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
 - `Response` carries token counts (prompt, completion) and `Timings` (total as measured by the
   client; load, prompt-eval and eval as the server reports them).
 - **Transport (ollama and openai):** one JSON POST per `Chat`, timeout per request (default 10
-  min). Only a refused or reset connection is retried (3 tries, 1 s then 2 s apart; a request the
+  min). Only a connection that cannot be made is retried (3 tries, 1 s then 2 s apart; a request the
   server received is never sent twice). Errors say what to do: `model not found` names the model
   and the endpoint and says the harness never pulls models; an unreachable server names the
   endpoint. Nothing connects before the first call.
@@ -500,6 +500,22 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   `{"responses": [{"message": {...}}, ...]}` (path relative to the config file) answers each
   request with the next recorded response and fails with `ErrReplayExhausted` when they run out.
   Tests build one with `model.NewReplay` and read back the requests it received.
+
+### As built: `pkg/tools`
+
+- `Files` (guard, work dir, the step's named files, line and byte limits) makes the two file
+  tools. Both resolve the path through `pathguard` (inside the workspace, not denied, symlinks
+  resolved), then require it to be one of the step's `files`; a named file that is itself a
+  symlink is refused, so a link cannot stand in for another named file. A refusal is the tool's
+  answer to the model, not a failure of the run.
+- `read_excerpt(file, start, lines)`: `start` counts from 1, `lines` is clamped to 200, the
+  answer is cut to `limits.output_lines` / `output_bytes` **from the start** (the next part is
+  wanted, not the end, unlike command output), and a closing line says `start=N` to read on.
+- `edit(file, old, new)` is `ReplaceOnce`, the same code the `edit` step uses: `old` exactly
+  once, temp file and rename, mode kept.
+- `finish_step` has a JSON schema made per step (`step_id` fixed to the step, `fix_id` an enum of
+  the step's known fixes) and `ParseFinish` checks every rule of R7 (also the 300-character
+  notes) and returns an error in words for the nudge.
 
 ## 7. Safety (R5, R15)
 
