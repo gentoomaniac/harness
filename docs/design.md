@@ -301,9 +301,11 @@ for each step from state.current:
   kind, attempt, reason, on_fail, command, path of the full log), `## Failures` (one line each),
   `## Output` (capped to `limits.output_lines`/`output_bytes`, in a `~~~~` fence) and, if there
   were any, `## Triage notes`. It is written for `stop` as well as for `escalate`.
-- **`edit`:** the path is resolved by pathguard, must be a regular file (Lstat) and `old` must
-  occur exactly once (the incident says how often it did); the new content goes through a temp
-  file in the same folder and a rename, with the old mode. The file is not rolled back when
+- **`edit`:** the path is resolved by pathguard (a link inside the workspace is resolved to its
+  target), the file is opened with `openat2` below the workspace root (see §7), must be a
+  regular file and `old` must occur exactly once (the incident says how often it did); the new
+  content goes through a temp file in the same folder and a rename, with the old mode, and the
+  edit is dropped if the file changed since it was read. The file is not rolled back when
   `verify` fails.
 - **`commit`:** commits exactly the named files, through `execx.Run` without the policy (the
   policy denies `git add` and `git commit` for everybody else), with `GIT_LITERAL_PATHSPECS=1`
@@ -424,6 +426,9 @@ for each step from state.current:
 | triage calls | step | 1 | `limits.triage` | escalate |
 | nudges | model call | 2 | `limits.nudges` | escalate |
 | tool rounds | model call | 12 | `limits.tool_rounds` | escalate (does not count as a nudge) |
+| tool calls | model answer / model call | 8 / 24 | `limits.tool_calls_per_response`, `limits.tool_calls` | the call beyond the first 8 of an answer is not run and answered with an error; the 25th of a call ends it with `limit` |
+| time | model call | 5 min | `limits.model_call_timeout` (an `edit_from_words` step: its `timeout`) | the call ends with an error, the step escalates or fails |
+| model answer size | HTTP answer | 8 MiB | `model.max_response_bytes` | the answer is not read, the call fails |
 | judge rounds | run chain (a run and its follow-ups, see R9 below) | 3 | `limits.judge_rounds` | escalate to the user |
 | output to the model | tool result or capped output | 40 lines, 4 KB | `limits.output_lines`, `limits.output_bytes` | cut with a marker |
 
@@ -434,10 +439,15 @@ for each step from state.current:
 | `retry` | runs the step again if `retries` are left, else escalates |
 | `fix` | applies the step's `known_fixes` entry named in `fix_id` (a list of `edit`/`command` steps defined in the sheet), then retries once; no `known_fixes` or an unknown id = escalate |
 | `escalate` | escalates with the model's notes |
-| `done` | ignored, counts as `escalate` (only `expect` decides success) |
+| `done` | not offered to triage; if one comes anyway it counts as `escalate` (only `expect` decides success) |
+
+Each role is offered only its own decisions in the `finish_step` schema and in `ParseFinish`:
+triage `retry`, `fix` (only when the step has known fixes) and `escalate`; `edit_from_words`
+`done` and `escalate`. Any other decision is an invalid call (a nudge).
 
 `finish_step.step_id` must equal the current step id, else it counts as an invalid call (a
-nudge).
+nudge). Fields the schema does not have are ignored: small models add some, and only a missing
+or wrongly typed required field is invalid.
 
 ### Judge and fix lists (R8, R9)
 
@@ -457,18 +467,23 @@ One call = one fresh conversation:
 
 ```
 system: short role prompt ("You are the executor... answer only by calling finish_step")
-user:   step id, title, instruction; previous result line; capped output (<= 40 lines, 4 KB)
+user:   step id, title, instruction; previous result line; capped output (<= 40 lines, 4 KB);
+        the whole message <= 8 KB
 tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP tools
 ```
 
 - Tool loop until `finish_step` is called with valid arguments (JSON schema: `step_id`,
-  `decision` enum, `result_line`, `notes` <= 300 chars).
+  `decision` enum of the role, `result_line` one line <= 200 chars, `notes` <= 300 chars; no
+  control characters, except line breaks in `notes`).
 - A text-only reply or an invalid `finish_step` is answered by a **nudge** in the same
   conversation; after `limits.nudges` (2) the call escalates.
-- A hard cap on tool rounds per call (default 12) stops loops.
+- Hard caps stop loops: tool rounds per call (default 12), tool calls per answer (8) and per
+  call (24), and a deadline per call (5 min; an `edit_from_words` step's `timeout` when it has
+  one). The deadline and a cancel are checked before every tool runs.
 - Every tool result is capped like command output.
-- `read_excerpt` only reads files the step names (resolved inside the workspace, symlinks
-  checked); at most 200 lines. `edit` needs the old text exactly once.
+- `read_excerpt` only reads files the step names (resolved inside the workspace, no symlink on
+  the way, opened race-free, §7); at most 200 lines. `edit` needs the old text exactly once,
+  and `old` and `new` must differ.
 - The whole conversation, with token counts and timings, goes to `model/<step>-<n>.json`
   (training data for a later fine-tune of the executor).
 - Clients: `api = "ollama"` uses `POST /api/chat` with `tools`, `stream: false`,
@@ -488,7 +503,11 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   client; load, prompt-eval and eval as the server reports them).
 - **Transport (ollama and openai):** one JSON POST per `Chat`, timeout per request (default 10
   min). Only a connection that cannot be made is retried (3 tries, 1 s then 2 s apart; a request the
-  server received is never sent twice). Errors say what to do: `model not found` names the model
+  server received is never sent twice). Every answer, success or error, is read through a hard
+  limit (`model.max_response_bytes`, default 8 MiB); a larger one is an error, and the text
+  taken from a structured error is cut to 2 KB. The user and password of an endpoint URL are
+  taken out and sent as basic auth, so no error, record or event can show them
+  (`model.RedactEndpoint` does the same for anything that prints an endpoint). Errors say what to do: `model not found` names the model
   and the endpoint and says the harness never pulls models; an unreachable server names the
   endpoint. Nothing connects before the first call.
 - **Ollama:** `POST /api/chat` with `tools`, `stream:false`, `options.num_ctx/temperature/seed`;
@@ -501,23 +520,41 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
 - **Replay:** `api = "replay"` with `model.endpoint` naming a JSON file
   `{"responses": [{"message": {...}}, ...]}` (path relative to the config file) answers each
   request with the next recorded response and fails with `ErrReplayExhausted` when they run out.
-  Tests build one with `model.NewReplay` and read back the requests it received.
+  The file is read at the first request (never for a dry run), must be a regular file (opened
+  with `O_NOFOLLOW|O_NONBLOCK`, so a FIFO is refused at once instead of blocking) and at most 16 MiB. Tests build one with `model.NewReplay` and read back
+  the requests it received.
 
 ### As built: `pkg/tools`
 
-- `Files` (guard, work dir, the step's named files, line and byte limits) makes the two file
-  tools. Both resolve the path through `pathguard` (inside the workspace, not denied, symlinks
-  resolved), then require it to be one of the step's `files`; a named file that is itself a
-  symlink is refused, so a link cannot stand in for another named file. A refusal is the tool's
-  answer to the model, not a failure of the run.
+- `NewFiles` (guard, work dir, the step's named files, line and byte limits) makes the file
+  tools. The allowed set is built once: a named file is in it by its path relative to the
+  root, unless it is a symlink or behind one (any component), so neither the link's name nor
+  the name of its target is allowed. Both tools resolve the path through `pathguard` (inside the
+  workspace, not denied), refuse a path with a symlink in it and require it to be in the allowed
+  set. The file is then opened with `pathguard.OpenBeneath`, which does not depend on the checks
+  still being true (below). A refusal is the tool's answer to the model, not a failure of the
+  run.
 - `read_excerpt(file, start, lines)`: `start` counts from 1, `lines` is clamped to 200, the
   answer is cut to `limits.output_lines` / `output_bytes` **from the start** (the next part is
   wanted, not the end, unlike command output), and a closing line says `start=N` to read on.
 - `edit(file, old, new)` is `ReplaceOnce`, the same code the `edit` step uses: `old` exactly
-  once, temp file and rename, mode kept.
-- `finish_step` has a JSON schema made per step (`step_id` fixed to the step, `fix_id` an enum of
-  the step's known fixes) and `ParseFinish` checks every rule of R7 (also the 300-character
-  notes) and returns an error in words for the nudge.
+  once. The parent directory is opened with `openat2`, the file below it; the new content is
+  written to a temp file in that directory (`O_EXCL|O_NOFOLLOW`, mode of the original) and
+  `renameat`ed over the target, then the directory is fsynced. Before the rename the file is
+  opened again and its device, inode, size, mtime and ctime are compared with those seen at
+  the read: if it changed, the edit is dropped, and so it is if the context ended (the step timed out) by then:
+  the context is checked right before the rename. (What remains is the gap between that check
+  and the rename: the edit tool is not a lock.) `openat2` needs Linux 5.6; without it
+  (`ENOSYS`) the file tools refuse with a message that says so.
+- **Arguments are strict about what is required, not about what is extra.** `edit` needs
+  `file`, `old`, `new` present and strings (`null` or missing is an invalid call); `read_excerpt`
+  needs `file`, and `start`/`lines` are integers if given. Unknown fields are ignored, in every
+  tool and in `finish_step`.
+- `finish_step` has a JSON schema made per step and role (`step_id` fixed to the step,
+  `decision` an enum of the role's decisions, `fix_id` an enum of the step's known fixes) and
+  `ParseFinish` checks every rule of R7 and returns an error in words for the nudge:
+  `result_line` is one line of at most 200 characters, `notes` at most 300, and neither holds
+  control characters (`notes` may hold line breaks).
 
 ### As built: `pkg/agent`
 
@@ -528,7 +565,11 @@ the record path) and the engine acts on it.
 - **Prompt shape:** system = the caller's short role prompt. User = `Step <id>: <title>`, the
   task text, `Result line of the step before: ...` (if any), `Output:` with the capped output,
   and `End by calling finish_step with step_id "<id>".` Tools: `read_excerpt` (and `edit` when
-  allowed) if the call names files, always `finish_step`.
+  allowed) if the call names files, always `finish_step`. The title and the result line are
+  single-lined and cut to 300 characters, control characters in the output are escaped, and the
+  whole message is at most 8 KB: the output gives way first (cut from the start, like any
+  capped output, and dropped when less than 256 bytes would fit), then the task as the last
+  resort. The header and the closing line always stay.
 - **Loop:** each answer is one of: a valid `finish_step` (ends the call, any other call of the
   same answer after it is ignored); tool calls (each is run, its result capped to
   `limits.output_lines` / `output_bytes` with the cut marker, and sent back as a `tool` message,
@@ -536,13 +577,19 @@ the record path) and the engine acts on it.
   tool result); text only. The last two get a user message in the same conversation,
   `Call finish_step for step <id> now: <problem>`, and count as a nudge. The `limits.nudges + 1`-th
   miss ends the call: outcome `no_finish_step` (text only) or `invalid_answer`.
-- **Tool rounds:** an answer with tool calls other than `finish_step` is one round. The call
-  that would start round `limits.tool_rounds + 1` ends the call with outcome `limit`, without
-  running that tool and without counting a nudge.
+- **Tool rounds and calls:** an answer with tool calls other than `finish_step` is one round.
+  The call that would start round `limits.tool_rounds + 1` ends the call with outcome `limit`,
+  without running that tool and without counting a nudge. In one answer only the first
+  `limits.tool_calls_per_response` calls run, the others are answered with an error; the call
+  that would be number `limits.tool_calls + 1` of the whole call ends it with `limit` too.
+- **Deadline:** the whole call runs under `limits.model_call_timeout` (the caller may give its
+  own, `edit_from_words` gives the step's `timeout`). It ends with outcome `error` and "the
+  model call took longer than ...". The context is checked before each tool runs, so a call
+  that ended does not start another edit.
 - **Errors:** a model that cannot be asked (`pkg/model` error) ends the call with outcome
   `error` and the error is returned; the record is written anyway.
 - **Record** `model/<step>-<n>.json` (n counts the step's calls from 1; written whole at the end
-  of the call, atomically): step, attempt, role, `model` (api, name, digest, chat template as
+  of the call, atomically, mode 0600): step, attempt, role, `model` (api, name, digest, chat template as
   `Describe` reports them), `request` (the tool definitions and sampling options sent with every
   request), `messages` (the whole conversation, system prompt first, tool calls with their
   arguments as JSON), `responses` (usage, timings and done reason of each answer), nudges, tool
@@ -559,21 +606,28 @@ the config's `[limits]` and `[model]` sampling settings and uses it for triage a
 answers with it). Without a model nothing changes: a failed step goes straight to `on_fail`.
 
 - **Triage** (`modelTriager`): one agent call per triage, counted against `limits.triage`
-  as before. The task text names the failure type, what ran, the failed checks, the last output
-  line, the retries left and each known fix in one line (`edit file, replace "a" with "b"`);
-  the capped output and the result line of the last step that passed follow. The decision maps
-  to the engine's: `retry` (only while the step has retries), `fix` with a `fix_id` that
-  `finish_step` already checked against the step's `known_fixes`, `escalate`; `done` is kept
-  as it is and counts as escalate. A call that ends without a valid answer (nudges used up,
+  as before. The task text says, in this order: which attempt this is ("This is the first
+  failure; no retry has run yet." when so), retries used and left and the step's `on_fail`, the
+  failure type with a one-line meaning (`expect_failed`: the command ran, but its result did
+  not match what the sheet expects), what ran, up to five failed checks, the last output line,
+  each known fix with its id and what it does (`edit file, replace "a" with "b"`), and three
+  decision rules (retry when the failure looks temporary, fix when a known fix names the
+  cause, escalate when it cannot tell). What commands printed (what ran, each failed check, the
+  last line) is single-lined and cut to 300 characters; the capped output and the result line
+  of the last step that passed follow. The model is offered `retry`, `fix` (only with known
+  fixes) and `escalate`; the engine maps them: `retry` (only while the step has retries),
+  `fix` with a `fix_id` that `finish_step` already checked against the step's `known_fixes`,
+  `escalate`; a `done`, which is not offered, would count as escalate. A call that ends without a valid answer (nudges used up,
   tool rounds) is an escalation whose notes say why. A model that cannot be asked (not
   reachable, not found) makes the triage fail, which the engine already turns into an
   escalation with `triage failed: <error>` in the incident: a run whose model is down ends
   at the first failed step, not at the start.
 - **`edit_from_words`** (`editfromwords.go`): one agent call with `read_excerpt` and `edit` on
   the files the step names (and no others), the instruction and the anchor in the task text.
-  The model's answer is never the result: after a `done` the step's `verify` runs and decides.
-  Fails with `edit_failed` when the model answers `escalate`/`retry`, when it says `done` and
-  made no edit while the step has no `verify`, or when the call could not be made (model down);
+  The model's answer is never the result: after a `done` the step's `verify` runs and decides,
+  and a sheet without `verify` on such a step does not load (an edit that merely happened is
+  not a result). Fails with `edit_failed` when the model answers `escalate`, or when the call
+  could not be made or ran out of time (model down, deadline);
   with `no_finish_step` or `invalid_answer` when the nudges ran out, with `limit` for the tool
   round cap. A failed step then goes through retries, triage and `on_fail` like any other; edits
   already made stay in the files (the next attempt, a person or a `known_fixes` entry takes it
@@ -599,7 +653,9 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   ```
 - **Config details** (`pkg/config`): `harness.toml` is looked up at `--config`, else next to the
   sheet. Defaults: Ollama at `127.0.0.1:11434`, model `gpt-oss:20b`, context 32768, nudges 2,
-  triage 1, tool_rounds 12, judge_rounds 3, output 40 lines / 4096 bytes, judge mode `stop`.
+  triage 1, tool_rounds 12, tool calls 8 per answer / 24 per call, model call timeout 5 min,
+  judge_rounds 3, output 40 lines / 4096 bytes (at least 5 / 512), model answers up to 8 MiB,
+  judge mode `stop`.
   Unknown keys are errors. `workspace.root` must exist and is stored absolute and
   symlink-free; `cwd` is relative to it (an absolute one inside it is accepted) and must stay
   inside it after symlinks; `deny` entries are made absolute against the root. `judge.command`
@@ -649,9 +705,31 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   inside it. `pkg/pathguard` does this: relative paths are taken against the root (or a base),
   a path that does not exist yet is checked through its nearest existing parent, a dangling
   symlink and a NUL byte are refused. The caller uses the returned, resolved path, never the
-  input. **Known limit:** a symlink swapped in between check and use is not caught (the model
-  has no way to make links, but a project script could). Code that writes must open the final
-  path component with `O_NOFOLLOW`.
+  input. A path is checked and used later, so a symlink swapped in between would be followed.
+  Where that matters (the model's file tools, `edit`), `pathguard.OpenBeneath` opens the file
+  with `openat2` below a directory fd of the workspace root (`Guard.OpenRoot` opens it once,
+  with `O_NOFOLLOW`, and keeps the fd until `Guard.Close`, so a root or ancestor swapped later is
+  not followed), with `RESOLVE_BENEATH |
+  RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`: the kernel refuses every link on the way, also
+  one swapped in during the call. `Guard.Rel` gives the checked path relative to the root
+  (deny list included), `CheckNoSymlinks` refuses a path with a link in it, and a kernel without
+  `openat2` (before Linux 5.6) gives `ErrNoOpenat2`; the file tools then refuse. **Known limits:**
+  - The workspace root is trusted as it is when a run or resume starts: its fd is bound then,
+    so whatever the configured path points to at that moment is the root.
+  - The other users of `pathguard` (the run folder, `commit`) still check and use later. That
+    race needs **another local process writing in the workspace at the same time**. The model
+    can't win it: it has no shell and writes only through the file tools. The sheet's own
+    commands can write in the workspace, but they come from the sheet and the allowlist, which
+    the owner wrote and trusts. Running the harness next to hostile local writers needs a
+    container or a separate user, not more path checks.
+- **The model's output is untrusted** (a small local model, possibly steered by hostile command
+  output): its answers are checked by `ParseFinish` and the tools, capped (answer size, calls,
+  time, prompt size), and everything it or a command wrote is escaped (`capout.Escape`: control,
+  format and separator characters become `\uXXXX`) where a person reads it: the CLI's event
+  lines and `status`, and incident files (newlines stay in notes and output).
+- **Private run data:** the run folder and its subfolders are 0700, every file the harness
+  writes in them (state, events, lock, outputs, model records, incidents, job files) 0600: they
+  hold whatever commands printed and what the model was told.
 - **Known limit:** descendants that leave the process group (`setsid`, daemonizing) are not
   tracked or killed; only cgroups would catch them, and they need system tooling (root or a
   delegated cgroup) that a plain user binary cannot assume.
@@ -685,10 +763,14 @@ pasting into a project's research notes).
 
 Details fixed in `pkg/rundir`:
 - Run id = `YYYYMMDD-HHMMSS`, with `-2`, `-3` when taken in the same second. `Create` makes
-  `outputs/`, `model/`, `incidents/` and `judge/`; `Create` and `Open` go through pathguard
+  `outputs/`, `model/`, `incidents/` and `judge/` (all 0700, the files in them 0600); `Create` and `Open` go through pathguard
   (workspace root and deny list) and refuse when `harness/`, `harness/runs/` or the run folder
   is a symlink, not a directory, outside the root or denied; `List` sorts by length, then name (so `-10`
   follows `-2`); `Latest` is the last of it.
+- `Open` makes a run made before runs were private private too: it sets the folder and its
+  subfolders to 0700 and the files to 0600, through fds opened with `O_NOFOLLOW`, so a link in
+  the folder is skipped, not followed. A file with more than one hard link is left alone, since
+  its other names may lie outside the run.
 - **Writes stay inside the run folder:** `rundir.Create` runs every deny-list, containment and
   symlink check on `harness/runs` **before** it creates a folder, so a refused workspace is
   left untouched. `CheckIn` (used for every attempt file and incident) looks at each folder

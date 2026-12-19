@@ -307,3 +307,128 @@ was the same lesson one level down.
   boundary lost its first line to the capture (`TailStartsAtLine`).
 - Chosen over the alternative: a `commit` step fails when a named file is already staged, instead
   of committing it or overwriting the index, so its cleanup can only undo what it added.
+
+## 2026-12-19: model calls (task 3a)
+
+The first model in the loop. The goal was a call that cannot do harm and cannot hang a run, so
+most decisions are about what the model is *not* allowed to settle.
+
+- **One conversation per call, and the call is only advice.** The agent returns the model's
+  `finish_step`; the engine maps it. A triage `retry` still needs retries left, a `fix` is applied
+  by the harness from the sheet's `known_fixes`, a `done` counts as `escalate`, and an
+  `edit_from_words` step passes only when its `verify` does. Nothing the model writes is read
+  as a result.
+- **Prompt shape.** The system prompt is three sentences: who the model is, that it does not run
+  commands and does not decide success, and that it answers only with `finish_step`. The user
+  message carries `Step <id>: <title>`, a task text the engine writes (the failure type, what
+  ran, the failed checks, the last line, the retries left, each known fix in one line), the
+  result line of the last passed step and the capped output. The known fixes are described as
+  what they do (`edit state.txt, replace "broken" with "ok"`), not only by id, because a 7B model
+  picks a fix by reading it, not by guessing from `make-ok`.
+- **`finish_step` is made per step.** `step_id` is an enum of the one step, `fix_id` an enum of
+  its known fixes (with none, the description says not to use `fix`). The schema steers the
+  model; `ParseFinish` still checks everything, because a local server may not enforce the
+  schema. Its error text is the nudge text: "Call finish_step for step X now: fix_id must be one
+  of clean, not "nope"". An invalid call is answered twice: as the tool's error result (the
+  OpenAI protocol wants every call answered) and as the nudge.
+- **Nudges and rounds are different limits.** Text-only answers and invalid `finish_step` calls
+  are nudges (`limits.nudges`, the next miss ends the call). Asking for more tool rounds than
+  `limits.tool_rounds` ends the call at once with `limit` and is not a nudge: a model that keeps
+  reading files is looping, not forgetting the format.
+- **`read_excerpt` cuts from the start.** `capout` keeps the end of an output because that is
+  where the failure is. For a file the next part is wanted, so the excerpt keeps the beginning
+  and ends with `read on with start=N`. It reserves room for that line inside the 4 KB, so the
+  agent's own cap never cuts the notice off.
+- **The file tools need two checks, not one.** Pathguard resolves symlinks and tells whether a
+  path is inside the workspace and not denied; that is not "a file this step names". A link
+  `alias.txt -> named.txt` resolves to a named file and would pass both. The tools therefore
+  require the named path itself not to be a symlink.
+- **Replay as a real client.** The replay is a `Client` like the others (a JSON file of
+  responses, selected with `api = "replay"`), so the same code path runs in unit tests and in
+  `examples/triage` through the built binary. Because it records the requests it got, tests can
+  assert on what the model was told (AT 6: a 400-line output arrives as 40 lines plus the cut
+  marker).
+- **A model that is down is found at the first call.** Nothing connects at the start. Only a
+  connection that cannot be made is retried (three tries, 1 s then 2 s): a request the server
+  saw is never sent twice, and a timeout would only wait as long again. For triage the engine
+  already turned any Triager error into an escalation; an `edit_from_words` step fails with
+  `edit_failed` and the server's address in the incident.
+- **Tests must never reach a real model.** With triage on by default, every failing step in an
+  end-to-end test would have called `127.0.0.1:11434`. The e2e config now points the model at a
+  closed port and turns triage off; the tests that exercise the model use the replay.
+- **Record format for R22.** `model/<step>-<n>.json` has the tool definitions, the whole
+  conversation, usage and timings per answer, the model's name, digest and chat template, the
+  nudges and the outcome. Ollama's chat answer reports neither digest nor template, so the
+  client asks `/api/tags` and `/api/show` once, after the first answer. A golden test pins the
+  format because later training reads it.
+- **Live smoke (qwen2.5:7b-instruct, one triage call).** A valid `finish_step` came back on the
+  first answer, no nudge, 400 tokens in, 70 out, 8.7 s including the model load. It chose
+  `escalate` for a "connection reset by peer" with a retry available and said that retrying had
+  not helped, though this was the first attempt: the model reads the task text loosely, so the
+  text should say how many attempts there were (it does: "attempt 1") and the decision must stay
+  advice. Whether triage is *right* is a question for the real runs (task 7), not for this test.
+
+## 2026-12-20: model calls, second round (what the security review found)
+
+Two reviews of task 3a (a security review and a code review) and a live run found that the first
+version trusted the model's output in too many small places. The threat model is: a small local
+model whose input can be steered by whatever a failing command prints. The fixes, and why:
+
+- **No pass without a check.** `edit_from_words` passed when "at least one edit was made" and the
+  sheet had no `verify`. An edit that happened is not a result, so `verify` is now required (a
+  load error with a message that says why) and `edit` refuses `old == new`.
+- **Every loop needs an end, every body a size.** HTTP answers (also error answers) are read
+  through a limit (8 MiB, `model.max_response_bytes`), and the text taken out of a structured
+  error is cut to 2 KB. Tool calls are capped per answer (8) and per call (24), a model call has
+  a deadline (5 min, or the `edit_from_words` step's `timeout`), and the context is checked
+  before each tool runs: a call that timed out must not start one more edit.
+- **A check followed by a use is a race.** `pathguard` resolved a path, then the tool opened it by
+  name; a link swapped in between would have been followed. The file tools now open the file with
+  `openat2` below a directory fd of the workspace root (`RESOLVE_BENEATH | NO_SYMLINKS |
+  NO_MAGICLINKS`), write the edit to a temp file in the same directory fd and `renameat` it, and
+  drop the edit if the file's device, inode, size, mtime or ctime changed since it was read.
+  The simpler `O_NOFOLLOW` on the last component would not have covered a swapped directory. A
+  kernel without `openat2` gets a clear refusal, not a silent fallback to the racy path.
+- **A link's name must not stand for its target.** A named file `alias.txt -> named.txt` made
+  `named.txt` reachable through a name the sheet had listed. The allowed set is now built once
+  and leaves out every named file that is a link or behind one, so the real file is not
+  reachable through the link's name either (the check on the final component only was not
+  enough: a link in a folder on the way counts too).
+- **Be strict about what is required, relaxed about what is extra.** `edit` with a missing or
+  `null` field used to run with an empty string; now it is an invalid call. Unknown extra
+  fields used to make a `finish_step` a nudge, but a 7B model adds fields all the time and none
+  matters, so they are ignored everywhere. `result_line` is one line of at most 200 characters,
+  `notes` at most 300, and no control characters (a model's note ends up in a terminal).
+- **Untrusted text is escaped where people read it.** Command output and model text go through
+  `capout.Escape` in the CLI's event lines, `status` and incident files; control, format
+  (bidi override) and line-separator characters become `\uXXXX`.
+- **The run folder is private.** 0700 and 0600: it holds what commands printed. Credentials in an
+  endpoint URL are sent as basic auth and kept out of the URL, so no error message can show them.
+- **Round three, what was only partly fixed.** The workspace root was still reopened by path on
+  every file access, so a swapped root or ancestor link was followed: it is now opened once
+  (`O_NOFOLLOW`) and the fd is kept until the run ends. `edit` checks the context right before
+  the rename, so a timed out step does not change a file. Opening an old run tightens its
+  folders and files to 0700/0600 (by fd, no links followed). A replay file that is a FIFO blocked
+  the open; it is opened `O_NONBLOCK` and refused as not a regular file.
+- **The prompt has a budget too.** Everything derived from a command (what ran, each failed
+  check, the last line, the previous result line) is single-lined and cut to 300 characters, at
+  most five failed checks are listed, and the whole first message is at most 8 KB: the output
+  gives way first, the task text last. A test feeds 1 MB into every part.
+- **Smaller config values that could not work are refused:** `output_lines` below 5 and
+  `output_bytes` below 512 leave `read_excerpt` no room for its closing line.
+
+The prompt was also rewritten after the live run of round one, in which the model said "a retry
+did not help" on a first failure. The triage text now says which attempt it is ("This is the
+first failure; no retry has run yet."), the retries used and left, the step's `on_fail`, what the
+failure type means in a line, each known fix by id and what it does, and three decision rules.
+Triage is offered `retry`, `fix` (only with known fixes) and `escalate`; `edit_from_words` is
+offered `done` and `escalate`: a role that is not asked "is it done?" gets no `done`.
+
+- **Live check after the rewrite (qwen2.5:7b-instruct, one triage call, same scenario).** A valid
+  `finish_step` on the first answer, no nudge, 418 tokens in, 58 out, 5.8 s. It again chose
+  `escalate` for a connection reset on a first failure with a retry left, with the note "Failed
+  to fetch data, possibly due to network issues." This time it did not claim that a retry had
+  failed, so the facts in the text are read; but it does not follow "retry when the failure looks
+  temporary" for a network error. One call proves little; if real runs show the same, the next
+  thing to try is a worked example in the prompt, not more rules. The decision is advice either
+  way: escalating is the safe answer.

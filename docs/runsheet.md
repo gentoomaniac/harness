@@ -20,6 +20,11 @@ A field a kind does not use (`command` on an `edit`) is an error: it would never
 Kinds marked **planned** parse and validate, but the engine does not run them yet: `harness run`
 fails at the start with `kind <kind> is not supported yet` and makes no run folder.
 
+After a failed step the harness asks the model once (per step, `limits.triage`) what to do:
+run the step again, apply one of the step's `known_fixes`, or hand the step to a person. The
+model never decides that a step passed: only `expect` does. See `[model]` in
+[config.md](config.md).
+
 ## The sheet
 
 | Field | Meaning |
@@ -54,7 +59,7 @@ output.
 | `retries` | how many times a failed step is run again when `on_fail` is `retry` (default 0) |
 | `timeout` | how long the step may take: `90s`, `5m`, `3h`. Default 10m, for `long_command` 3h |
 | `model_tools` | allowlist of tool names a model may use in this step (planned; used with model steps) |
-| `known_fixes` | map of fix id to a list of `command` or `edit` steps a triage may apply (planned; used with model steps). Ids are lowercase letters, digits, `_`, `-` |
+| `known_fixes` | map of fix id to a list of `command` or `edit` steps the model's triage may apply: it names the id, the harness runs the steps, then the failed step runs again. Ids are lowercase letters, digits, `_`, `-`. The model is told each fix in one line, so give the ids meaningful names |
 | `capture` | map of variable name to a regex with exactly one group; the first matching line of the step's output sets the variable for later steps. A pattern that matches nothing fails the step (`capture_failed`). Only for `command` and `long_command` |
 
 Every failed step writes an incident file (`incidents/<n>-<step>.md`) before the run stops or
@@ -176,16 +181,38 @@ commits other files and fails if a named file already has staged changes.
   message: Bump the version
 ```
 
-### `edit_from_words` (planned)
+### `edit_from_words`
 
-A model makes an edit described in words, then `verify` checks it.
+A model makes an edit described in words, then `verify` checks it. The model gets the
+instruction and the anchor, and two tools, `read_excerpt` and `edit`, that work only on the
+listed `files` (inside the workspace, not denied, no symlinks). `edit` needs the old text exactly
+once. The model's own report is not believed: the step passes if `verify` passes, so `verify`
+is required (a sheet without it does not load). The model is offered `done` and `escalate`.
 
 | Field | Meaning |
 |---|---|
 | `instruction` | required; what to change |
 | `files` | required; the files the model may read and edit |
-| `anchor` | text near the place to change |
-| `verify` | `command` and `expect`, as for `edit` |
+| `anchor` | text near the place to change; the model is told to look for it |
+| `verify` | required; `command` and `expect`, as for `edit` |
+
+The step fails with `edit_failed` when the model gives up or the model cannot be reached,
+`no_finish_step` or `invalid_answer` when it does not end with a valid answer after
+`limits.nudges` reminders, and `limit` when it asks for more than `limits.tool_rounds` rounds
+or `limits.tool_calls` calls. The model call may take as long as the step's `timeout`. Then the usual rules apply (`retries`, triage, `on_fail`). Edits already made stay.
+
+```yaml
+- id: retitle
+  kind: edit_from_words
+  instruction: Change the title from "draft" to "final".
+  anchor: 'Title:'
+  files: [page.txt]
+  verify:
+    command: cat page.txt
+    expect: {contains: '^Title: final$'}
+```
+
+See `examples/triage` for a runnable sheet with a replay model.
 
 ### `judge` (planned)
 

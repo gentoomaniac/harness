@@ -61,9 +61,9 @@ flowchart TB
     end
 
     subgraph L2["model side"]
-        agent["agent *planned*<br/>tool loop, nudges, finish_step"]
-        model["model *planned*<br/>Ollama / OpenAI / replay"]
-        tools["tools *planned*<br/>read_excerpt, edit, finish_step"]
+        agent["agent<br/>tool loop, nudges, finish_step"]
+        model["model<br/>Ollama / OpenAI / replay"]
+        tools["tools<br/>read_excerpt, edit, finish_step"]
         mcpclient["mcpclient *planned*<br/>allowlisted MCP tools"]
     end
 
@@ -246,37 +246,50 @@ flowchart LR
     Wait -. "job ended and id still<br/>= baseline after settle (1m)" .-> Stale(["failed:<br/>stale_or_not_fresh"])
 ```
 
-## 5. One model call *(planned, task 3)*
+## 5. One model call
 
 Each call is a fresh conversation with only what that decision needs. It must end with a valid
-`finish_step`; everything else is answered with a nudge, and limits end it.
+`finish_step`; everything else is answered with a nudge, and limits end it. The engine calls the
+agent for triage after a failed step and for `edit_from_words` steps; the agent asks a
+`model.Client` (Ollama, OpenAI-compatible or the replay used by tests) and runs the tools. MCP
+tools are planned (task 5).
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant E as engine
     participant A as agent
-    participant M as local model
+    participant C as model client
     participant T as tools
 
-    E->>A: step, instruction, last result line,<br/>capped output (≤ 40 lines, 4 KB)
-    A->>M: system + user message, tools
-    loop until finish_step, or limits reached
-        M-->>A: tool call or text
-        alt tool call: read_excerpt / edit / MCP tool
-            A->>T: run it (path-guarded, output capped)
-            T-->>A: result
-            A->>M: tool result
-        else text only, or invalid finish_step
-            A->>M: nudge: call finish_step for this step now
-            Note over A: nudges ≤ 2 per call
-        else valid finish_step
-            A-->>E: decision, result line, notes
+    E->>A: Call: step id and title, task text,<br/>last result line, capped output (≤ 40 lines, 4 KB)
+    A->>C: Chat: system + user message, tool definitions
+    loop until a valid finish_step, or limits reached
+        C-->>A: answer: tool calls or text, tokens, timings
+        alt read_excerpt / edit
+            A->>T: run it (named files only, path-guarded)
+            T-->>A: result (capped like command output)
+            A->>C: Chat: + tool result
+        else finish_step
+            A->>T: ParseFinish (step_id, decision, notes ≤ 300, fix_id)
+            alt valid
+                A-->>E: Result: decision, fix_id, result line, notes
+            else invalid
+                A->>C: Chat: + error, nudge "Call finish_step for step X now: ..."
+                Note over A: counts as a nudge
+            end
+        else text only
+            A->>C: Chat: + nudge "Call finish_step for step X now: ..."
+            Note over A: nudges ≤ limits.nudges (2) per call
         end
     end
-    A->>E: limits reached → escalate
-    Note over A: whole conversation → model/step-n.json
+    A-->>E: nudges used up → no_finish_step / invalid_answer,<br/>too many tool rounds or calls → limit,<br/>deadline or server down → error
+    Note over A: every answer: model_call event; the end: model_result event;<br/>whole conversation → model/step-n.json
 ```
+
+The engine never believes the answer: a triage `retry` or `fix` only runs the step again (its
+`expect` decides), a triage `done` counts as `escalate`, and an `edit_from_words` step passes
+only if its `verify` does.
 
 ## 6. Safety layers
 
@@ -293,7 +306,8 @@ flowchart TB
     Allow --> Run["Run in the workspace cwd,<br/>own process group, timeout,<br/>group cleaned on every exit,<br/>clean git environment for git"]
 
     File["file path (edit, excerpt, commit)"] --> Guard["pathguard: inside root,<br/>outside deny paths,<br/>symlinks resolved"]
-    Guard --> Write["atomic write,<br/>symlink targets refused"]
+    Guard --> Open["model's files and edit:<br/>openat2 beneath the root,<br/>no symlinks, kernel-checked"]
+    Open --> Write["atomic write,<br/>dropped if the file changed"]
 ```
 
 Known limits (design §7): an allowed project script can write anywhere; descendants that leave
@@ -331,7 +345,7 @@ Everything a run does is on disk, so it can be resumed, inspected and measured.
 ├── outputs/
 │   ├── <step>-<n>.log       full command output, attempt n (<step>-verify-<n>.log for a verify)
 │   └── <step>-<n>.exit      exit code written by the _job wrapper
-├── model/<step>-<n>.json    each model conversation (planned)
+├── model/<step>-<n>.json    each model conversation
 ├── incidents/<nn>-<step>.md why a step stopped or escalated
 ├── judge/                   packet, verdict.md, fixes.json (planned)
 └── report.md                metrics (planned)

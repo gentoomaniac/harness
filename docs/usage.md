@@ -6,8 +6,17 @@ long jobs, checks every result against the real output and stops or escalates wh
 fails. This page is the quickstart and the reference of the commands. The formats are in
 [runsheet.md](runsheet.md) and [config.md](config.md).
 
-Model steps (`edit_from_words`, `judge`, ...) are not built yet; sheets with `command`,
-`long_command`, `edit` and `commit` steps run today.
+Sheets with `command`, `long_command`, `edit`, `edit_from_words` and `commit` steps run today.
+The model (a local one, by default Ollama) is asked in two places: what to do after a step
+failed (retry, apply a known fix, or escalate), and for `edit_from_words` steps. It never decides
+that a step passed. `judge`, `apply_fixes` and `report` are not built yet.
+
+The harness does not connect to the model when a run starts. A run whose model is down fails at
+the first model call, with the server's address in the message: the step escalates (or, for
+`edit_from_words`, fails with `edit_failed`), and `harness resume` continues after you fixed the
+server. `--dry-run` shows which model a run would use and which steps need it.
+`examples/triage` is a runnable sheet that uses a replay model (recorded answers), so it needs no
+server.
 
 ## Quickstart
 
@@ -129,7 +138,7 @@ and logs to stderr.
 |---|---|
 | `--config F` | the config file |
 | `--var NAME=VALUE` | set or replace a variable of the sheet (`${name}`); repeatable |
-| `--model NAME` | model name for this run, replacing `[model] name`. Accepted and stored now; used once model steps exist. A `resume` of such a run needs the same `--model`, because the harness refuses a resume with a changed config |
+| `--model NAME` | model name for this run, replacing `[model] name`. A `resume` of such a run needs the same `--model`, because the harness refuses a resume with a changed config |
 | `--dry-run` | print the plan and run nothing; no run folder is made |
 | `--detach` | run in the background: print the run id and return at once; the output goes to `<run>/harness.log` |
 
@@ -152,7 +161,7 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | the run is `done`; also `--dry-run` and `--detach` when they worked |
-| 1 | error: bad sheet, config or flags, a sheet the engine cannot run (a model-step kind is "not supported yet"), a refused `--dry-run`, an internal error |
+| 1 | error: bad sheet, config or flags, a sheet the engine cannot run (a `judge`, `apply_fixes` or `report` step is "not supported yet"), a refused `--dry-run`, an internal error |
 | 2 | a step failed and its `on_fail` is `stop` (status `stopped`); see the incident |
 | 3 | a step failed and the run escalated (status `escalated`); see the incident |
 | 4 | interrupted by SIGINT or SIGTERM; the run is not finished, `harness resume <id>` continues it |
@@ -228,4 +237,5 @@ sheet file, start time, duration.
 | `incidents/<n>-<step>.md` | why a run stopped or escalated: step, command, reason, capped output |
 | `harness.log` | the output of a `--detach`ed run |
 | `lock` | held by the process that drives the run |
-| `model/`, `judge/`, `report.md` | for model calls, the judge and the report (later tasks) |
+| `model/<step>-<n>.json` | one model call: the tool definitions, the whole conversation (system prompt, every message and tool call), tokens and timings per answer, the model's name, digest and chat template if the server tells, nudges and the outcome. Kept as future training data |
+| `judge/`, `report.md` | for the judge and the report (later tasks) |

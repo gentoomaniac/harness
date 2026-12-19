@@ -49,5 +49,6 @@ harness resume <run-id>
 harness runs
 ```
 
-Sheets with `command`, `long_command`, `edit` and `commit` steps run today; the model steps
-are planned, as are `harness report` and `harness mcp`. See [docs/usage.md](docs/usage.md).
+Sheets with `command`, `long_command`, `edit`, `edit_from_words` and `commit` steps run today,
+with a local model (Ollama or an OpenAI-compatible server) for triage and `edit_from_words`; the
+judge, `harness report` and `harness mcp` are planned. See [docs/usage.md](docs/usage.md).
