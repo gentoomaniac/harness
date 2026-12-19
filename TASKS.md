@@ -1,7 +1,7 @@
 # Tasks
 
-One task at a time: worker, review, merge. **We build the tooling; DK2 runs it** (marco, 2026-12-19): we never start DK2 jobs ourselves, we ask the DK2 session for test runs. Delivery is the binary in `~/bin/harness`. Requirements R1-R16 and acceptance tests (AT 1-8) are
-from the DK2 spec; the inside is in [docs/design.md](docs/design.md).
+One task at a time: worker, review, merge. **We build the tooling; projects run it** (marco, 2026-12-19): we never start a project's real jobs ourselves, we ask its session for test runs. Delivery is the binary in `~/bin/harness`. Requirements R1-R16 and acceptance tests (AT 1-8) are
+from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design.md](docs/design.md).
 
 | # | Task | Covers | State |
 |---|---|---|---|
@@ -13,5 +13,5 @@ from the DK2 spec; the inside is in [docs/design.md](docs/design.md).
 | 3 | Model: `model` (Ollama, OpenAI, replay), `tools`, `agent` (nudges, `finish_step`); triage and `edit_from_words` in the engine | R2, R5-R7; AT 4, 6 | open |
 | 4 | Judge and fixes: `judge` kind, file checks, `apply_fixes`, limits, judge `stop`/`call` | R8, R9; AT 3, 7 | open |
 | 5 | MCP client and `harness mcp` server | R16 | open |
-| 6 | `report.md` metrics; user docs `docs/runsheet.md` and `docs/config.md`; generic examples in `examples/` (a fake project modelled on the DK2 failures, used by our own tests); a live smoke test with a fake job | R11; AT 8 prep | open |
-| 7 | AT 8: Imp run end to end. DK2 writes and runs its own sheet and config with `~/bin/harness`; it's a test, run only after asking marco; we read the run folder and fix findings | AT 8 | waits for task 6 |
+| 6 | `report.md` metrics; user docs `docs/runsheet.md` and `docs/config.md`; generic examples in `examples/` (a fake project modelled on the failures F1-F6, used by our own tests); a live smoke test with a fake job | R11; AT 8 prep | open |
+| 7 | AT 8: a real project's run end to end. The project writes and runs its own sheet and config with `~/bin/harness`; it's a test, run only after asking marco; we read the run folder and fix findings | AT 8 | waits for task 6 |

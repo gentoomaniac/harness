@@ -4,21 +4,24 @@ Global rules (`~/.claude/CLAUDE.md`, `~/git/claude/docs/`) apply; these are the 
 
 - **Generic core.** No project-specific names, commands or paths in Go code. Project behaviour
   is data: run sheets, `harness.toml`, `fixes.json`. Projects write their own run sheets and
-  configs (DK2 keeps its own); this repo ships the user docs (`docs/runsheet.md`,
+  configs and keep them in their own repos; this repo ships the user docs (`docs/runsheet.md`,
   `docs/config.md`, planned) and generic examples in `examples/`.
 - **Document everything.** This is also a learning and research project. Every change updates
   `docs/design.md` (how), the diagrams in `docs/architecture.md` when a flow or a
   dependency changes, and, for decisions, experiments or surprises, `docs/learning-log.md`
   (why and what we learned), in the same commit. Exported Go identifiers get doc comments.
 - **Checks:** `make check` must print `OK`. Tests use temp dirs (`t.TempDir()`), fake commands
-  and the replay model; never the real Ollama or the DK2 workspace.
+  and the replay model; never the real Ollama or a real project's workspace.
 - **Scratch and test runs** outside `go test` go under `~/.cache/local-harness-work/<task>/`,
   not `/tmp` (tmpfs).
-- **We build, DK2 runs.** Never run DK2 jobs yourself (run sheets, Blender runs in
-  `~/.cache/dk2-work/imp2/`, the Imp run); ask the DK2 session for test runs. Delivery:
-  `make install` puts the binary in `~/bin/harness`.
-- **Never:** install software (give marco the steps), push, write to the DK2 game folder or its
-  saves, restart or reconfigure the `local-llm` container (shared GPU).
+- **We build, projects run it.** Never run a project's real jobs from here; ask that project's
+  session for test runs. Delivery: `make install` puts the binary in `~/bin/harness`.
+- **Never:** install software (give marco the steps), push (except the coordinator, below),
+  restart or reconfigure the local model container (shared GPU).
+- **Machine-local rules** (paths of the projects that use the harness, what not to touch there)
+  are in the git-ignored `AGENTS.local.md` when it exists. Read it too.
+- **No project names in this repo.** It is public and generic: no names, paths or details of
+  the projects that use it, in code, tests, docs or commit messages.
 - **Live model tests** (real Ollama at `127.0.0.1:11434`) only when the task says so, short and
   one at a time.
 - **Commits:** atomic, imperative subject, body says why. Work on branches; the coordinator

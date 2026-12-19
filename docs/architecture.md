@@ -14,7 +14,7 @@ model only gets small, framed questions. A cloud judge and the user stay in char
 
 ```mermaid
 flowchart LR
-    subgraph Project["Project (e.g. DK2)"]
+    subgraph Project["Project"]
         Sheet["run sheet<br/>(YAML)"]
         Conf["harness.toml"]
         Scripts["project scripts<br/>make, runners"]
@@ -119,8 +119,8 @@ flowchart TD
     OnFail -- escalate --> Esc["write incident file"] --> Escalated(["escalated, exit 3"])
 ```
 
-A triage answer of `done` is treated as `escalate`: the model can't declare success (F3 in the
-DK2 proof of concept).
+A triage answer of `done` is treated as `escalate`: the model can't declare success (F3 in
+[requirements.md](requirements.md) §3).
 
 ### Run states
 
@@ -147,7 +147,7 @@ stateDiagram-v2
 ## 4. Long jobs: detached, crash-safe, never polled by the model
 
 A full run can take hours, so the harness starts it detached and waits for events. The model is
-not involved at all while waiting (F5 in the DK2 proof of concept).
+not involved at all while waiting (F5 in requirements.md §3).
 
 ```mermaid
 sequenceDiagram

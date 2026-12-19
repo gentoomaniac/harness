@@ -7,8 +7,7 @@ The model is called only for small judgement calls, each in a fresh conversation
 with a structured answer. A cloud model or a person judges; the user approves.
 
 Generic by design: a project brings a run sheet (YAML), a `harness.toml` and, from its judge,
-fix lists. The first project to use it is the DK2 creature pipeline, which keeps its run sheets in its
-own workspace.
+fix lists. Projects keep their run sheets and configs in their own repos.
 
 Status: under construction, see [TASKS.md](TASKS.md).
 
@@ -21,13 +20,13 @@ Status: under construction, see [TASKS.md](TASKS.md).
 | [docs/learning-log.md](docs/learning-log.md) | decisions, experiments and lessons (research notes) |
 | [AGENTS.md](AGENTS.md) | rules for agents working on this repo |
 | [TASKS.md](TASKS.md) | task queue and what's done |
-| DK2 spec | `~/Games/Heroic/Dungeon Keeper 2/docs/local-harness-spec.md` (the requirements, R1-R16) |
+| [docs/requirements.md](docs/requirements.md) | the requirements (R1-R16) and acceptance tests |
 
 ## Build and check
 
 ```bash
 make build    # ./harness, version stamped from git
-make install  # copies it to ~/bin/harness (what DK2 uses)
+make install  # copies it to ~/bin/harness
 make check    # gofumpt, go vet, race tests; prints OK
 ./harness -V
 ```

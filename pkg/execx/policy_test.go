@@ -81,7 +81,7 @@ func TestNewPolicyErrors(t *testing.T) {
 func TestPolicyCheck(t *testing.T) {
 	allow := [][]string{
 		{"make", "check"},
-		{"scripts/creature", "re:[a-z0-9_]+", "*"},
+		{"scripts/runner", "re:[a-z0-9_]+", "*"},
 		{"git", "status", "--short"},
 		{"git", "log", "*"},
 		{"git", "-C", "re:.*", "status"},
@@ -114,10 +114,10 @@ func TestPolicyCheck(t *testing.T) {
 		{name: "literal too long", argv: []string{"make", "check", "x"}, wantErr: "not in the allowlist"},
 		{name: "literal too short", argv: []string{"make"}, wantErr: "not in the allowlist"},
 		{name: "literal differs", argv: []string{"make", "build"}, wantErr: "not in the allowlist"},
-		{name: "regex and star", argv: []string{"scripts/creature", "imp_1", "--fast", "x"}},
-		{name: "regex and star, no extra", argv: []string{"scripts/creature", "imp_1"}},
-		{name: "regex mismatch", argv: []string{"scripts/creature", "Imp"}, wantErr: "not in the allowlist"},
-		{name: "regex is anchored", argv: []string{"scripts/creature", "imp 1"}, wantErr: "not in the allowlist"},
+		{name: "regex and star", argv: []string{"scripts/runner", "job_1", "--fast", "x"}},
+		{name: "regex and star, no extra", argv: []string{"scripts/runner", "job_1"}},
+		{name: "regex mismatch", argv: []string{"scripts/runner", "Job"}, wantErr: "not in the allowlist"},
+		{name: "regex is anchored", argv: []string{"scripts/runner", "job 1"}, wantErr: "not in the allowlist"},
 		{name: "regex alternation anchored", argv: []string{"ls", "-lx"}, wantErr: "not in the allowlist"},
 		{name: "regex alternation", argv: []string{"ls", "-a"}},
 		{name: "star needs the command itself", argv: []string{}, wantErr: "empty"},

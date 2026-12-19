@@ -1,7 +1,7 @@
 # Design
 
-How the harness is built and why. The requirements come from the DK2 spec
-(`~/Games/Heroic/Dungeon Keeper 2/docs/local-harness-spec.md`, R1-R16, acceptance tests §6);
+How the harness is built and why. The requirements are in
+[requirements.md](requirements.md) (R1-R16, acceptance tests §6);
 this file is the inside. The same in diagrams: [architecture.md](architecture.md). Living
 document: update it in the same commit as the change it describes. Decisions and what we
 learned go into [learning-log.md](learning-log.md).
@@ -28,7 +28,7 @@ Nothing project-specific lives in the Go code. A project brings:
 
 If a feature only makes sense for one project, it becomes a field in the run sheet or the
 config, not a code path (for example the packet's `SUMMARY.md` checks are `contains` patterns
-on a file, not DK2 code).
+on a file, not project code).
 
 ## 3. Packages
 
@@ -56,8 +56,8 @@ Dependencies point downwards: `cmd` → `engine`/`mcpserver` → `agent` → `mo
 ## 4. Run sheet (R1)
 
 ```yaml
-name: imp-full-run
-vars: {creature: imp}               # ${creature} in commands and patterns
+name: nightly-full-run
+vars: {target: site}                # ${target} in commands and patterns
 steps:
   - id: tests
     title: Unit tests
@@ -67,8 +67,8 @@ steps:
     on_fail: escalate
   - id: full-run
     kind: long_command
-    command: scripts/creature ${creature} all --full
-    status: scripts/creature ${creature} status
+    command: scripts/runner ${target} all --full
+    status: scripts/runner ${target} status
     status_id: '^STATUS run=(\S+)'   # optional: the job's id in the status line
     fresh: true                      # done only for an id not seen before the start (F1, F2)
     done: '^STATUS run=\S+ mode=full 11/11 ok; next: done$'
@@ -300,7 +300,7 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   [commands]
   allow = [
     ["make", "check"],
-    ["scripts/creature", "re:^[a-z0-9_]+$", "*"],
+    ["scripts/runner", "re:^[a-z0-9_]+$", "*"],
     ["git", "status", "--short"],
     ["git", "log", "*"],
     ["git", "diff", "*"],
@@ -388,12 +388,13 @@ age and last status line, escalated, done), the current step, and the counters (
 triage calls, nudges, judge round). `harness tail` follows the events; `harness report`
 rebuilds `report.md` (steps, nudges, triage calls, escalations per failure type, tokens, model
 time against job time, unattended yes/no, and a compact "summary block" in Markdown meant for
-pasting into a project's research notes, e.g. DK2's `hybrid-poc.md`).
+pasting into a project's research notes).
 
 Failure types in the report are the escalation reasons the harness knows (`expect_failed`,
 `stale_or_not_fresh`, `no_finish_step`, `invalid_answer`, `timeout`, `killed` (job ended
 without an exit file), `limit`, `check_failed`).
-A sheet may map them to its own names (DK2: F1-F6) with `report.failure_names`.
+A sheet may map them to its own names (for example F1-F6 of [requirements.md](requirements.md) §3) with
+`report.failure_names`.
 
 CLI flags beyond the spec: `--model NAME` overrides `[model] name` for one run (A/B tests),
 `--var k=v` sets a run sheet variable.
@@ -402,7 +403,7 @@ CLI flags beyond the spec: `--model NAME` overrides `[model] name` for one run (
 
 `make build` stamps the git version and commit into the binary (`harness -V`), so a run's
 events can name the harness build that made them. `make install` copies it to
-`~/bin/harness`, where the projects that use it (DK2) run it; they never build it themselves.
+`~/bin/harness`, where the projects that use it run it; they never build it themselves.
 `make check` runs gofumpt over the repo's own `.go` files (agent worktrees under
 `.claude/worktrees/` are git-ignored and skipped), `go vet` and the race tests.
 

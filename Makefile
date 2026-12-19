@@ -7,7 +7,7 @@ LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.binName=h
 build:
 	go build -ldflags '$(LDFLAGS)' -o harness ./cmd/harness
 
-# install: copy the binary to ~/bin, where other sessions (DK2) pick it up.
+# install: copy the binary to ~/bin, where projects that use it pick it up.
 install: build
 	mkdir -p $(HOME)/bin
 	install -m 0755 harness $(HOME)/bin/harness

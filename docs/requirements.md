@@ -1,0 +1,215 @@
+# Requirements
+
+What the harness must do (the "what"); [design.md](design.md) and
+[architecture.md](architecture.md) describe how. Requirement numbers (R1-R16) and acceptance
+tests (AT 1-8) are referenced throughout the docs and the code.
+
+## 1. Goal
+
+Get the most out of a small local model (gpt-oss:20b today) as the **executor** in a split of
+roles:
+- **The executor** (local model) runs a project's scripted steps, applies small fixes and hands
+  results on.
+- **The judge** (a stronger cloud model or a person) reviews and decides.
+- **The user** gives feedback and approves.
+
+**Main design rule:** the harness owns the process and does everything a script can do: it runs
+commands, waits, checks results, applies exact edits, counts limits and escalates. The model is
+called only where judgement in small doses is needed (R2). **Measure of success:** a project's
+full run and a fix round complete unattended, with no false "done", and every deviation is
+caught by the harness rather than by a human.
+
+## 2. Environment
+
+| Part | Value |
+|---|---|
+| Model server | Ollama in a container on the host, `http://127.0.0.1:11434` (native `/api/chat` with tools, and OpenAI-compatible `/v1`), 32k context |
+| Models | `gpt-oss:20b` (fits a 16 GB GPU); others for comparison (`qwen2.5:14b`, `qwen2.5:7b-instruct`, `llama3.1`) |
+| Baseline agent | a general coding agent (opencode) run one-shot, the comparison point for R11 |
+| Project runner | a project script with stages, a `status` command and a packet command; a full run takes 20 minutes to 2 hours and is started detached |
+
+**What a typical project runner prints** (the last line of output; non-zero exit on failure).
+These shapes drove the requirements; the harness itself knows none of them, they are patterns
+in a run sheet:
+
+| Command | Success | Failure and other states |
+|---|---|---|
+| a stage, `all` | `OK stage=…` / `OK run=<id> mode=full stages=11/11` | `FAIL stage=… reason=…`, `FAIL already running …`, `INCOMPLETE …` |
+| `status` | `STATUS run=<id> mode=full 11/11 ok; next: done` | `… n/11 ok; next: <stage>`, `STATUS run=<id> STALE code changed since this run`, `… next: no run`; per-stage lines `OK`, `FAIL`, `RUNNING`, `FAIL stale`, `-` |
+| packet | `OK … missing=[]` | `FAIL packet run not complete …`, `FAIL packet run is stale …` |
+| `make check` | a bare `OK` | `FAILED (failures=n)`, then `make: *** … Error` |
+| `git status --short` | **no output** | any output |
+
+## 3. Failures seen with a general agent (the evidence)
+
+A proof of concept ran gpt-oss:20b through a one-shot general agent on a real multi-stage
+project. It executed commands and exact edits well, but failed on process:
+
+| # | What happened | Root cause | Prevented by |
+|---|---|---|---|
+| F1 | Saw a stale `11/11 ok` from an earlier run, skipped 6 steps, reported success | trusts any status line | R1, R3 (the harness decides order and success) |
+| F2 | After a correct fix commit, skipped the new run because status said `done` | same | R1, R3, R4 (the run id must be new) |
+| F3 | Reported "all done" although the packet said `make check: FAIL` | reads results uncritically | R3, R8 |
+| F4 | Opened a 400-line log, wrote "(Continue output in the next reply.)", and the session ended | long output; one-shot agent | R5 (capped output), R6 (continue) |
+| F5 | Polled with `sleep` loops and wandered off | the model does the waiting | R4 |
+| F6 | Said a file was missing when it existed (searched the wrong folder) | free file browsing | R5 |
+| ✓ | Edited 4 files exactly from replace-this-with-that text, with grep checks and a commit | — | R9 keeps exact edits; R2 keeps edits from words for the model |
+
+## 4. Requirements
+
+### R1. Run sheets are data
+A run sheet is a YAML file: a list of steps, run in order by the harness. Every step has `id`,
+`title`, `kind`, `on_fail` (`stop`, `retry` or `escalate`), `retries` (default 0) and `timeout`.
+
+| Kind | What the harness does | Model involved? |
+|---|---|---|
+| `command` | runs the command, checks `expect` | only on failure (triage, R2) |
+| `long_command` | starts it detached, waits on `status` (R4), checks `expect` | only on failure |
+| `edit` | applies an exact old-to-new replacement, runs `verify` | no |
+| `edit_from_words` | gives the model the instruction, the named file excerpt and the edit tool; then runs `verify` | yes |
+| `report` | writes the run report from the log (R10) | optional short summary |
+| `judge` | builds the packet, calls the judge (R8), stores the verdict and `fixes.json` | no (the judge) |
+
+`expect` matches the real output with one or more of `exit_code` (default 0), `last_line` (a
+regex), `output_empty: true`, `contains` (a regex anywhere in the output).
+
+```yaml
+- id: full-run
+  title: Full run
+  kind: long_command
+  command: scripts/runner all --full
+  status: scripts/runner status
+  done: '^STATUS run=\S+ mode=full 11/11 ok; next: done$'
+  fail: '^STATUS run=\S+ STALE'      # plus any per-stage line matching '^\S+ +FAIL'
+  expect: {last_line: '^OK run=\S+ mode=full stages=11/11$'}
+  timeout: 3h
+  on_fail: escalate
+```
+
+### R2. Where the model is used, and how
+The model is called only for **triage** after a failed step (retry, a known fix, or escalate,
+from the capped output), for **`edit_from_words`** (a fix described in words with an anchor),
+and for an **optional summary** in `report`. Each call is a fresh `/api/chat` conversation with
+native tool calling, holding a short role prompt, the step (id, title, instruction), the previous
+step's result line and the capped output (R5). No whole run sheet, no history. A call ends when
+the model calls `finish_step` (R7). Order and skipping are decided by the harness, never by the
+model.
+
+### R3. Results are checked by the harness
+A step's result is its `expect` check against the real output and exit code. The model's claims
+never count. `STALE`, `RUNNING`, `INCOMPLETE` and `next: <stage>` are never treated as done. A
+failed check is handled by `on_fail`.
+
+### R4. Long jobs wait on events
+A `long_command` starts detached (own session, stdin from `/dev/null`, output to the run folder),
+survives the harness and is never killed with it. The harness stores the PID and waits for the
+process to exit; as a fallback it runs `status` every N minutes (default 5). **Done** is the
+`done` pattern on the status's last line, **failed** the `fail` pattern or a timeout. The model
+is not called while waiting. After a restart the harness re-attaches by PID and status (R12).
+
+### R5. Tools: few, restricted, short output
+The model gets at most `read_excerpt(file, start, lines)` (files the step names, ≤ 200 lines),
+`edit(file, old, new)` (old text exactly once; `edit_from_words` only) and `finish_step` (R7).
+No shell. The harness runs every command itself, from the config's allowlist, in a fixed working
+directory: no network, no `git push`, no deleting outside named scratch folders. Output reaches
+the model as at most the last 40 lines and 4 KB, with a marker when cut; the full output goes to
+the run folder (R10).
+
+### R6. Continue an early stop
+If a model call ends without `finish_step`, the harness nudges in the same conversation ("Call
+finish_step for step <id> now: …"). After 2 nudges per call it escalates (R8). Every nudge is
+logged.
+
+### R7. Structured answers
+`finish_step` arguments, validated against a JSON schema: `step_id`, `decision` (`done`,
+`retry`, `fix`, `escalate`), `result_line`, `notes` (≤ 300 characters). An invalid call counts
+as a nudge. A triage `done` is ignored: only R3 decides success, so it counts as `escalate`.
+Reports for people are generated from the log, not by the model.
+
+### R8. Escalation and the judge
+- **When:** `on_fail: escalate`, a triage `escalate`, any limit reached, or an unexpected state.
+- **What:** an incident file (step, command, the last 40 lines, the model's notes); then, per
+  config, a `judge` step runs or the harness stops and waits for the user.
+- **The `judge` kind:** runs the project's packet command, which must succeed, and checks the
+  packet's summary file for the required PASS lines (a packet command may print `OK` even when a
+  check inside failed, so `OK` alone is not enough); calls the configured judge command with the
+  packet path, or hands it to a coordinator; reads back `verdict.md` (APPROVED or CHANGES
+  REQUIRED) and `fixes.json`.
+- **Limits** (each reached limit escalates to the user): retries per step (from the step),
+  nudges per model call (2), triage calls per step (1), judge rounds (3).
+
+### R9. Fix lists
+`fixes.json` holds R1 steps, `edit` (exact) and `edit_from_words`. The harness applies the
+`edit` steps itself and calls the model only for `edit_from_words`; then it commits (a fixed
+message, only the named files) and starts the follow-up run sheet. A runner whose status says
+`STALE` after the commit gives the cue for a new run.
+
+### R10. Files on disk and observability
+Everything for a run lives in `<workspace>/harness/runs/<run-id>/` (`YYYYMMDD-HHMMSS`):
+`state.json` (current step, counters, job PIDs), `events.jsonl` (one event per action: step
+start and end, command, exit code, last line, tokens in and out, time, nudges, escalations),
+`outputs/` (full command output), `model/` (each model conversation, kept as future training
+data), `incidents/` and `report.md`.
+
+### R11. Measurements
+`report.md` lists steps, nudges, triage calls and escalations per failure type; tokens per step
+and in total; wall time split into model time and job time; whether it finished unattended. The
+format is the same for every harness and model, so the harness can be compared with a general
+agent and models with each other. It ends with a block to paste into research notes.
+
+### R12. Crash-safe and resumable
+`state.json` is written after every step. `harness resume <run-id>` continues at that step and
+re-attaches to running jobs (R4). Running a finished sheet again is a new run with a new id.
+
+### R13. Configuration
+One file, `harness.toml`, next to the run sheet (or `--config`): `[model]` (endpoint, api
+`ollama` or `openai`, name, context), `[limits]`, `[judge]` (mode `stop` by default, or `call`
+with a command template holding `{packet}`), `[workspace]` (root, cwd). See
+[design.md](design.md) §4-§8 for the full set.
+
+### R14. CLI
+`harness run <sheet.yaml> [--config F] [--model NAME] [--dry-run]`, `harness status [<run-id>]`
+(one screen: current step, wait state, counters), `harness tail [<run-id>]`,
+`harness resume <run-id>`, `harness report <run-id>`.
+
+### R15. Safety
+Writes only inside the configured workspace (and never into paths the config denies); never
+pushes; never installs software.
+
+### R16. MCP in both directions
+- **Client:** the harness connects to the MCP servers in `harness.toml` and offers their tools
+  to the model, filtered by a per-step allowlist. R5's limits still apply.
+- **Server:** `harness mcp` exposes `run`, `status`, `resume`, `report` and `submit_verdict`, so a
+  coordinator (e.g. Claude Code) can drive it. In judge mode `stop` the verdict and `fixes.json`
+  come back through `submit_verdict`.
+
+## 5. Non-functional
+
+- **Language and size:** Go; one small, readable binary `harness` that runs on the host and
+  installs nothing.
+- **Tests:** unit tests for the step engine, `expect`, output capping, nudges, limits and the
+  exact edit; replay tests with a fake model that plays back recorded answers.
+- **Generic:** projects keep their own run sheets and configs; nothing project-specific lives in
+  this repo.
+
+## 6. Acceptance tests
+
+1. **Stale status:** the status says `11/11 ok; next: done` from an old run. The harness starts a
+   new run and only accepts `done` for the new run id.
+2. **Code changed:** after a fix commit the status says `STALE`. The harness starts a new run.
+3. **Failed check in the packet:** the packet prints `OK … missing=[]`, but its summary says
+   `make check: FAIL`. That is an escalation, never success.
+4. **Early stop:** the fake model answers with text only ("continue in the next reply"). The
+   harness nudges twice, then escalates.
+5. **Long job:** a fake slow job (`sleep 20`, then a done status line) runs with no model calls
+   during the wait, and survives killing and resuming the harness.
+6. **Long output:** a 400-line output reaches the model as at most 40 lines.
+7. **Fix list:** four exact edits as `fixes.json` are applied by the harness, the verify commands
+   pass, and one commit holds the four files.
+8. **End to end:** a real project's run sheet with the real gpt-oss:20b finishes unattended and
+   its packet step succeeds. Run by the project that uses the harness, not from this repo.
+
+## 7. Out of scope
+
+Authoring project code (the cloud author), judging visual results (the judge), training models,
+replacing an interactive coding agent, a dashboard (`status` and `tail` are enough).

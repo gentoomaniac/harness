@@ -22,18 +22,30 @@ what, why, and (for experiments) what we saw. Claims are *checked* (seen, with h
   regex fields. `vars:` and `--var` stay plain: the author may mean them as regex.
 - **A field the kind ignores is an error**, e.g. an `expect` on an `edit` would never be checked.
 
+## 2026-12-19: public and generic
+
+- **No project names in the repo.** The repo is public on GitHub, so it names no project that
+  uses it. The requirements moved from the first project's own spec into
+  [requirements.md](requirements.md), told in generic terms; machine-local rules (paths of
+  those projects) live in a git-ignored `AGENTS.local.md`. Commits made before this change
+  still mention the first project; `main`'s history isn't rewritten.
+- **CI checked nothing for formatting.** The template's `go get mvdan.cc/gofumpt` no longer
+  installs a binary, so `gofumpt -l .` failed with no output and the step passed. CI now
+  installs gofumpt and runs `make check`. *expected, from reading the workflow; the old run
+  logs weren't inspected.*
+
 ## 2026-12-19: projects own their sheets
 
-- **DK2 writes its own run sheets and `harness.toml`** (marco via DK2). This repo ships the
-  binary, user docs and generic examples, nothing DK2-specific. Good for the generic goal: the
+- **Projects write their own run sheets and `harness.toml`** (marco). This repo ships the
+  binary, user docs and generic examples, nothing project-specific. Good for the generic goal: the
   first real user writes sheets only from our docs, which tests whether the docs are enough.
 
 ## 2026-12-19: who runs what
 
-- **We build, DK2 runs.** marco: this project writes the tooling; the DK2 session runs it on
-  its jobs (and can run test jobs when we ask). So delivery is an installed binary
+- **We build, projects run it.** marco: this repo writes the tooling; the session of the
+  project that uses it runs it on its jobs (and can run test jobs when we ask). So delivery is an installed binary
   (`make install` → `~/bin/harness`) plus run sheets and docs, and real-model tests are
-  requests to DK2, not runs from here. A side effect *(expected)*: only one session puts load
+  requests to that project, not runs from here. A side effect *(expected)*: only one session puts load
   on the shared GPU at a time.
 - **Models on hand** *(checked 2026-12-19, `GET /v1/models` on `127.0.0.1:11434`)*: Ollama
   0.35.0 in podman `local-llm` serves `gpt-oss:20b`, `qwen2.5:14b`, `qwen2.5:7b-instruct` and
@@ -53,7 +65,7 @@ across a crash.
   The rule: read the job id before starting, ignore `done`/`fail` on that pre-start status
   (so `STALE` there is just the state the new run replaces), and judge only statuses with a new
   id. A job that ends while the id never changed fails as `stale_or_not_fresh`.
-- **Allowlist by argv patterns, not prefixes.** A prefix like `scripts/creature` allows any
+- **Allowlist by argv patterns, not prefixes.** A prefix like `scripts/runner` allows any
   arguments. Entries now match token by token (`re:` regexes, a final `*`), and some commands
   are always denied (`git push`, `rm`, network tools). Committing is a step kind, not a command
   the model or sheet can shape.
@@ -64,17 +76,17 @@ across a crash.
 
 ## 2026-12-19: start
 
-- **Why a harness at all.** The DK2 proof of concept (`docs/hybrid-poc.md` there) ran
-  gpt-oss:20b under opencode. It executed commands and exact edits well, but failed on process:
+- **Why a harness at all.** A proof of concept ran gpt-oss:20b under opencode on a real
+  multi-stage project ([requirements.md](requirements.md) §3). It executed commands and exact edits well, but failed on process:
   it trusted a stale `11/11 ok` (F1, F2), reported success over a failed check (F3), ended a
   one-shot session mid-answer on a 400-line log (F4), polled with `sleep` (F5) and searched the
   wrong folder (F6). All six are fixed by moving process control out of the model. *checked in
-  the DK2 runs.*
+  those runs.*
 - **Go, not Python.** The spec draft said Python + PyYAML; marco chose Go from his
   `go-template`: one static binary, no runtime to install, and good process control
   (`setsid`, PIDs, signals) in the standard library.
-- **Its own repo, generic.** marco: reusable for other tasks, so the DK2 specifics are data
-  (run sheet, config) and the code knows nothing about creatures.
+- **Its own repo, generic.** marco: reusable for other tasks, so project specifics are data
+  (run sheet, config) and the code knows nothing about any project.
 - **MCP both ways.** Client: the model can get tools from MCP servers, but only those a step
   allows. Server: Claude Code can start and steer runs and hand in verdicts.
 - **Judge mode `stop` by default.** The cloud judge (GPT Sol) has usage limits, and a person

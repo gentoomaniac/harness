@@ -385,13 +385,13 @@ steps:
 func TestSpecLongCommandExample(t *testing.T) {
 	sheet, err := Parse([]byte(`
 name: spec
-vars: {creature: imp}
+vars: {target: site}
 steps:
   - id: full-run
-    title: Full run of the Imp
+    title: Full run
     kind: long_command
-    command: scripts/creature imp all --full --extra-clips Imp_Pull,Imp_Happy,Imp_Die1
-    status: scripts/creature imp status
+    command: scripts/runner site all --full --extra a,b,c
+    status: scripts/runner site status
     done: '^STATUS run=\S+ mode=full 11/11 ok; next: done$'
     fail: ['^STATUS run=\S+ STALE', '^\S+ +FAIL']
     expect: {last_line: '^OK run=\S+ mode=full stages=11/11$'}
