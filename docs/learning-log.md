@@ -4,6 +4,19 @@ Decisions, experiments and lessons while building the harness, newest first. Eac
 what, why, and (for experiments) what we saw. Claims are *checked* (seen, with how) or
 *expected* (not yet seen).
 
+## 2026-12-19: who runs what
+
+- **We build, DK2 runs.** marco: this project writes the tooling; the DK2 session runs it on
+  its jobs (and can run test jobs when we ask). So delivery is an installed binary
+  (`make install` → `~/bin/harness`) plus run sheets and docs, and real-model tests are
+  requests to DK2, not runs from here. A side effect *(expected)*: only one session puts load
+  on the shared GPU at a time.
+- **Models on hand** *(checked 2026-12-19, `GET /v1/models` on `127.0.0.1:11434`)*: Ollama
+  0.35.0 in podman `local-llm` serves `gpt-oss:20b`, `qwen2.5:14b`, `qwen2.5:7b-instruct` and
+  `llama3.1`. `qwen3-coder:30b` from the spec is not pulled. Both APIs answer (native `/api`
+  and OpenAI-style `/v1`), so the two clients in the design can be compared on the same model.
+  The smaller ones make a good research axis: how far down does the harness carry a model?
+
 ## 2026-12-19: design review round
 
 A Sonnet reviewer read the first design against the spec; most gaps were about time and state

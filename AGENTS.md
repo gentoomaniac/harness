@@ -11,9 +11,11 @@ Global rules (`~/.claude/CLAUDE.md`, `~/git/claude/docs/`) apply; these are the 
   and the replay model; never the real Ollama or the DK2 workspace.
 - **Scratch and test runs** outside `go test` go under `~/.cache/local-harness-work/<task>/`,
   not `/tmp` (tmpfs).
+- **We build, DK2 runs.** Never run DK2 jobs yourself (run sheets, Blender runs in
+  `~/.cache/dk2-work/imp2/`, the Imp run); ask the DK2 session for test runs. Delivery:
+  `make install` puts the binary in `~/bin/harness`.
 - **Never:** install software (give marco the steps), push, write to the DK2 game folder or its
-  saves, start Blender runs in `~/.cache/dk2-work/imp2/`, restart or reconfigure the
-  `local-llm` container (shared GPU).
+  saves, restart or reconfigure the `local-llm` container (shared GPU).
 - **Live model tests** (real Ollama at `127.0.0.1:11434`) only when the task says so, short and
   one at a time.
 - **Commits:** atomic, imperative subject, body says why. Work on branches; the coordinator
