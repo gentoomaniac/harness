@@ -290,3 +290,18 @@ func TestRunWithoutWaitidDoesNotKillTheCommand(t *testing.T) {
 		t.Errorf("result = %+v, want exit 0, output and GroupNotCleaned", result)
 	}
 }
+
+// In degraded mode a timeout still stops the command: the signal goes to the leader alone.
+func TestRunWithoutWaitidStillTimesOut(t *testing.T) {
+	waitForLeaderExit = func(int) error { return syscall.EPERM }
+	t.Cleanup(func() { waitForLeaderExit = defaultWaitForLeaderExit })
+
+	start := time.Now()
+	result, err := Run(context.Background(), Spec{Argv: []string{"sleep", "5"}, Timeout: 200 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.TimedOut || !result.GroupNotCleaned || time.Since(start) > 3*time.Second {
+		t.Errorf("result = %+v after %v, want a quick timeout with GroupNotCleaned", result, time.Since(start))
+	}
+}

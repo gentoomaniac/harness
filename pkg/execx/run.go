@@ -102,7 +102,7 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 		close(copied)
 	}()
 
-	leader := &groupLeader{pid: cmd.Process.Pid}
+	leader := newGroupLeader(cmd.Process)
 	ended := make(chan error, 1)
 	groupCleaned := false // written before ended is sent, read after it is received
 	go func() {

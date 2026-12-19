@@ -18,17 +18,33 @@ import (
 // leader is therefore waited for without being reaped (it stays a zombie and keeps the ID),
 // the group is killed, and only then is it reaped.
 type groupLeader struct {
-	pid int
+	pid  int
+	proc *os.Process
 
 	mu     sync.Mutex
 	reaped bool
+	// degraded is set when the leader's exit can't be observed without reaping it. Signals
+	// then go to the leader alone, through os.Process (a pidfd on Linux, so a reaped and
+	// reused PID is never hit), and the rest of the group is not signalled. Known limit: on a
+	// kernel without pidfd support (before Linux 5.4) os.Process falls back to plain PIDs, so a
+	// signal racing the fallback reap could still hit a reused leader PID.
+	degraded bool
 }
 
-// signal sends sig to the whole group, unless the leader is already reaped.
+func newGroupLeader(proc *os.Process) *groupLeader {
+	return &groupLeader{pid: proc.Pid, proc: proc}
+}
+
+// signal sends sig to the whole group, unless the leader is already reaped. In degraded mode
+// it signals only the leader.
 func (g *groupLeader) signal(sig syscall.Signal) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !g.reaped {
+	switch {
+	case g.reaped:
+	case g.degraded:
+		_ = g.proc.Signal(sig)
+	default:
 		_ = syscall.Kill(-g.pid, sig)
 	}
 }
@@ -51,10 +67,15 @@ func defaultWaitForLeaderExit(pid int) error {
 // (children that outlived it) and marks the leader as reaped-to-be. The caller reaps it next
 // with cmd.Wait. It returns false, killing nothing, if the exit could not be observed (say, a
 // sandbox forbids waitid): the caller's cmd.Wait then reaps the leader on its own, and the
-// group ID may be reused by then, so signalling it would be unsafe.
+// group ID may be reused by then, so signalling it would be unsafe. Before returning it puts
+// the leader in degraded mode, so a timeout or a forwarded signal still reaches the leader
+// but never the (possibly reused) group ID.
 func (g *groupLeader) killGroupAfterLeaderExit() (cleaned bool) {
 	if err := waitForLeaderExit(g.pid); err != nil {
 		zlog.Warn().Err(err).Int("pid", g.pid).Msg("cannot observe the leader's exit; its process group is not cleaned up")
+		g.mu.Lock()
+		g.degraded = true
+		g.mu.Unlock()
 		return false
 	}
 	g.signal(syscall.SIGKILL)

@@ -163,7 +163,10 @@ for each step from state.current:
   and keeps its PID (the group ID) until the group is killed, and only then is it reaped.
   Only a successful `waitid` leads to the group kill; if it fails (say a sandbox forbids it),
   the error is logged, the command is just waited for, the group is left alone (its ID might
-  be reused by then) and the result says `GroupNotCleaned`. Run reads the output through a
+  be reused by then) and the result says `GroupNotCleaned`. From then on timeouts and
+  forwarded signals go to the leader alone, through `os.Process` (a pidfd on Linux), never to
+  the group ID. Known limit: kernels without pidfds (before 5.4) leave a small race on the
+  leader's PID in this fallback. Run reads the output through a
   pipe of its own: if a process outside the group still holds it 2 s after the command ended,
   the result says `Incomplete`, whatever the exit status. A command that cannot start (not found, not executable) is a step failure: exit
   code 127 with the error text as output, not an internal error.

@@ -62,7 +62,7 @@ func RunJobWrapper(args []string) int {
 // superviseJob forwards signals to the job's group until the job ends, and returns the result
 // of cmd.Wait.
 func superviseJob(cmd *exec.Cmd, signals <-chan os.Signal) error {
-	leader := &groupLeader{pid: cmd.Process.Pid}
+	leader := newGroupLeader(cmd.Process)
 	ended := make(chan error, 1)
 	go func() {
 		leader.killGroupAfterLeaderExit()
