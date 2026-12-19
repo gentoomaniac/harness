@@ -25,6 +25,13 @@ const (
 	JudgeModeCall = "call"
 )
 
+// The smallest output limits that leave a model something to read: an excerpt needs room for
+// its lines and its closing notice.
+const (
+	minOutputLines = 5
+	minOutputBytes = 512
+)
+
 // packetPlaceholder is replaced by the packet path in judge.command.
 const packetPlaceholder = "{packet}"
 
@@ -201,23 +208,25 @@ func (c *Config) validateSimple() []error {
 
 	l := c.Limits
 	limits := []struct {
-		name      string
-		value     int
-		mayBeZero bool
+		name    string
+		value   int
+		minimum int
 	}{
-		{"nudges", l.Nudges, true},
-		{"triage", l.Triage, true},
-		{"tool_rounds", l.ToolRounds, false},
-		{"judge_rounds", l.JudgeRounds, true},
-		{"output_lines", l.OutputLines, false},
-		{"output_bytes", l.OutputBytes, false},
+		{"nudges", l.Nudges, 0},
+		{"triage", l.Triage, 0},
+		{"tool_rounds", l.ToolRounds, 1},
+		{"judge_rounds", l.JudgeRounds, 0},
+		{"output_lines", l.OutputLines, minOutputLines},
+		{"output_bytes", l.OutputBytes, minOutputBytes},
 	}
 	for _, limit := range limits {
 		switch {
 		case limit.value < 0:
 			bad("limits.%s: must not be negative", limit.name)
-		case limit.value == 0 && !limit.mayBeZero:
+		case limit.value < limit.minimum && limit.minimum == 1:
 			bad("limits.%s: must be greater than 0", limit.name)
+		case limit.value < limit.minimum && limit.minimum > 1:
+			bad("limits.%s: must be at least %d, or a model sees too little to work with", limit.name, limit.minimum)
 		}
 	}
 

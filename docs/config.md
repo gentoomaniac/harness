@@ -75,8 +75,8 @@ Counters that bound what a run may spend; reaching one escalates instead of loop
 | `limits.triage` | 1 | model triage calls per step after a failure |
 | `limits.tool_rounds` | 12 | tool-call rounds in one model call; greater than 0 |
 | `limits.judge_rounds` | 3 | judge rounds per run |
-| `limits.output_lines` | 40 | lines of command output shown to a model or in an incident; greater than 0 |
-| `limits.output_bytes` | 4096 | bytes of the same; greater than 0 |
+| `limits.output_lines` | 40 | lines of command output shown to a model or in an incident; at least 5 |
+| `limits.output_bytes` | 4096 | bytes of the same; at least 512 |
 
 ## `[judge]`
 

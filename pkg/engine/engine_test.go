@@ -93,8 +93,8 @@ steps:
 
 func TestIncidentCapsTheOutput(t *testing.T) {
 	ws := newWorkspace(t)
-	ws.cfg.Limits.OutputLines = 3
-	ws.write("big.txt", "1\n2\n3\n4\n5\n6\n")
+	ws.cfg.Limits.OutputLines = 5
+	ws.write("big.txt", "1\n2\n3\n4\n5\n6\n7\n8\n")
 	engine, _ := ws.engine(`
 name: big
 steps:
