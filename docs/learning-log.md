@@ -81,3 +81,12 @@ across a crash.
   or coordinator stays in the loop for now.
 - **Tooling note.** The installed `staticcheck` can't read Go 1.27 export data, so `make check`
   runs gofumpt, vet and race tests only until it's updated.
+
+## 2026-12-19: pathguard
+
+- **Check the resolved path, use the resolved path.** `Resolve` returns the symlink-free
+  absolute path and callers must use that, not their input. A path that does not exist yet
+  (a new edit target, a run folder) is resolved through its nearest existing parent. A dangling
+  symlink is refused outright: its target is unknown, so it cannot be judged. `..` is cleaned
+  lexically before resolving; that is safe because the cleaned path is what is checked and
+  returned.

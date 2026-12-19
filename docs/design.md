@@ -280,7 +280,12 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   folder and through `edit`/`commit`.
 - All harness-made writes and reads (edits, excerpts, run folder) must resolve inside
   `workspace.root` (symlinks resolved); `workspace.deny` lists paths that stay forbidden even
-  inside it.
+  inside it. `pkg/pathguard` does this: relative paths are taken against the root (or a base),
+  a path that does not exist yet is checked through its nearest existing parent, a dangling
+  symlink and a NUL byte are refused. The caller uses the returned, resolved path, never the
+  input. **Known limit:** a symlink swapped in between check and use is not caught (the model
+  has no way to make links, but a project script could). Code that writes must open the final
+  path component with `O_NOFOLLOW`.
 - **Known limit:** an allowed command (`make check`, a project script) can itself write
   anywhere. R15 binds what the harness and the model do; the project's scripts are trusted as
   written by their authors.
