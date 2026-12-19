@@ -72,7 +72,7 @@ func (r *Run) AppendEvent(event Event) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.OpenFile(r.Path(eventsFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o644)
+	file, err := os.OpenFile(r.Path(eventsFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return fmt.Errorf("open events: %w", err)
 	}

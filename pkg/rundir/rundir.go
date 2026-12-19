@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/gentoomaniac/harness/pkg/pathguard"
 )
 
@@ -61,7 +63,7 @@ func CreateAt(workspaceRoot string, deny []string, now time.Time) (*Run, error) 
 			id = base + "-" + strconv.Itoa(n)
 		}
 		// Mkdir does not follow a symlink that already has this name: it fails with ErrExist.
-		err := os.Mkdir(filepath.Join(runs, id), 0o755)
+		err := os.Mkdir(filepath.Join(runs, id), 0o700)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
@@ -70,7 +72,7 @@ func CreateAt(workspaceRoot string, deny []string, now time.Time) (*Run, error) 
 		}
 		run := &Run{ID: id, Dir: filepath.Join(runs, id), root: root}
 		for _, sub := range subdirs {
-			if err := os.Mkdir(run.Path(sub), 0o755); err != nil {
+			if err := os.Mkdir(run.Path(sub), 0o700); err != nil {
 				return nil, fmt.Errorf("create run folder: %w", err)
 			}
 		}
@@ -92,7 +94,72 @@ func Open(workspaceRoot string, deny []string, id string) (*Run, error) {
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("run %s not found in %s (a symlink is not a run folder)", id, runs)
 	}
+	if err := makePrivate(dir); err != nil {
+		return nil, fmt.Errorf("make run %s private: %w", id, err)
+	}
 	return &Run{ID: id, Dir: dir, root: root}, nil
+}
+
+// makePrivate sets folders below dir (and dir) to 0700 and files to 0600, for runs made before
+// run folders were private. Every entry is opened with O_NOFOLLOW and changed through its fd,
+// so a symlink put into the run folder is neither followed nor changed. A file with more than one
+// hard link is left alone too, because its other names may lie outside the run; so are other kinds
+// of entries.
+func makePrivate(dir string) error {
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	return makeDirPrivate(os.NewFile(uintptr(fd), dir))
+}
+
+// makeDirPrivate closes dir when it is done.
+func makeDirPrivate(dir *os.File) error {
+	defer dir.Close()
+	if err := dir.Chmod(0o700); err != nil {
+		return err
+	}
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		// O_NONBLOCK: a FIFO named like a file must not block the open.
+		fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.ELOOP) {
+			continue // a symlink
+		}
+		if err != nil {
+			return err
+		}
+		entry := os.NewFile(uintptr(fd), name)
+		info, err := entry.Stat()
+		switch {
+		case err != nil:
+			entry.Close()
+			return err
+		case info.IsDir():
+			err = makeDirPrivate(entry)
+		case info.Mode().IsRegular() && linkCount(info) == 1:
+			err = entry.Chmod(0o600)
+			entry.Close()
+		default:
+			entry.Close()
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// linkCount returns the number of hard links of a file. When the platform does not say, it
+// returns 2, so the caller treats the file as linked and leaves it alone.
+func linkCount(info os.FileInfo) uint64 {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return uint64(st.Nlink)
+	}
+	return 2
 }
 
 // runsFolder returns the real path of the workspace root and of harness/runs below it, made when
@@ -243,7 +310,7 @@ func (r *Run) CheckIn(sub, path string) error {
 // already, also as a symlink, so the harness never writes through a link or into a leftover
 // file. Call CheckIn first.
 func CreateFile(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 }
 
 // NewIncidentPath returns the path for the next incident file, incidents/<n>-<step>.md, with n
@@ -262,7 +329,7 @@ func (r *Run) Lock() error {
 	if r.lock != nil {
 		return nil
 	}
-	file, err := os.OpenFile(r.Path(lockFile), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o644)
+	file, err := os.OpenFile(r.Path(lockFile), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return fmt.Errorf("open lock: %w", err)
 	}

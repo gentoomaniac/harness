@@ -95,7 +95,7 @@ func StartJob(spec JobSpec) (*Job, error) {
 	}
 	// O_NOFOLLOW: the wrapper and the job append to this file through the inherited descriptor,
 	// so a symlink swapped in at the path must not redirect that.
-	log, err := os.OpenFile(spec.LogPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o644)
+	log, err := os.OpenFile(spec.LogPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open job log: %w", err)
 	}
@@ -178,7 +178,7 @@ func checkJobPaths(spec JobSpec) error {
 // ran, so a caller must record "release under way" durably before it calls ReleaseJob and
 // treat that record as "the job may have run".
 func ReleaseJob(goPath string) error {
-	file, err := os.OpenFile(goPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
+	file, err := os.OpenFile(goPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
