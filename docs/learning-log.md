@@ -114,3 +114,17 @@ across a crash.
   Go runtime of the wrapper has installed its handler and kills the wrapper without an exit
   file. The test waits for the job's first output; the engine treats a missing exit file after
   the job ended as "killed" (design.md §5), so this is covered there.
+- **Security review of execx (two reviewers).** Findings and what we did: the deny list of names
+  is always one program short (`find -exec`, `awk`, `perl`, `tee`, `dd`), so launchers,
+  interpreters and file writers were added and git became an allow set of read-only subcommands
+  with option denies (git accepts abbreviated long options) and a fixed environment. A command
+  that exits normally can leave background processes, so the group is now killed on every end,
+  with the leader kept as a zombie (`waitid` with `WNOWAIT`) so a reused group ID is never
+  signalled. An exit file left from an earlier attempt could pass for a result, so `ExitPath`
+  must be new; the boot ID joins the PID and start time. **Out of scope: cgroups.** They would
+  also catch `setsid` escapees, but need root or a delegated cgroup, which a plain user binary
+  cannot assume; the limit is documented in design.md section 7.
+  *Re-review (2026-12-19, GPT Sol):* a `--` inside a git option operand hid later tokens from the
+  option check (now every token is checked); a failing `waitid` was taken for "leader exited" and
+  killed healthy commands (now: log, plain wait, `GroupNotCleaned`); a failed job start could
+  leave the job running (now SIGTERM to the wrapper); `Incomplete` was missed on non-zero exits.
