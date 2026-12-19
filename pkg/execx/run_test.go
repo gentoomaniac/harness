@@ -101,6 +101,24 @@ func TestRunKeepsTheEndOfLongOutput(t *testing.T) {
 	}
 }
 
+func TestRunTailKnowsWhetherItStartsAtALine(t *testing.T) {
+	tests := []struct {
+		name, script string
+		want         bool
+	}{
+		{"cut at a line boundary", `echo junk; echo id=9; head -c 8388602 /dev/zero | tr '\0' x; echo`, true},
+		{"cut inside a line", `head -c 9000000 /dev/zero | tr '\0' x; echo`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Run(context.Background(), Spec{Argv: shell(tt.script)})
+			if err != nil || !result.Truncated || result.TailStartsAtLine != tt.want {
+				t.Errorf("truncated = %v, starts at line = %v, want %v (err %v)", result.Truncated, result.TailStartsAtLine, tt.want, err)
+			}
+		})
+	}
+}
+
 func TestRunShortOutputIsNotTruncated(t *testing.T) {
 	result, err := Run(context.Background(), Spec{Argv: shell("echo hi")})
 	if err != nil || result.Truncated {

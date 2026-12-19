@@ -51,7 +51,10 @@ type Result struct {
 	// Output is stdout and stderr combined, in order: the last 8 MiB at most.
 	Output    []byte
 	Truncated bool
-	TimedOut  bool
+	// TailStartsAtLine is false when Truncated cut Output in the middle of a line, so its first
+	// line is only a piece of one.
+	TailStartsAtLine bool
+	TimedOut         bool
 	// Incomplete means the command ended but its output pipe stayed open past pipeDrainWait
 	// (a process outside the command's group holds it), so Output may miss the end.
 	Incomplete bool
@@ -153,6 +156,7 @@ func drained(pipeReader *os.File, copied <-chan struct{}) bool {
 func finish(result Result, tail *tailBuffer, started time.Time) Result {
 	result.Output = tail.Bytes()
 	result.Truncated = tail.truncated
+	result.TailStartsAtLine = !tail.cutMidLine
 	result.Duration = time.Since(started)
 	return result
 }
@@ -209,6 +213,8 @@ type tailBuffer struct {
 	max       int
 	buf       []byte
 	truncated bool
+	// cutMidLine is true when the last cut fell inside a line: the byte before it is not a newline.
+	cutMidLine bool
 }
 
 func (b *tailBuffer) Write(p []byte) (int, error) {
@@ -222,6 +228,7 @@ func (b *tailBuffer) Write(p []byte) (int, error) {
 
 func (b *tailBuffer) trim() {
 	b.truncated = true
+	b.cutMidLine = b.buf[len(b.buf)-b.max-1] != '\n'
 	kept := copy(b.buf, b.buf[len(b.buf)-b.max:])
 	b.buf = b.buf[:kept]
 }

@@ -162,7 +162,8 @@ for each step from state.current:
 - **Success is only `expect`.** The model's words never mark a step done.
 - **Commands** (`execx.Run`): no shell, stdin `/dev/null`, stdout and stderr on one pipe so
   their order is kept, teed to the run folder's log and to an in-memory tail (last 8 MiB, with
-  a `Truncated` flag). The child leads its own process group. On timeout or cancel the group
+  a `Truncated` flag, and `TailStartsAtLine`: false when the cut fell inside a line, so its
+  first line is partial and captures skip it). The child leads its own process group. On timeout or cancel the group
   gets SIGTERM, and SIGKILL after 5 s, so a grandchild that ignores SIGTERM does not outlive
   the step. On **every** end of the command the rest of its group is killed. To never signal a
   reused group ID, the leader is waited for with `waitid(WEXITED|WNOWAIT)`: it stays a zombie
