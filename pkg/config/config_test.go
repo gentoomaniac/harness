@@ -121,6 +121,20 @@ url = "http://127.0.0.1:9000/mcp"
 	}
 }
 
+func TestReplayEndpointIsRelativeToTheConfigFile(t *testing.T) {
+	path, _ := writeConfig(t, "[model]\napi = \"replay\"\nendpoint = \"answers.json\"\ntemperature = 0.2\nseed = 7\n[workspace]\nroot = \"WORKSPACE\"\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if want := filepath.Join(filepath.Dir(path), "answers.json"); cfg.Model.Endpoint != want {
+		t.Errorf("endpoint = %q, want %q", cfg.Model.Endpoint, want)
+	}
+	if cfg.Model.Temperature != 0.2 || cfg.Model.Seed != 7 {
+		t.Errorf("model = %+v", cfg.Model)
+	}
+}
+
 func TestHomeExpansion(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

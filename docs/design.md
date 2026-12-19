@@ -473,6 +473,22 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   `options.num_ctx`; `api = "openai"` uses `/v1/chat/completions`. Both map to one internal
   message/tool-call type. Tests use a replay client that plays back recorded answers.
 
+### As built: `pkg/model`
+
+- One internal `Message`, `ToolCall` (arguments kept as raw JSON, whatever the wire format) and
+  `ToolDef` type, also the on-disk format of `model/*.json` and replay files.
+- `Client` has two methods: `Chat(ctx, Request) (Response, error)` and `Describe(ctx) Info`
+  (model name, digest and chat template when the server tells; best effort). A `Request` holds
+  only messages, tools and sampling options (`temperature`, `seed`); the endpoint, model name
+  and context size belong to the `Client`, made from a `Profile`. That is the seam for task 3b:
+  a role router hands out Clients per role and no caller changes.
+- `Response` carries token counts (prompt, completion) and `Timings` (total as measured by the
+  client; load, prompt-eval and eval as the server reports them).
+- **Replay:** `api = "replay"` with `model.endpoint` naming a JSON file
+  `{"responses": [{"message": {...}}, ...]}` (path relative to the config file) answers each
+  request with the next recorded response and fails with `ErrReplayExhausted` when they run out.
+  Tests build one with `model.NewReplay` and read back the requests it received.
+
 ## 7. Safety (R5, R15)
 
 - Commands are split into argv (single and double quotes, no shell; `|;&<>$\`` and newlines

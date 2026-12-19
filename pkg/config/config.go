@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -20,6 +21,9 @@ const FileName = "harness.toml"
 const (
 	APIOllama = "ollama"
 	APIOpenAI = "openai"
+	// APIReplay plays back recorded answers from the file model.endpoint names; for tests and
+	// examples.
+	APIReplay = "replay"
 
 	JudgeModeStop = "stop"
 	JudgeModeCall = "call"
@@ -48,12 +52,18 @@ type Config struct {
 
 // Model says which chat endpoint executes the small judgement calls.
 type Model struct {
+	// Endpoint is the server's base URL; for APIReplay the replay file, made absolute relative
+	// to the config file.
 	Endpoint string `toml:"endpoint"`
-	// API is APIOllama (native /api/chat) or APIOpenAI (/v1/chat/completions).
+	// API is APIOllama (native /api/chat), APIOpenAI (/v1/chat/completions) or APIReplay.
 	API  string `toml:"api"`
 	Name string `toml:"name"`
 	// Context is the context window in tokens, sent as num_ctx.
 	Context int `toml:"context"`
+	// Temperature and Seed are sent with every request; 0 and 0 make calls as repeatable as the
+	// server allows.
+	Temperature float64 `toml:"temperature"`
+	Seed        int     `toml:"seed"`
 }
 
 // Limits are the counters of design.md §5.
@@ -178,6 +188,9 @@ func LoadWithWorkspace(path, root string) (*Config, error) {
 	if root != "" {
 		cfg.Workspace.Root = root
 	}
+	if cfg.Model.API == APIReplay && !filepath.IsAbs(cfg.Model.Endpoint) {
+		cfg.Model.Endpoint = filepath.Join(filepath.Dir(path), cfg.Model.Endpoint)
+	}
 	if err := cfg.finish(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -196,8 +209,11 @@ func (c *Config) validateSimple() []error {
 	var errs []error
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
-	if c.Model.API != APIOllama && c.Model.API != APIOpenAI {
-		bad("model.api: %q is not one of %s, %s", c.Model.API, APIOllama, APIOpenAI)
+	if !slices.Contains([]string{APIOllama, APIOpenAI, APIReplay}, c.Model.API) {
+		bad("model.api: %q is not one of %s, %s, %s", c.Model.API, APIOllama, APIOpenAI, APIReplay)
+	}
+	if c.Model.Temperature < 0 {
+		bad("model.temperature: must not be negative")
 	}
 	if c.Model.Endpoint == "" {
 		bad("model.endpoint: must not be empty")

@@ -56,14 +56,18 @@ subcommands): see [design.md](design.md) section 7.
 
 ## `[model]`
 
-The chat endpoint for the small judgement calls (used once model steps exist).
+The chat endpoint for the small judgement calls: triage after a failed step and `edit_from_words`
+steps. Nothing connects at the start of a run; a run whose model is not reachable fails at its
+first model call, with a message that names the endpoint.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `model.endpoint` | `http://127.0.0.1:11434` | base URL of the server |
-| `model.api` | `ollama` | `ollama` (native `/api/chat`) or `openai` (`/v1/chat/completions`) |
+| `model.endpoint` | `http://127.0.0.1:11434` | base URL of the server; for `api = "replay"` the replay file, relative to the config file |
+| `model.api` | `ollama` | `ollama` (native `/api/chat`), `openai` (`/v1/chat/completions`) or `replay` (recorded answers from a file, for tests and examples) |
 | `model.name` | `gpt-oss:20b` | model name; `--model` replaces it for one run |
-| `model.context` | `32768` | context window in tokens, sent as `num_ctx` |
+| `model.context` | `32768` | context window in tokens, sent as `num_ctx` (Ollama only) |
+| `model.temperature` | `0` | sampling temperature |
+| `model.seed` | `0` | sampling seed; with temperature 0 it makes calls as repeatable as the server allows |
 
 ## `[limits]`
 
