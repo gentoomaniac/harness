@@ -15,3 +15,7 @@ from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design
 | 5 | MCP client and `harness mcp` server | R16 | open |
 | 6 | `report.md` metrics; user docs `docs/runsheet.md` and `docs/config.md`; generic examples in `examples/` (a fake project modelled on the failures F1-F6, used by our own tests); a live smoke test with a fake job | R11; AT 8 prep | open |
 | 7 | AT 8: a real project's run end to end. The project writes and runs its own sheet and config with `~/bin/harness`; it's a test, run only after asking marco; we read the run folder and fix findings | AT 8 | waits for task 6 |
+| 8 | Chat sessions (`pkg/session`): turn loop, chat tools, permission requests and modes, context compaction, session folder, resume, `harness chat` for the terminal | R17 | open |
+| 9 | `harness serve` (`pkg/server`): REST, SSE event streams, token auth, detached runs | R18 | open |
+| 10 | Web UI (`web/`, Preact + Vite, embedded): runs, run detail, chat with diffs and prompts | R19 | open |
+| 11 | VS Code extension (`vscode/`): chat panel, native diff editors for edits, runs tree view, `.vsix` | R20 | open |

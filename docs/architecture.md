@@ -287,3 +287,46 @@ Everything a run does is on disk, so it can be resumed, inspected and measured.
 ├── judge/                   packet, verdict.md, fixes.json (planned)
 └── report.md                metrics (planned)
 ```
+
+## 9. People in the loop: chat, web UI, VS Code *(planned, R17-R20)*
+
+People use the same engine and the same guarded tools as the model. One local server,
+`harness serve`, is the only way the front ends reach it; the files on disk stay the source of
+truth, so the server can restart without losing a run or a session.
+
+```mermaid
+flowchart LR
+    Web["web UI<br/>(browser)"] -- "REST + SSE" --> Serve
+    Ext["VS Code extension"] -- "REST + SSE" --> Serve
+    CLI["harness CLI"] --> Engine
+    Serve["harness serve<br/>127.0.0.1, token"] --> Engine["engine (runs)"] & Session["session (chat)"]
+    Session --> Agent["agent + tools<br/>(same guards)"]
+    Engine --> Agent
+    Engine & Session --> Disk[("run and session<br/>folders")]
+    Serve -- "follows events.jsonl" --> Disk
+```
+
+A chat turn with a permission prompt:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as person (web UI / VS Code)
+    participant S as harness serve
+    participant C as session
+    participant M as local model
+
+    P->>S: message
+    S->>C: append, run a turn
+    C->>M: conversation (compacted to fit the context)
+    M-->>C: tool call: edit(file, old, new)
+    C->>S: permission request (real diff from the file)
+    S-->>P: SSE: permission_request
+    Note over P: VS Code opens a native diff editor
+    P->>S: allow_once / allow_session / deny + note
+    S->>C: answer
+    C->>C: apply the edit through pathguard
+    C->>M: tool result
+    M-->>C: text answer (streamed as deltas)
+    C-->>P: SSE: delta ... turn_end
+```

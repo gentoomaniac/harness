@@ -22,6 +22,20 @@ what, why, and (for experiments) what we saw. Claims are *checked* (seen, with h
   regex fields. `vars:` and `--var` stay plain: the author may mean them as regex.
 - **A field the kind ignores is an error**, e.g. an `expect` on an `edit` would never be checked.
 
+## 2026-12-19: people use it too
+
+- **A chat agent, a web UI and a VS Code extension** (marco), with Claude Code as the
+  usability bar (R17-R20). This widens the first spec, which kept the model out of open-ended
+  sessions on purpose. The design keeps the reason in view: a chat session uses the same tool
+  loop and guards as a run's model call, people answer permission prompts instead of the model
+  deciding, the harness compacts the conversation before the small context fills, and results
+  shown to the person come from real files and exit codes, not from the model's words.
+- **One API for all front ends.** `harness serve` is the only way the web UI and the extension
+  reach the harness, and it follows the same `events.jsonl` files the CLI writes, so there is
+  one source of truth and a restart loses nothing.
+- **Order:** after the core (model calls, judge, MCP, reports), so the UI shows real behaviour
+  from the start.
+
 ## 2026-12-19: public and generic
 
 - **No project names in the repo.** The repo is public on GitHub, so it names no project that

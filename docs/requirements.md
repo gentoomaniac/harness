@@ -183,6 +183,53 @@ pushes; never installs software.
   coordinator (e.g. Claude Code) can drive it. In judge mode `stop` the verdict and `fixes.json`
   come back through `submit_verdict`.
 
+### Human use (R17-R20, added 2026-12-19)
+
+People use the harness too, not only coordinators. **The usability bar is Claude Code:** chat
+with live tool calls, readable diffs, permission prompts, sessions that survive a restart, and
+fast feedback. The same harness rules hold for people as for the model: guarded tools, capped
+output, results checked by the harness.
+
+### R17. Interactive chat agent
+A person can chat with the local model in a **session**. The model works in turns with tools:
+read and search files, edit and write files, run commands, and allowlisted MCP tools. Every
+tool goes through the same guards as run sheets (pathguard, the command policy, capped output).
+- **Permission prompts:** edits, writes and commands ask first (allow once, allow for this
+  session, deny with a note), unless the person picks a looser mode for the session. Commands
+  outside the allowlist can be allowed per session by the person, never by the model; the
+  built-in denies (design §7) stay hard.
+- **Small-model help:** the harness keeps the conversation inside the model's context (it
+  compacts old turns into a summary before the limit), caps tool output (R5), nudges when the
+  model stops mid-task (R6), and checks claims it can (an edit's diff is shown from the real
+  file, a command's result from its real exit code).
+- **Sessions** are saved like runs (folder, events, the full conversation) and can be resumed,
+  listed and exported as training data.
+- A session can start a run sheet, and a run's escalation can open a session with the incident
+  loaded.
+
+### R18. `harness serve`: one API for all front ends
+A local server (bound to `127.0.0.1` by default, with a token) exposes runs and sessions:
+start, status, resume, stop, answer an escalation, submit a verdict; create, resume and talk to
+a session, answer a permission prompt. Live updates stream as server-sent events from the same
+events the CLI writes. The web UI and the VS Code extension use only this API.
+
+### R19. Web UI
+Served by `harness serve`, embedded in the binary (no separate install). It shows:
+- **Runs:** list, live step progress, job wait state, the output tail, model calls with their
+  nudges, incidents with the actions they allow (retry, resume, submit a verdict), the report.
+- **Chat:** sessions with streaming answers, tool calls as they happen, diffs, permission
+  prompts, stop and resume.
+Usable on a laptop screen and a phone; light and dark mode.
+
+### R20. VS Code extension
+An extension for VS Code and VSCodium with its own panel, using the R18 API:
+- chat in a side panel, with permission prompts inline;
+- proposed edits as **native diff editors**, accepted or rejected there; file and line
+  references open in the editor;
+- a runs view (tree) with live state, commands to start, resume and stop a run, and the output
+  tail;
+- it starts `harness serve` for the workspace if none is running.
+
 ## 5. Non-functional
 
 - **Language and size:** Go; one small, readable binary `harness` that runs on the host and
@@ -211,5 +258,5 @@ pushes; never installs software.
 
 ## 7. Out of scope
 
-Authoring project code (the cloud author), judging visual results (the judge), training models,
-replacing an interactive coding agent, a dashboard (`status` and `tail` are enough).
+Authoring project code (the cloud author), judging visual results (the judge), training models.
+(An interactive agent and a UI were out of scope at first; R17-R20 added them.)

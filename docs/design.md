@@ -47,6 +47,10 @@ on a file, not project code).
 | `pkg/engine` | the step engine: kinds, `on_fail`, retries, limits, escalation, resume (R1, R3, R4, R8, R9, R12) |
 | `pkg/report` | `report.md` from `events.jsonl` (R11) |
 | `pkg/mcpserver` | `harness mcp`: drive runs over MCP (R16) |
+| `pkg/session` *(planned)* | interactive chat sessions: turn loop, permissions, compaction, session folder (R17) |
+| `pkg/server` *(planned)* | `harness serve`: HTTP API, SSE event streams, token auth, embedded web UI (R18, R19) |
+| `web/` *(planned)* | the web UI source (TypeScript); built into `pkg/server/dist` and embedded (R19) |
+| `vscode/` *(planned)* | the VS Code / VSCodium extension (TypeScript), packaged as a `.vsix` (R20) |
 | `cmd/harness` | CLI (R14), Kong |
 
 Dependencies point downwards: `cmd` → `engine`/`mcpserver` → `agent` → `model`/`tools`/`mcpclient`
@@ -407,7 +411,83 @@ events can name the harness build that made them. `make install` copies it to
 `make check` runs gofumpt over the repo's own `.go` files (agent worktrees under
 `.claude/worktrees/` are git-ignored and skipped), `go vet` and the race tests.
 
-## 11. Exit codes
+## 11. Human interfaces (R17-R20, planned)
+
+### Chat sessions (`pkg/session`)
+
+A session is a long conversation, but built from the same parts as a run's model call
+(`pkg/agent` tool loop, `pkg/tools`, guards), so a person gets the same safety as a run sheet.
+
+- **Turn loop:** user message → model → tool calls → results → model … until the model answers
+  in text without a tool call (a chat turn may end in text, unlike `finish_step` calls). A text
+  answer that promises work without doing it ("I'll now …") gets one nudge (R6).
+- **Tools:** `read_file` (excerpt, ≤ 200 lines), `search` (literal/regex over the workspace,
+  capped), `list_files`, `edit` (exact replace), `write_file` (new files), `run` (a command
+  through the policy), allowlisted MCP tools. All paths go through pathguard.
+- **Permissions:** every `edit`, `write_file` and `run` creates a **permission request** event
+  with the exact diff or argv; the turn waits until the person answers through the API:
+  `allow_once`, `allow_session` (this tool + this argv pattern or file for the session),
+  `deny` (with a note sent back to the model). Session modes: `ask` (default), `auto_edit`
+  (edits inside the workspace auto-allowed, commands still ask), `read_only` (no writes or
+  commands offered). A person may allow a command outside the allowlist for the session; the
+  built-in denies (§7) can't be allowed.
+- **Context budget:** the harness counts tokens per message (from the model's reported counts,
+  estimated before); above ~70 % of `model.context` it replaces the oldest turns by a summary
+  (one model call with a fixed prompt), keeping the system prompt, the last N turns and pinned
+  items (files the person attached).
+- **Folder:** `<workspace>/harness/sessions/<id>/` with `state.json`, `events.jsonl`,
+  `conversation.jsonl`; resumable; `harness sessions export` writes training data.
+- **Links to runs:** a tool `start_run(sheet)` (needs permission) and "open session from
+  incident", which preloads the incident and the step's log tail.
+
+### `harness serve` (`pkg/server`)
+
+- `net/http`, bound to `127.0.0.1:7317` by default; a random token in
+  `~/.local/state/harness/serve.json` (mode 0600), sent as `Authorization: Bearer`; the web UI
+  gets it through a one-time login link printed by `harness serve`.
+- **REST:** `/api/runs` (list, start, get, resume, stop, answer escalation, submit verdict),
+  `/api/sessions` (list, create, get, send message, answer permission, stop, resume),
+  `/api/sheets` (list run sheets in the workspace, dry-run plan).
+- **Live:** `GET /api/runs/{id}/events` and `/api/sessions/{id}/events` as server-sent events,
+  replaying `events.jsonl` from a given offset and then following it; model tokens stream as
+  `delta` events. The files on disk stay the single source of truth; the server holds no state
+  a restart would lose.
+- Runs started through the API run in a detached `harness run` process (like MCP `run`), so
+  the server can restart without killing them. Sessions run inside the server process and are
+  resumable from their folder.
+
+### Web UI (`web/`)
+
+TypeScript with a small framework (Preact + Vite), built by `make web` into `pkg/server/dist`
+and embedded with `go:embed`, so the binary has no runtime dependencies. Views: runs list, run
+detail (step timeline, live job state, output tail, model calls, incidents with actions,
+report), chat (streaming, tool cards, diffs, permission prompts), sessions list. Light and dark
+mode, phone width. The built files are committed so `go build` works without Node.
+
+### VS Code extension (`vscode/`)
+
+TypeScript, VS Code API only (works in VSCodium), packaged with `vsce` as a `.vsix`:
+- a chat view in the side bar (a webview that reuses the web UI's chat components);
+- edit permission requests open a **native diff editor** (`vscode.diff` on a virtual document
+  with the proposed content) with Accept / Reject actions; file:line references are links;
+- a native **Runs** tree view with live state, commands *Start run sheet*, *Resume*, *Stop*,
+  *Open output*;
+- it finds or starts `harness serve` for the workspace and reads its token.
+
+```mermaid
+flowchart LR
+    Web["web UI<br/>(browser)"] -- "REST + SSE" --> Serve
+    Ext["VS Code extension"] -- "REST + SSE" --> Serve
+    CLI["harness CLI"] --> Engine
+    Serve["harness serve"] --> Engine["engine (runs)"] & Session["session (chat)"]
+    Session --> Agent["agent + tools<br/>(same guards)"]
+    Engine --> Agent
+    Serve -. "detached harness run" .-> Engine
+    Engine & Session --> Disk[("run and session<br/>folders")]
+    Serve -- "follows events.jsonl" --> Disk
+```
+
+## 12. Exit codes
 
 `0` done, `1` error (bad sheet, config, internal), `2` step failed with `on_fail: stop`,
 `3` escalated (waits for a person or a verdict).
