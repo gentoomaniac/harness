@@ -98,6 +98,18 @@ Common step fields: `id`, `title`, `kind`, `on_fail` (`stop`|`retry`|`escalate`,
 `output_empty`, `contains` (regex or list), `not_contains` (regex or list), and
 `files: [{path, contains: [...], not_contains: [...]}]`.
 
+Details fixed in `pkg/expect` and `pkg/capout`:
+- `contains` and `not_contains` (also inside `files`) are matched **per line** (`(?m)`), so
+  `^\S+ +FAIL` finds a FAIL line anywhere. `last_line` is matched against the last non-blank
+  line, trailing whitespace removed. `output_empty` means only whitespace.
+- File paths in `files` are relative to a base directory the caller gives and must stay inside
+  it (`..` and absolute paths fail the check).
+- `Check` lists **every** failed check, one short reason each, for the incident file. Patterns
+  are compiled once by `Compile` when the sheet is loaded.
+- Capped output (`capout.Cap`) keeps the **last** lines, cut at a line (or, for one huge line,
+  UTF-8) boundary, behind a one-line marker `[cut N lines, M bytes at the start; the full output
+  is in the run folder]`. The marker is not counted against the limits.
+
 **Strings:** `${var}` is replaced from `vars`, `--var k=v` and values captured by earlier steps
 (`capture: {name: 'regex with one group'}` on any command step). A missing variable is a load
 error, never an empty string.
