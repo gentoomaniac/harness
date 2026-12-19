@@ -1,0 +1,289 @@
+# Architecture
+
+How the harness works inside, in pictures. [design.md](design.md) has the exact rules; this file
+shows how the parts fit together and how a run moves through them. Diagrams are Mermaid
+(rendered on GitHub and in most Markdown viewers). Parts marked *planned* are designed but not
+built yet; see [TASKS.md](../TASKS.md) for the state.
+
+**Keep it current:** a change that alters a picture below updates the picture in the same commit.
+
+## 1. The big picture: who does what
+
+The harness sits between a project's scripts and a small local model. It owns the process; the
+model only gets small, framed questions. A cloud judge and the user stay in charge of quality.
+
+```mermaid
+flowchart LR
+    subgraph Project["Project (e.g. DK2)"]
+        Sheet["run sheet<br/>(YAML)"]
+        Conf["harness.toml"]
+        Scripts["project scripts<br/>make, runners"]
+    end
+
+    subgraph Harness["harness (Go binary)"]
+        Engine["step engine"]
+        Exec["execx<br/>allowlist + runner"]
+        Agent["agent<br/>one model call"]
+        RunDir[("run folder<br/>state, events, logs")]
+    end
+
+    Model["local model<br/>Ollama: gpt-oss:20b"]
+    Judge["cloud judge<br/>(Claude / GPT Sol)"]
+    User(["user"])
+    Coord["coordinator<br/>(Claude Code via MCP)"]
+
+    Sheet --> Engine
+    Conf --> Engine
+    Engine --> Exec --> Scripts
+    Engine -- "triage, edit in words<br/>(only on demand)" --> Agent --> Model
+    Engine --> RunDir
+    Engine -- "packet (judge step)" --> Judge
+    Judge -- "verdict + fixes.json" --> Engine
+    Engine -- "escalation" --> User
+    Coord -- "run / status / submit_verdict" --> Engine
+```
+
+The main rule in one line: **the harness decides, the model assists.** Order, waiting, success
+and limits are code; the model is never asked "are we done?".
+
+## 2. Packages and their layers
+
+Dependencies point downwards only. The lower layers know nothing about runs or models.
+
+```mermaid
+flowchart TB
+    cmd["cmd/harness<br/>CLI (Kong) + hidden _job wrapper<br/>uses pkg/cli (version) and pkg/logging"]
+
+    subgraph L3["orchestration"]
+        engine["engine<br/>step loop, kinds, on_fail, resume"]
+        mcpserver["mcpserver *planned*<br/>harness mcp"]
+        report["report *planned*<br/>report.md"]
+    end
+
+    subgraph L2["model side"]
+        agent["agent *planned*<br/>tool loop, nudges, finish_step"]
+        model["model *planned*<br/>Ollama / OpenAI / replay"]
+        tools["tools *planned*<br/>read_excerpt, edit, finish_step"]
+        mcpclient["mcpclient *planned*<br/>allowlisted MCP tools"]
+    end
+
+    subgraph L1["process and files"]
+        execx["execx<br/>Split, Policy, Run, StartJob"]
+        rundir["rundir<br/>state.json, events.jsonl, lock"]
+        pathguard["pathguard<br/>paths inside the workspace"]
+        expect["expect<br/>result checks"]
+        capout["capout<br/>cap output for the model"]
+    end
+
+    subgraph L0["data"]
+        runsheet["runsheet<br/>sheet + fixes types, vars"]
+        config["config<br/>harness.toml"]
+    end
+
+    cmd --> engine & mcpserver & report
+    mcpserver --> engine
+    engine --> agent & execx & rundir & pathguard & expect & capout
+    agent --> model & tools & mcpclient
+    tools --> pathguard
+    engine --> runsheet & config
+    report --> rundir
+```
+
+| Layer | Packages | Job |
+|---|---|---|
+| data | `runsheet`, `config` | parse and validate what the project brings |
+| process and files | `execx`, `pathguard`, `rundir`, `expect`, `capout` | run commands safely, keep state, check results |
+| model side | `agent`, `model`, `tools`, `mcpclient` | one bounded conversation with the local model |
+| orchestration | `engine`, `mcpserver`, `report` | drive a run; let others drive it |
+
+## 3. A run, step by step
+
+The engine walks the sheet in order. Every step ends with a check of the **real** output against
+its `expect`; nothing else marks it done.
+
+```mermaid
+flowchart TD
+    Start([step i]) --> Exec["run the step's kind<br/>command / long_command / edit / commit"]
+    Exec --> Check{"expect passes?<br/>(exit code, last line,<br/>contains, files)"}
+    Check -- yes --> Capture["apply captures,<br/>write state.json"] --> Next([step i+1])
+    Check -- no --> Retry{"on_fail = retry<br/>and retries left?"}
+    Retry -- yes --> Exec
+    Retry -- no --> Triage{"triage allowed?<br/>(Triager set, limit not reached)"}
+    Triage -- yes --> Ask["one model call<br/>(fresh conversation)"]
+    Ask --> Decision{"decision"}
+    Decision -- retry --> Exec
+    Decision -- "fix + fix_id" --> Fix["apply known_fixes entry"] --> Exec
+    Decision -- "escalate / done / invalid" --> Esc
+    Triage -- no --> OnFail{"on_fail"}
+    OnFail -- stop --> Stop(["stopped, exit 2"])
+    OnFail -- escalate --> Esc["write incident file"] --> Escalated(["escalated, exit 3"])
+```
+
+A triage answer of `done` is treated as `escalate`: the model can't declare success (F3 in the
+DK2 proof of concept).
+
+### Run states
+
+`state.json` holds one of these; every change is written atomically before the next action.
+
+```mermaid
+stateDiagram-v2
+    [*] --> running: harness run
+    running --> waiting_job: long_command started
+    waiting_job --> running: job done, expect ok
+    running --> done: last step passed
+    running --> stopped: on_fail stop
+    running --> escalated: escalation
+    waiting_job --> escalated: fail pattern / timeout / killed
+    escalated --> running: resume or submit_verdict *planned*
+    note right of waiting_job
+        If the harness dies here, the job keeps running.
+        harness resume re-attaches and keeps waiting.
+    end note
+    done --> [*]
+    stopped --> [*]
+```
+
+## 4. Long jobs: detached, crash-safe, never polled by the model
+
+A full run can take hours, so the harness starts it detached and waits for events. The model is
+not involved at all while waiting (F5 in the DK2 proof of concept).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E as engine
+    participant S as status command
+    participant W as harness _job (wrapper)
+    participant J as job (project script)
+    participant F as run folder
+
+    E->>S: status (before start)
+    S-->>E: "STATUS run=old ... next: done"
+    Note over E: baseline id = old<br/>done/fail ignored here
+    E->>W: setsid, stdin /dev/null
+    W->>J: start in its own process group
+    E->>F: state.json: waiting_job, PID + start time + boot id
+    loop every poll interval, and once after exit
+        E->>S: status
+        S-->>E: last line
+        Note over E: id = baseline → not started yet<br/>new id → check fail, then done
+    end
+    J-->>W: exits with code n
+    Note over E: after the exit: one more status,<br/>within settle (default 1m)
+    W->>W: kill what's left of the group
+    W->>F: write step-attempt.exit = n (atomic)
+    E->>F: read exit file, check expect on the job log
+    E->>F: state.json: running, next step
+```
+
+If the harness dies in the middle, the job keeps running (its own session). `harness resume`
+takes the lock, reads the PID, start time and boot id from `state.json`, and either keeps
+waiting (`Alive`) or reads the exit file the wrapper left behind.
+
+### The "fresh" rule (F1, F2)
+
+```mermaid
+flowchart LR
+    Pre["status before start"] -->|"id → baseline<br/>(may be empty)"| Started["job started"]
+    Started --> Poll["status after start"]
+    Poll --> Same{"id = baseline<br/>or no id?"}
+    Same -- yes --> Wait["not started yet:<br/>keep waiting"] --> Poll
+    Same -- no --> Fail{"fail pattern?"}
+    Fail -- yes --> Failed(["step failed"])
+    Fail -- no --> Done{"done pattern<br/>on last line?"}
+    Done -- yes --> Ok(["done for the new run"])
+    Done -- no --> Poll
+    Wait -. "job ended and id still<br/>= baseline after settle (1m)" .-> Stale(["failed:<br/>stale_or_not_fresh"])
+```
+
+## 5. One model call *(planned, task 3)*
+
+Each call is a fresh conversation with only what that decision needs. It must end with a valid
+`finish_step`; everything else is answered with a nudge, and limits end it.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E as engine
+    participant A as agent
+    participant M as local model
+    participant T as tools
+
+    E->>A: step, instruction, last result line,<br/>capped output (≤ 40 lines, 4 KB)
+    A->>M: system + user message, tools
+    loop until finish_step, or limits reached
+        M-->>A: tool call or text
+        alt tool call: read_excerpt / edit / MCP tool
+            A->>T: run it (path-guarded, output capped)
+            T-->>A: result
+            A->>M: tool result
+        else text only, or invalid finish_step
+            A->>M: nudge: call finish_step for this step now
+            Note over A: nudges ≤ 2 per call
+        else valid finish_step
+            A-->>E: decision, result line, notes
+        end
+    end
+    A->>E: limits reached → escalate
+    Note over A: whole conversation → model/step-n.json
+```
+
+## 6. Safety layers
+
+A command or a file access has to pass every layer. The lower ones hold even if a sheet's
+allowlist is too loose.
+
+```mermaid
+flowchart TB
+    In["command line from the sheet<br/>(vars expanded, captures quoted in regexes)"]
+    In --> Split["Split: no shell<br/>pipes, ; and &, redirects, $, backticks,<br/>globs * ?, backslash, parentheses, ~, newlines → error"]
+    Split --> Deny["built-in denies<br/>shells, interpreters, rm, sudo, network,<br/>package managers, podman/docker"]
+    Deny --> Git["git: read-only subcommands only,<br/>no --output / --ext-diff / --textconv"]
+    Git --> Allow["allowlist argv patterns<br/>from harness.toml"]
+    Allow --> Run["Run in the workspace cwd,<br/>own process group, timeout,<br/>group cleaned on every exit,<br/>clean git environment for git"]
+
+    File["file path (edit, excerpt, commit)"] --> Guard["pathguard: inside root,<br/>outside deny paths,<br/>symlinks resolved"]
+    Guard --> Write["atomic write,<br/>symlink targets refused"]
+```
+
+Known limits (design §7): an allowed project script can write anywhere; descendants that leave
+the process group via `setsid` are not tracked; the gap between a path check and its use; a
+repository's own `.git/config`; kernels without pidfds.
+
+## 7. MCP in both directions *(planned, task 5)*
+
+```mermaid
+flowchart LR
+    subgraph Out["harness as MCP client"]
+        Srv1["MCP server A"]
+        Srv2["MCP server B"]
+    end
+    Coord["Claude Code /<br/>coordinator"] -- "harness mcp (stdio):<br/>run, status, resume,<br/>report, submit_verdict, list_runs" --> H["harness"]
+    H -- "tools filtered by the<br/>step's model_tools" --> Srv1 & Srv2
+    H -- "offers allowlisted<br/>MCP tools" --> M["local model"]
+```
+
+- **Client:** servers from `[[mcp.servers]]`; a step's `model_tools` decides which tools the
+  model sees; results are capped like any output.
+- **Server:** a coordinator starts runs (detached, gets the run id back), reads status, and
+  hands in a judge verdict while a run waits in judge mode `stop`. All writers take the run
+  lock.
+
+## 8. The run folder
+
+Everything a run does is on disk, so it can be resumed, inspected and measured.
+
+```
+<workspace>/harness/runs/<YYYYMMDD-HHMMSS>/
+├── lock                     flock held by the driving process
+├── state.json               current step, status, counters, job PID, captures
+├── events.jsonl             one event per action (the source for report.md)
+├── outputs/
+│   ├── <step>-<n>.log       full command output, attempt n
+│   └── <step>-<n>.exit      exit code written by the _job wrapper
+├── model/<step>-<n>.json    each model conversation (planned)
+├── incidents/<n>-<step>.md  why a step escalated
+├── judge/                   packet, verdict.md, fixes.json (planned)
+└── report.md                metrics (planned)
+```

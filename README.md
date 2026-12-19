@@ -16,7 +16,8 @@ Status: under construction, see [TASKS.md](TASKS.md).
 
 | File | What |
 |---|---|
-| [docs/design.md](docs/design.md) | how it works inside, package by package |
+| [docs/architecture.md](docs/architecture.md) | the inner workings in diagrams: layers, step flow, long jobs, model calls, safety, MCP |
+| [docs/design.md](docs/design.md) | the exact rules, package by package |
 | [docs/learning-log.md](docs/learning-log.md) | decisions, experiments and lessons (research notes) |
 | [AGENTS.md](AGENTS.md) | rules for agents working on this repo |
 | [TASKS.md](TASKS.md) | task queue and what's done |

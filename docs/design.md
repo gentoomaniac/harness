@@ -2,8 +2,9 @@
 
 How the harness is built and why. The requirements come from the DK2 spec
 (`~/Games/Heroic/Dungeon Keeper 2/docs/local-harness-spec.md`, R1-R16, acceptance tests §6);
-this file is the inside. Living document: update it in the same commit as the change it
-describes. Decisions and what we learned go into [learning-log.md](learning-log.md).
+this file is the inside. The same in diagrams: [architecture.md](architecture.md). Living
+document: update it in the same commit as the change it describes. Decisions and what we
+learned go into [learning-log.md](learning-log.md).
 
 ## 1. Idea in one paragraph
 
@@ -172,7 +173,7 @@ for each step from state.current:
   code 127 with the error text as output, not an internal error.
 - **Long jobs:** the harness starts its own binary as a tiny wrapper,
   `harness _job --exit-file outputs/<step>.exit -- <argv>`, with `setsid`, stdin `/dev/null`
-  and stdout/stderr to `outputs/<step>.log`. The wrapper runs the command (no shell), and when
+  and stdout/stderr to `outputs/<step>-<attempt>.log`. The wrapper runs the command (no shell), and when
   it ends writes the exit code to the exit file (temp file + rename). So the exit code survives
   a harness that died meanwhile. The wrapper's PID and start time (from `/proc/<pid>/stat`, to
   rule out PID reuse) go into `state.json` at once (`execx.Job` is that plain record).
@@ -380,7 +381,7 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
 ## 9. Observability (R10, R11, R14)
 
 `<workspace>/harness/runs/<YYYYMMDD-HHMMSS>/`: `state.json`, `events.jsonl`,
-`outputs/<step>.log`, `outputs/<step>.exit` (long jobs), `model/<step>-<n>.json`,
+`outputs/<step>-<attempt>.log`, `outputs/<step>-<attempt>.exit` (long jobs), `model/<step>-<n>.json`,
 `incidents/`, `judge/`, `report.md`, and `lock` (§5).
 `harness status` shows one screen: run id and state (running, waiting on a job with its PID,
 age and last status line, escalated, done), the current step, and the counters (retries,

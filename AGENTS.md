@@ -7,7 +7,8 @@ Global rules (`~/.claude/CLAUDE.md`, `~/git/claude/docs/`) apply; these are the 
   configs (DK2 keeps its own); this repo ships the user docs (`docs/runsheet.md`,
   `docs/config.md`, planned) and generic examples in `examples/`.
 - **Document everything.** This is also a learning and research project. Every change updates
-  `docs/design.md` (how) and, for decisions, experiments or surprises, `docs/learning-log.md`
+  `docs/design.md` (how), the diagrams in `docs/architecture.md` when a flow or a
+  dependency changes, and, for decisions, experiments or surprises, `docs/learning-log.md`
   (why and what we learned), in the same commit. Exported Go identifiers get doc comments.
 - **Checks:** `make check` must print `OK`. Tests use temp dirs (`t.TempDir()`), fake commands
   and the replay model; never the real Ollama or the DK2 workspace.
