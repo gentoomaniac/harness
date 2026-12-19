@@ -484,6 +484,15 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   a role router hands out Clients per role and no caller changes.
 - `Response` carries token counts (prompt, completion) and `Timings` (total as measured by the
   client; load, prompt-eval and eval as the server reports them).
+- **Transport (ollama and openai):** one JSON POST per `Chat`, timeout per request (default 10
+  min). Only a refused or reset connection is retried (3 tries, 1 s then 2 s apart; a request the
+  server received is never sent twice). Errors say what to do: `model not found` names the model
+  and the endpoint and says the harness never pulls models; an unreachable server names the
+  endpoint. Nothing connects before the first call.
+- **Ollama:** `POST /api/chat` with `tools`, `stream:false`, `options.num_ctx/temperature/seed`;
+  tool results go back as `role:"tool"` with `tool_name`. `Describe` asks `/api/tags` for the
+  model's digest and `/api/show` for its chat template, once, after the first answer (the
+  template and digest go into `model/*.json` for R22; the chat API itself reports neither).
 - **Replay:** `api = "replay"` with `model.endpoint` naming a JSON file
   `{"responses": [{"message": {...}}, ...]}` (path relative to the config file) answers each
   request with the next recorded response and fails with `ErrReplayExhausted` when they run out.

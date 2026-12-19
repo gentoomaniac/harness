@@ -117,6 +117,9 @@ type Profile struct {
 	Context int
 	// Timeout is the longest one request may take; zero means DefaultTimeout.
 	Timeout time.Duration
+	// MaxResponseBytes is the most the client reads from one answer; zero means
+	// DefaultMaxResponseBytes.
+	MaxResponseBytes int
 	// RetryDelay is the wait before the first retry of a refused connection, doubled for each
 	// further one; zero means DefaultRetryDelay.
 	RetryDelay time.Duration
@@ -131,8 +134,9 @@ const (
 
 // Defaults for the Profile fields left at zero.
 const (
-	DefaultTimeout    = 10 * time.Minute
-	DefaultRetryDelay = time.Second
+	DefaultTimeout          = 10 * time.Minute
+	DefaultRetryDelay       = time.Second
+	DefaultMaxResponseBytes = 8 << 20
 )
 
 // ErrModelNotFound is returned (wrapped) when the server does not know the model.
@@ -145,6 +149,8 @@ var ErrUnreachable = errors.New("model server not reachable")
 // model works without one, and an unreachable server shows at the first call.
 func New(profile Profile) (Client, error) {
 	switch profile.API {
+	case APIOllama:
+		return newOllama(profile), nil
 	case APIReplay:
 		return newReplayFile(profile.Endpoint), nil
 	}
