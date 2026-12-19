@@ -28,6 +28,7 @@ type app struct {
 	Version   gocli.VersionFlag `short:"V" help:"Display version."`
 
 	Run    runCmd    `cmd:"" help:"Run a run sheet."`
+	Resume resumeCmd `cmd:"" help:"Continue an interrupted, stopped or escalated run."`
 	Status statusCmd `cmd:"" help:"Show where a run stands, on one screen."`
 	Tail   tailCmd   `cmd:"" help:"Print the events of a run as readable lines."`
 	Runs   runsCmd   `cmd:"" help:"List the runs of the workspace, newest first."`
@@ -64,6 +65,17 @@ func (c *runCmd) Run(ctx *kong.Context, a *app) error {
 	code, err := a.env().Run(context.Background(), gocli.RunArgs{
 		Sheet: c.Sheet, Config: c.Config, Vars: c.Var, Model: c.Model, DryRun: c.DryRun,
 	})
+	return exit(ctx, code, err)
+}
+
+type resumeCmd struct {
+	RunID  string `arg:"" name:"run-id" help:"Run id (harness runs lists them)."`
+	Config string `help:"Config file; default: harness.toml in the current directory or in --workspace." type:"path"`
+	Model  string `help:"The --model the run started with, if it had one."`
+}
+
+func (c *resumeCmd) Run(ctx *kong.Context, a *app) error {
+	code, err := a.env().Resume(context.Background(), gocli.ResumeArgs{RunID: c.RunID, Config: c.Config, Model: c.Model})
 	return exit(ctx, code, err)
 }
 

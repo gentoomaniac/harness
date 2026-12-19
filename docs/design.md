@@ -659,6 +659,14 @@ tests call it directly and the end-to-end tests run the built binary
   `waiting for the job (pid, running for ...)` line. The last line is
   `result: <status>, exit code N, took T[, reason R][, incident P][, report P]`, and for
   anything but `done` a hint to resume.
+- **`resume <run-id> [--config F] [--model NAME]`**: opens the run in the workspace of the
+  config, loads the sheet from the `sheet_path` stored in `state.json` (the CLI stores the
+  absolute path) with the stored `vars`, and calls `engine.Resume`, showing only the events the
+  resume makes. Refusals come from the engine and are printed as they are: a finished run, a
+  changed sheet, a changed config (so `--model` must be the one the run started with), a run
+  another process drives (`locked by another harness process`). A run interrupted during a
+  `long_command` is resumed after the job ended: the engine reads the exit file and judges the
+  job (acceptance test `TestInterruptedRunLeavesTheJobAndResumeJudgesIt`).
 - **`status [<run-id>] [--json]`** (`BuildStatus`, `RenderStatus`): reads `state.json` and
   `events.jsonl` and writes one screen: run id and folder, sheet, status, the current step
   (`index/total`, id, kind from `step_start`, attempt), for a long job its PID (alive by
