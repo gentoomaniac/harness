@@ -129,5 +129,5 @@ func (r *Run) SaveState(state *State) error {
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomically(r.Path(stateFile), append(content, '\n'))
+	return WriteFileAtomically(r.Path(stateFile), append(content, '\n'), 0o644)
 }

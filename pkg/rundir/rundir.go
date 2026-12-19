@@ -286,14 +286,18 @@ func (r *Run) Unlock() {
 }
 
 // WriteFileAtomically writes through a temp file in the same folder, fsyncs it and renames it,
-// so a reader sees the old or the new content, also after a crash. The state and the incident
-// files are written this way.
-func WriteFileAtomically(path string, content []byte) error {
+// so a reader sees the old or the new content, also after a crash. The new file gets mode. The
+// state, the incident files and `edit` steps are written this way.
+func WriteFileAtomically(path string, content []byte, mode os.FileMode) error {
 	temp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(temp.Name())
+	if err := temp.Chmod(mode); err != nil {
+		temp.Close()
+		return err
+	}
 	if _, err := temp.Write(content); err != nil {
 		temp.Close()
 		return err

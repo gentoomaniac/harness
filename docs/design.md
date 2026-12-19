@@ -248,6 +248,123 @@ for each step from state.current:
   `<run>/lock`. `resume`, `submit_verdict` and a second `run` refuse while it's held; `status`,
   `tail` and `report` only read.
 
+### Engine details (`pkg/engine`)
+
+- **API:** `New(Options)` rejects a sheet with a kind that is not implemented yet (`kind X is
+  not supported yet`). `Run(ctx)` starts a new run folder, `Resume(ctx)` continues one,
+  `Plan()` lists what a sheet would do (`--dry-run`). The `Outcome` is `done` (exit 0),
+  `stopped` (2) or `escalated` (3); anything else is a Go error (exit 1). `Options.Triage` is a
+  `Triager` (nil = no model); `Clock` and `AliveInterval` can be replaced in tests.
+- **Where things run:** commands in `workspace.root/workspace.cwd`; `edit` and `commit` paths
+  are taken relative to the same directory (`pathguard.ResolveFrom`), so a path in a sheet
+  means what it means to the commands. `expect` file checks use that directory as base.
+- **Attempts and retries:** each start of a step is an attempt (`counters.<step>.attempts`) and
+  names its files (`outputs/<step>-<attempt>.log`); a resume starts a new attempt without
+  counting a retry. `on_fail: retry` retries up to `retries` without asking the model; after
+  that (or for `stop`/`escalate`) the Triager is asked once per `limits.triage`. Its `retry`
+  needs a retry left (else escalate); `fix` runs the `known_fixes` entry, then retries once
+  (counted as a retry); `escalate`, `done`, a failing Triager and an unknown fix all end the
+  step. Then `on_fail: stop` stops the run (`stopped`, exit 2) and the others escalate.
+- **Failure reasons** (event `step_end.reason`, incident, `Outcome.Reason`): `expect_failed`,
+  `timeout`, `refused` (policy or parse error; the reason is in the incident),
+  `capture_failed`, `edit_failed`, `commit_failed`, `job_failed` (a `fail` pattern, or the job
+  ended without `done`), `stale_or_not_fresh`, `killed`. Output the harness could not read to
+  its end (`Incomplete`) fails `expect` too.
+- **Events** (fields besides `time`, `type`, `step`, `attempt`): `run_start` (`sheet`,
+  `sheet_hash`, `version`, `steps`), `step_start` (`kind`, `title`, `fix_of` for a fix step),
+  `command` (`command`, `log`), `command_end` (`exit`, `last_line`, `duration_ms`, `timed_out`,
+  `incomplete`, `group_not_cleaned`), `job_start` (`command`, `pid`, `log`, `exit_file`,
+  `baseline_id`), `job_status` (`last_line`, `id`, `verdict`: pending, done or failed),
+  `job_end` (`exit`, or `reason` when it was stopped or killed), `expect` (`passed`,
+  `failures`), `step_end` (`ok`, `reason`), `retry` (`retry`, `retries`, `why`), `triage`
+  (`decision`, `fix_id`, `notes`), `escalation` (`reason`, `incident`), `resume`
+  (`from_status`, `job`), `run_end` (`status`, `reason`, `incident`).
+- **Incident file** `incidents/<nn>-<step>.md`: title (`step: title`), a list (run, step and
+  kind, attempt, reason, on_fail, command, path of the full log), `## Failures` (one line each),
+  `## Output` (capped to `limits.output_lines`/`output_bytes`, in a `~~~~` fence) and, if there
+  were any, `## Triage notes`. It is written for `stop` as well as for `escalate`.
+- **`edit`:** the path is resolved by pathguard, must be a regular file (Lstat) and `old` must
+  occur exactly once (the incident says how often it did); the new content goes through a temp
+  file in the same folder and a rename, with the old mode. The file is not rolled back when
+  `verify` fails.
+- **`commit`:** commits exactly the named files, through `execx.Run` without the policy (the
+  policy denies `git add` and `git commit` for everybody else), with `GIT_LITERAL_PATHSPECS=1`
+  (a file named `*` is a file, not a glob):
+  1. every path goes through pathguard (root and deny list); a path outside the workspace or
+     denied fails with `refused`;
+  2. a path must be a regular file (Lstat on the name as written: a symlink or a directory fails
+     with `commit_failed`), or a **tracked file that is gone**, which commits its deletion; a
+     missing file that git does not track fails;
+  3. `git add -- <files>`, then `git diff --cached --name-only --no-renames -z` must list nothing
+     but the named files (and at least one). Any other staged change, say one staged earlier
+     by a person, makes the step fail with the files named in the incident, and the named
+     files are unstaged again (`git reset -q -- <files>`; the foreign staged file is left alone);
+  4. `git commit -q -m <message> -- <files>`; if it fails the named files are unstaged too.
+  Author and committer are `[git] author` of the config (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`),
+  passed to these git commands only: execx gives git an environment without the user's config.
+  A named file that has no changes is no error as long as another named file has.
+- **`long_command`:** both the command and the `status` command go through the policy before
+  anything starts (a refusal is the step's failure). With `fresh`, the baseline status runs
+  first (its exit code and `done`/`fail` are ignored; only the id is read).
+  - **Unreliable status:** a status command that timed out, whose output is `Incomplete`, or
+    that cannot be run is *unreliable*; its exit code alone is never a reason. Before the start
+    (the baseline) it fails the step with `status_unreliable`: an empty baseline comes only
+    from a reliable status without an id, never from a failed read, or an old `done` could pass
+    as fresh. After the start an unreliable status is ignored: no verdict, the wait goes on, the
+    `job_status` event carries `unreliable`. If the settle window ends with the last status
+    unreliable, the failure is `status_unreliable` too.
+  - **Launch handshake** (a crash must never leave a job no state knows, nor start two):
+    (a) `state.json` gets the `job` record in phase `launching` (attempt, log, exit and go
+    paths), `waiting_job`; (b) `execx.StartJob` starts the wrapper with `--go-file`: it runs
+    nothing until that file exists; (c) the PID, start time and boot ID are saved (phase
+    `started`) and `job_start` is written; (d) `execx.ReleaseJob` creates `<exit-path>.go`.
+    A failure to write at any stage stops the run before the next one. On a resume the job is
+    re-attached only if its phase is `started` **and** the go file exists. Otherwise the
+    attempt is **abandoned** (event `job_abandoned`): a `launching` record has no PID, and its
+    wrapper, if it exists, never got a go file and ends on its own after the go timeout (30 s);
+    a `started` record without a go file is killed with SIGKILL if `Alive` (it has started
+    nothing, so no process group is left). We chose abandoning over creating the missing go
+    file because the file might have been created in the very moment the wrapper gave up;
+    a new attempt (new number, new files) has no such race. Abandoned attempts are not
+    counted as retries.
+  - The job gets `outputs/<step>-<attempt>.log`, `.exit` and `.exit.go` (absolute, new per
+    attempt). Waiting: `Job.Wait` in a goroutine when this process started the job, else
+    `Alive` every `AliveInterval` (3 s); `status` every `poll`.
+  - **Abort verdict:** when the engine decides a job failed (a `fail` match on a status with
+    a new id, or `timeout`, counted from the job's recorded start time so a resume keeps the
+    deadline), the reason goes into `state.json` (`job.abort`, `job.abort_detail`) **before**
+    the wrapper is signalled. A resume that finds it signals again and returns that failure,
+    whatever the job did meanwhile: exit 0 or a `done` status never overrule it. The wrapper
+    gets SIGTERM (it forwards it to the job's group and sends SIGKILL to the group itself 10 s
+    later); if it has not ended after `JobKillGrace` (30 s) it gets SIGKILL too. That ends the
+    wrapper but not necessarily the job: only a wrapper that ignores SIGTERM *and* has not
+    escalated can leave job processes behind.
+  - Once the job has ended: no exit file = `killed`; then the status is polled until it says
+    `done` or `fail`, for up to `settle` (every `settle/5`, at most every `poll`); never done =
+    `stale_or_not_fresh` if no status ever had a new id, else `job_failed`; done = `expect` on
+    the job's log (the whole file, see §3) and exit code, then `capture`.
+  Cancelling the context leaves the job running and the state `waiting_job`.
+- **Writes that fail:** any failure to write `state.json` or `events.jsonl` ends the run
+  **at once** with an internal error (exit 1), before the next command, job start, edit or
+  commit. Every write returns its error to a caller that stops; nothing is remembered for later.
+  Checkpoints go before side effects: `step_start`, the attempt counter and the job record are
+  written before what they announce.
+- **Cursor:** `step` (index) and `step_id` move together in the one write that also records the
+  finished step's captured values and clears its job. A cursor at index 0 (before the first
+  step) and one past the last step (`step_id` empty: all steps passed, `run_end` not yet
+  written) are valid: the resume starts at the first step, or ends the run as `done` without
+  running anything.
+- **Effective inputs:** `state.json` keeps the effective variables (sheet `vars` with the `--var`
+  overrides) and a SHA-256 of the effective config (as JSON). A resume uses the stored
+  variables; `--var` values that differ from them, a changed config or a changed sheet are
+  clear errors. The run lock is taken before `state.json` is looked at, also by `Run`.
+- **Resume checks:** the run is not `done`/`failed`, the sheet file hash and the config hash
+  equal the stored ones, the `--var` values (if any) equal the stored variables, and the cursor
+  names the sheet's step at that index. A torn last line of `events.jsonl` is cut off first
+  (§9).
+- **`known_fixes`** are expanded once, together with the step (`Step.Resolve`); the fix steps
+  run as they are, so `$$` in a fix is not expanded a second time.
+
 ### Limits (R8)
 
 | Limit | Counted per | Default | Config | When reached |
@@ -413,23 +530,36 @@ pasting into a project's research notes).
 
 Details fixed in `pkg/rundir`:
 - Run id = `YYYYMMDD-HHMMSS`, with `-2`, `-3` when taken in the same second. `Create` makes
-  `outputs/`, `model/`, `incidents/` and `judge/`; `List` sorts by length, then name (so `-10`
+  `outputs/`, `model/`, `incidents/` and `judge/`; `Create` and `Open` go through pathguard
+  (workspace root and deny list) and refuse when `harness/`, `harness/runs/` or the run folder
+  is a symlink, not a directory, outside the root or denied; `List` sorts by length, then name (so `-10`
   follows `-2`); `Latest` is the last of it.
 - `state.json` is written through a temp file in the same folder, fsynced, renamed, and the
   folder fsynced. Fields: `run_id`, `sheet_path`, `sheet_hash` (SHA-256 of the sheet file),
   `status` (`running`, `waiting_job`, `escalated`, `stopped`, `done`, `failed`), `step` (index)
-  and `step_id`, `counters` (by step id: `attempts`, `retries`, `triage_calls`), `captured`,
-  `job` (the `execx.Job` fields plus `step_id`, `attempt`, `log_path`, `exit_path`,
-  `baseline_id`; only while a job is running), `parent`, `followup`, `judge_round`,
+  and `step_id`, `vars` (effective variables), `config_hash`, `counters` (by step id:
+  `attempts`, `retries`, `triage_calls`), `captured`,
+  `job` (the `execx.Job` fields plus `phase` (`launching`, `started`), `step_id`, `attempt`,
+  `log_path`, `exit_path`, `go_path`, `baseline_id`, and `abort`/`abort_detail` once the engine
+  decided to stop it; only while a job is running), `parent`, `followup`, `judge_round`,
   `started_at`, `ended_at`, `version` (harness build).
 - `events.jsonl`: one flat JSON object per line, fsynced after each append, with `time`
   (RFC 3339, UTC), `type`, `step` and `attempt` where they apply, and the event's own fields.
   Types: `run_start`, `step_start`, `command`, `command_end`, `job_start`, `job_status`,
-  `job_end`, `expect`, `step_end`, `retry`, `triage`, `escalation`, `resume`, `run_end`; the
-  fields each carries are listed in section 5 (Events).
+  `job_end`, `expect`, `step_end`, `retry`, `triage`, `escalation`, `resume`, `run_end`, plus
+  `job_launch` (before a job's wrapper starts), `job_abandoned` (`phase`, `pid`, `killed`) and
+  `journal_repaired` (`dropped_bytes`); the fields each carries are listed in section 5
+  (Events).
+- **Torn journal line:** a crash in the middle of an append can leave a last line without its
+  newline. `ReadEvents` skips it; the engine, under the lock and before its first append,
+  truncates the file to the last newline and writes `journal_repaired` with the dropped bytes.
+- Every file name that comes from a sheet (step ids, fix ids) is checked when the path is made:
+  `outputs/<name>` and `incidents/<name>` must be direct children of their folder
+  (`Run.CheckIn`), on top of the id format check at load.
 - The lock is `flock(LOCK_EX|LOCK_NB)` on `<run>/lock`, held until `Unlock` or the end of the
   process; the error for a second locker is `run <id> is locked by another harness process`.
-- Output files of one attempt: `outputs/<step>-<attempt>.log` (and `.exit` for jobs).
+- Output files of one attempt: `outputs/<step>-<attempt>.log` (and `.exit` and `.exit.go` for
+  jobs).
   Incidents: `incidents/<nn>-<step>.md`, `nn` counting the run's incidents.
 
 Failure types in the report are the escalation reasons the harness knows (`expect_failed`,

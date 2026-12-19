@@ -1,0 +1,75 @@
+package engine
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/gentoomaniac/local-harness/pkg/runsheet"
+)
+
+// PlannedAction is what a step would do, for `--dry-run`.
+type PlannedAction struct {
+	StepID string
+	Kind   runsheet.Kind
+	// Actions are the commands, edits and commits of the step in order, with variables expanded.
+	Actions []string
+	// Refused is set when the policy would refuse one of the step's commands, with the reason.
+	Refused string
+}
+
+// Plan lists what the sheet would do, without doing it. Values a step captures are not known
+// before the run: they show as ${name}.
+func (e *Engine) Plan() ([]PlannedAction, error) {
+	captured := map[string]string{}
+	var plan []PlannedAction
+	for _, step := range e.opts.Sheet.Steps {
+		resolved, err := step.Resolve(e.vars, captured)
+		if err != nil {
+			return nil, fmt.Errorf("step %s: %w", step.ID, err)
+		}
+		action := PlannedAction{StepID: step.ID, Kind: step.Kind}
+		switch step.Kind {
+		case runsheet.KindCommand:
+			action.Actions = []string{resolved.Command}
+		case runsheet.KindLongCommand:
+			action.Actions = []string{"status: " + resolved.Status, "start: " + resolved.Command}
+		case runsheet.KindEdit:
+			action.Actions = []string{fmt.Sprintf("edit %s: replace %q with %q", resolved.File, resolved.Old, resolved.New)}
+			if resolved.Verify != nil {
+				action.Actions = append(action.Actions, "verify: "+resolved.Verify.Command)
+			}
+		case runsheet.KindCommit:
+			action.Actions = []string{
+				"git add -- " + strings.Join(resolved.Files, " "),
+				fmt.Sprintf("git commit -m %q -- %s", resolved.Message, strings.Join(resolved.Files, " ")),
+			}
+		}
+		action.Refused = e.firstRefusal(resolved)
+		plan = append(plan, action)
+		for name := range step.Capture {
+			captured[name] = "${" + name + "}"
+		}
+	}
+	return plan, nil
+}
+
+// firstRefusal returns why the policy would refuse one of the step's commands, or "".
+func (e *Engine) firstRefusal(step runsheet.Step) string {
+	var commands []string
+	switch step.Kind {
+	case runsheet.KindCommand:
+		commands = []string{step.Command}
+	case runsheet.KindLongCommand:
+		commands = []string{step.Status, step.Command}
+	case runsheet.KindEdit:
+		if step.Verify != nil {
+			commands = []string{step.Verify.Command}
+		}
+	}
+	for _, command := range commands {
+		if _, err := e.checkAllowed(command); err != nil {
+			return fmt.Sprintf("%q: %v", command, err)
+		}
+	}
+	return ""
+}

@@ -1,0 +1,362 @@
+// Package engine runs a run sheet step by step (design.md §5): it starts the commands, waits
+// for long jobs, checks every result against the real output and counts every limit. Success
+// is decided by `expect` only; a model, when there is one (Triager), only advises after a
+// failure.
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"time"
+
+	"github.com/gentoomaniac/local-harness/pkg/config"
+	"github.com/gentoomaniac/local-harness/pkg/execx"
+	"github.com/gentoomaniac/local-harness/pkg/pathguard"
+	"github.com/gentoomaniac/local-harness/pkg/rundir"
+	"github.com/gentoomaniac/local-harness/pkg/runsheet"
+)
+
+const (
+	// defaultAliveInterval is how often a resumed run checks that its job still lives.
+	defaultAliveInterval = 3 * time.Second
+	// defaultJobKillGrace is how long a stopped job's wrapper gets to end after SIGTERM before it
+	// is killed. The wrapper itself escalates to SIGKILL for the job's group after 10 s, so this
+	// only matters for a wrapper that does not react.
+	defaultJobKillGrace = 30 * time.Second
+	// defaultJobGoTimeout is how long a job's wrapper waits for its go file.
+	defaultJobGoTimeout = 30 * time.Second
+)
+
+// Clock is the engine's time; tests replace it to avoid real waits.
+type Clock interface {
+	Now() time.Time
+	After(d time.Duration) <-chan time.Time
+}
+
+type realClock struct{}
+
+func (realClock) Now() time.Time                         { return time.Now() }
+func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+
+// Options is everything an Engine needs.
+type Options struct {
+	Config *config.Config
+	Sheet  *runsheet.Sheet
+	// SheetPath is the sheet file; its hash is stored in state.json and checked on resume.
+	SheetPath string
+	// Vars override the sheet's own vars (--var).
+	Vars map[string]string
+	// Run is the run folder, made by rundir.Create (Run) or opened with rundir.Open (Resume).
+	Run *rundir.Run
+	// Version is the harness build, recorded in state.json.
+	Version string
+	// Self is the binary that implements the `_job` wrapper; empty means this binary.
+	Self string
+	// JobEnv entries ("KEY=value") are added to the environment of long jobs; tests use it
+	// to make their own binary act as the wrapper.
+	JobEnv []string
+	// Triage is asked what to do after a failed step; nil means no model: the step goes
+	// straight to its on_fail handling.
+	Triage Triager
+	// Clock is the time source; nil means real time.
+	Clock Clock
+	// AliveInterval is how often a job without a waiter (after a resume) is checked; default 3s.
+	AliveInterval time.Duration
+	// JobKillGrace is how long a job the engine stops may take to end after SIGTERM before its
+	// wrapper gets SIGKILL; default 30s.
+	JobKillGrace time.Duration
+	// JobGoTimeout is how long a job's wrapper waits for its go file; default 30s.
+	JobGoTimeout time.Duration
+}
+
+// Outcome is how a run ended; design.md §11 maps it to the exit code.
+type Outcome struct {
+	// Status is done, stopped or escalated.
+	Status rundir.Status
+	// Reason is the failure type of the step that ended the run (empty when done).
+	Reason string
+	// Incident is the path of the incident file (empty when done).
+	Incident string
+}
+
+// ExitCode is 0 for done, 2 for stopped (on_fail: stop) and 3 for escalated.
+func (o Outcome) ExitCode() int {
+	switch o.Status {
+	case rundir.StatusDone:
+		return 0
+	case rundir.StatusStopped:
+		return 2
+	default:
+		return 3
+	}
+}
+
+// Engine drives one run. Use New, then Run or Resume, once.
+type Engine struct {
+	opts          Options
+	run           *rundir.Run
+	policy        *execx.Policy
+	guard         *pathguard.Guard
+	vars          map[string]string
+	configHash    string
+	workDir       string
+	clock         Clock
+	aliveInterval time.Duration
+	jobKillGrace  time.Duration
+	jobGoTimeout  time.Duration
+
+	state *rundir.State
+	// hooks lets tests stop the engine at chosen points, as a crash would.
+	hooks testHooks
+}
+
+// testHooks are called by the engine at points where a crash is interesting; tests set them to
+// return an error, which ends the run there without any cleanup. All are nil in production.
+type testHooks struct {
+	// afterLaunchStage is called after each stage of the job launch handshake: "launching" (the
+	// launch is in the state), "started" (the wrapper runs, its PID is not saved), "recorded"
+	// (the PID is saved) and "released" (the go file exists).
+	afterLaunchStage func(stage string) error
+	// beforeAbortSignal is called after an abort verdict is saved and before the wrapper is
+	// signalled.
+	beforeAbortSignal func() error
+}
+
+// New checks the options and sheet. A sheet with a kind this engine does not run yet is
+// rejected, so a run never fails halfway for that reason.
+func New(opts Options) (*Engine, error) {
+	for _, step := range opts.Sheet.Steps {
+		switch step.Kind {
+		case runsheet.KindCommand, runsheet.KindEdit, runsheet.KindCommit:
+		default:
+			return nil, fmt.Errorf("step %s: kind %s is not supported yet", step.ID, step.Kind)
+		}
+	}
+	policy, err := execx.NewPolicy(opts.Config.Commands.Allow)
+	if err != nil {
+		return nil, err
+	}
+	guard, err := pathguard.New(opts.Config.Workspace.Root, opts.Config.Workspace.Deny)
+	if err != nil {
+		return nil, err
+	}
+	vars := maps.Clone(opts.Sheet.Vars)
+	if vars == nil {
+		vars = map[string]string{}
+	}
+	maps.Copy(vars, opts.Vars)
+	config, err := json.Marshal(opts.Config)
+	if err != nil {
+		return nil, fmt.Errorf("hash the config: %w", err)
+	}
+	configSum := sha256.Sum256(config)
+	e := &Engine{
+		opts: opts, run: opts.Run, policy: policy, guard: guard, vars: vars,
+		configHash: hex.EncodeToString(configSum[:]),
+		workDir:    opts.Config.Workspace.WorkDir(), clock: opts.Clock, aliveInterval: opts.AliveInterval,
+		jobKillGrace: opts.JobKillGrace, jobGoTimeout: opts.JobGoTimeout,
+	}
+	if e.clock == nil {
+		e.clock = realClock{}
+	}
+	if e.aliveInterval == 0 {
+		e.aliveInterval = defaultAliveInterval
+	}
+	if e.jobKillGrace == 0 {
+		e.jobKillGrace = defaultJobKillGrace
+	}
+	if e.jobGoTimeout == 0 {
+		e.jobGoTimeout = defaultJobGoTimeout
+	}
+	return e, nil
+}
+
+// Run starts the sheet from its first step. The run folder must be new.
+func (e *Engine) Run(ctx context.Context) (Outcome, error) {
+	if err := e.run.Lock(); err != nil {
+		return Outcome{}, err
+	}
+	defer e.run.Unlock()
+	// Only under the lock: before it, a second process that is about to start the same run could
+	// pass this check too.
+	if e.run.HasState() {
+		return Outcome{}, fmt.Errorf("run %s was already started; resume it instead", e.run.ID)
+	}
+	hash, err := e.sheetHash()
+	if err != nil {
+		return Outcome{}, err
+	}
+	e.state = &rundir.State{
+		RunID: e.run.ID, SheetPath: e.opts.SheetPath, SheetHash: hash, Vars: maps.Clone(e.vars), ConfigHash: e.configHash,
+		Status: rundir.StatusRunning, Step: 0, StepID: e.stepIDAt(0),
+		Counters: map[string]rundir.StepCounters{}, Captured: map[string]string{},
+		StartedAt: e.clock.Now(), Version: e.opts.Version,
+	}
+	if err := e.save(); err != nil {
+		return Outcome{}, err
+	}
+	if err := e.event(rundir.EventRunStart, "", 0, map[string]any{
+		"sheet": e.opts.SheetPath, "sheet_hash": hash, "version": e.opts.Version, "steps": len(e.opts.Sheet.Steps),
+	}); err != nil {
+		return Outcome{}, err
+	}
+	return e.drive(ctx)
+}
+
+// Resume continues a run that was interrupted, stopped or escalated: it re-attaches to the job
+// the state records, or runs the current step again from its start. Finished runs, runs whose
+// sheet file or config changed, and runs resumed with other --var values are refused: the run
+// uses the variables it started with.
+func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
+	if err := e.run.Lock(); err != nil {
+		return Outcome{}, err
+	}
+	defer e.run.Unlock()
+	state, err := e.run.LoadState()
+	if err != nil {
+		return Outcome{}, err
+	}
+	if state.Status.Finished() {
+		return Outcome{}, fmt.Errorf("run %s is %s and cannot be resumed; start a new run", e.run.ID, state.Status)
+	}
+	hash, err := e.sheetHash()
+	if err != nil {
+		return Outcome{}, err
+	}
+	if hash != state.SheetHash {
+		return Outcome{}, fmt.Errorf("the sheet %s changed since run %s started; resuming would mix two sheets", e.opts.SheetPath, e.run.ID)
+	}
+	if e.configHash != state.ConfigHash {
+		return Outcome{}, fmt.Errorf("the config changed since run %s started; resuming would mix two configs", e.run.ID)
+	}
+	if len(e.opts.Vars) > 0 && !maps.Equal(e.vars, state.Vars) {
+		return Outcome{}, fmt.Errorf("the --var values differ from the ones run %s started with; a resume uses the stored values (leave --var out)", e.run.ID)
+	}
+	if state.Step > len(e.opts.Sheet.Steps) || state.StepID != e.stepIDAt(state.Step) {
+		return Outcome{}, fmt.Errorf("run %s: step %d is not %q in this sheet", e.run.ID, state.Step, state.StepID)
+	}
+	e.vars = state.Vars
+	e.state = state
+	if err := e.repairJournal(); err != nil {
+		return Outcome{}, err
+	}
+	if err := e.event(rundir.EventResume, state.StepID, 0, map[string]any{"from_status": state.Status, "job": state.Job != nil}); err != nil {
+		return Outcome{}, err
+	}
+	if state.Job == nil {
+		e.state.Status = rundir.StatusRunning
+	}
+	e.state.EndedAt = nil
+	if err := e.save(); err != nil {
+		return Outcome{}, err
+	}
+	return e.drive(ctx)
+}
+
+// repairJournal cuts a torn last line off events.jsonl (a crash in the middle of an append)
+// and says so in the journal.
+func (e *Engine) repairJournal() error {
+	dropped, err := e.run.RepairEvents()
+	if err != nil {
+		return fmt.Errorf("repair events.jsonl: %w", err)
+	}
+	if dropped == 0 {
+		return nil
+	}
+	return e.event(rundir.EventJournalRepaired, "", 0, map[string]any{"dropped_bytes": dropped})
+}
+
+func (e *Engine) sheetHash() (string, error) {
+	content, err := os.ReadFile(e.opts.SheetPath)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// stepIDAt is the id of the step at index, or "" past the last step.
+func (e *Engine) stepIDAt(index int) string {
+	if index >= len(e.opts.Sheet.Steps) {
+		return ""
+	}
+	return e.opts.Sheet.Steps[index].ID
+}
+
+// drive runs the steps from the current one until the sheet is done or a step ends the run. A
+// cursor past the last step (all steps passed, the end not yet recorded) just finishes the run.
+// A cancelled context returns its error and leaves the state as it was written: a waiting job
+// keeps `waiting_job`, so a later Resume can re-attach.
+func (e *Engine) drive(ctx context.Context) (Outcome, error) {
+	for e.state.Step < len(e.opts.Sheet.Steps) {
+		outcome, err := e.runStep(ctx, e.opts.Sheet.Steps[e.state.Step])
+		if err != nil {
+			return Outcome{}, err
+		}
+		if outcome != nil {
+			return *outcome, nil
+		}
+		// What the step left (captured values, no job) and the next cursor go out in one write.
+		e.state.Step++
+		e.state.StepID = e.stepIDAt(e.state.Step)
+		if err := e.save(); err != nil {
+			return Outcome{}, err
+		}
+	}
+	return e.finish(Outcome{Status: rundir.StatusDone})
+}
+
+// finish records the end of the run.
+func (e *Engine) finish(outcome Outcome) (Outcome, error) {
+	now := e.clock.Now()
+	e.state.Status = outcome.Status
+	e.state.EndedAt = &now
+	e.state.Job = nil
+	if err := e.save(); err != nil {
+		return Outcome{}, err
+	}
+	if err := e.event(rundir.EventRunEnd, "", 0, map[string]any{"status": outcome.Status, "reason": outcome.Reason, "incident": outcome.Incident}); err != nil {
+		return Outcome{}, err
+	}
+	return outcome, nil
+}
+
+// save writes state.json. Every caller stops the run on an error: a run that cannot record
+// where it is must not do the next thing (design.md §5, checkpoints before side effects).
+func (e *Engine) save() error {
+	if err := e.run.SaveState(e.state); err != nil {
+		return fmt.Errorf("write state.json: %w", err)
+	}
+	return nil
+}
+
+// event appends to events.jsonl; see save for the error.
+func (e *Engine) event(eventType, stepID string, attempt int, fields map[string]any) error {
+	err := e.run.AppendEvent(rundir.Event{Time: e.clock.Now(), Type: eventType, Step: stepID, Attempt: attempt, Fields: fields})
+	if err != nil {
+		return fmt.Errorf("write events.jsonl: %w", err)
+	}
+	return nil
+}
+
+// counters returns the counters of a step; update them with setCounters.
+func (e *Engine) counters(stepID string) rundir.StepCounters { return e.state.Counters[stepID] }
+
+func (e *Engine) setCounters(stepID string, counters rundir.StepCounters) error {
+	e.state.Counters[stepID] = counters
+	return e.save()
+}
+
+// artifactPath is the path of a file of one attempt in outputs/, checked to lie there.
+func (e *Engine) artifactPath(stepID string, attempt int, ext string) (string, error) {
+	path := e.run.OutputPath(stepID, attempt, ext)
+	if err := e.run.CheckIn("outputs", path); err != nil {
+		return "", err
+	}
+	return path, nil
+}

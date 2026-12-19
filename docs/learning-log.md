@@ -187,3 +187,22 @@ across a crash.
   option check (now every token is checked); a failing `waitid` was taken for "leader exited" and
   killed healthy commands (now: log, plain wait, `GroupNotCleaned`); a failed job start could
   leave the job running (now SIGTERM to the wrapper); `Incomplete` was missed on non-zero exits.
+
+## 2026-12-19: engine without a model (task 2a)
+
+- **Triage before or after retries?** The design flow reads "retry if left, else triage". We
+  made `on_fail: retry` use its retries without a model call, and let every other step go to
+  triage once. A triage `retry` for a step without retries left escalates: the sheet author
+  budgets retries, the model does not widen the budget (only `fix` grants one retry).
+- **`stop` still gets an incident.** `on_fail: stop` ends the run (exit 2), but a person still
+  wants to know why, so the incident is written for it as well; only the `escalation` event is
+  for escalations.
+- **New failure types.** The design list (`expect_failed`, `timeout`, ...) had no name for a
+  refused command, a capture without match, a failed edit or commit, or a job whose status said
+  fail. They were added to `runsheet.FailureTypes` (`refused`, `capture_failed`, `edit_failed`,
+  `commit_failed`, `job_failed`) rather than reusing `expect_failed` for things that are not an
+  `expect`.
+- **Journal errors are sticky.** Checking every `SaveState` and `AppendEvent` call would bury the
+  logic; the engine keeps the first write error and stops at the next step boundary.
+- **Paths are relative to the working directory**, not the workspace root, for `edit` and
+  `commit`: the sheet's commands run there, so one relative path means one file everywhere.
