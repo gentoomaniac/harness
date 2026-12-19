@@ -267,6 +267,13 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
     ["git", "diff", "*"],
   ]
   ```
+- **Config details** (`pkg/config`): `harness.toml` is looked up at `--config`, else next to the
+  sheet. Defaults: Ollama at `127.0.0.1:11434`, model `gpt-oss:20b`, context 32768, nudges 2,
+  triage 1, tool_rounds 12, judge_rounds 3, output 40 lines / 4096 bytes, judge mode `stop`.
+  Unknown keys are errors. `workspace.root` must exist and is stored absolute and
+  symlink-free; `cwd` is relative to it (an absolute one inside it is accepted) and must stay
+  inside it after symlinks; `deny` entries are made absolute against the root. `judge.command`
+  must contain `{packet}`. An MCP server has exactly one of `command` and `url`.
 - **Built-in denies**, whatever the allowlist says: `git push`, `git add`/`git commit` (only
   the `commit` step kind commits, and only its named files), `rm`, `sudo`, package managers,
   `curl`/`wget`/`ssh`. Deleting is never offered; the harness itself writes only in the run

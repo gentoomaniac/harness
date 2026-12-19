@@ -1,0 +1,231 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// writeConfig writes harness.toml with the given body into a fresh temp dir that also holds a
+// workspace/ directory, and returns the config path and the (symlink-free) workspace path.
+func writeConfig(t *testing.T, body string) (configPath, workspace string) {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace = filepath.Join(dir, "workspace")
+	if err := os.MkdirAll(filepath.Join(workspace, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body = strings.ReplaceAll(body, "WORKSPACE", workspace)
+	configPath = filepath.Join(dir, FileName)
+	if err := os.WriteFile(configPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return configPath, workspace
+}
+
+func TestLoadDefaults(t *testing.T) {
+	path, workspace := writeConfig(t, "[workspace]\nroot = \"WORKSPACE\"\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+
+	want := defaults()
+	want.Workspace = Workspace{Root: workspace, CWD: "."}
+	if !reflect.DeepEqual(*cfg, want) {
+		t.Errorf("Load() = %+v, want %+v", *cfg, want)
+	}
+	if cfg.Limits.Nudges != 2 || cfg.Limits.Triage != 1 || cfg.Limits.ToolRounds != 12 ||
+		cfg.Limits.JudgeRounds != 3 || cfg.Limits.OutputLines != 40 || cfg.Limits.OutputBytes != 4096 ||
+		cfg.Judge.Mode != JudgeModeStop || cfg.Model.API != APIOllama {
+		t.Errorf("defaults differ from design.md: %+v", cfg)
+	}
+	if cfg.Workspace.WorkDir() != workspace {
+		t.Errorf("WorkDir() = %q, want %q", cfg.Workspace.WorkDir(), workspace)
+	}
+}
+
+func TestLoadFull(t *testing.T) {
+	path, workspace := writeConfig(t, `
+[model]
+endpoint = "http://example.test:8080"
+api = "openai"
+name = "other-model"
+context = 8192
+
+[limits]
+nudges = 0
+triage = 2
+tool_rounds = 5
+judge_rounds = 4
+output_lines = 20
+output_bytes = 2048
+
+[judge]
+mode = "call"
+command = "judge --packet {packet}"
+
+[workspace]
+root = "WORKSPACE"
+cwd = "sub"
+deny = ["secrets", "WORKSPACE/other/../keys"]
+
+[commands]
+allow = [
+  ["make", "check"],
+  ["scripts/run", "re:^[a-z]+$", "*"],
+]
+
+[[mcp.servers]]
+name = "docs"
+command = "docs-server"
+args = ["--stdio"]
+env = { TOKEN = "t" }
+
+[[mcp.servers]]
+name = "remote"
+url = "http://127.0.0.1:9000/mcp"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+
+	if cfg.Model != (Model{Endpoint: "http://example.test:8080", API: APIOpenAI, Name: "other-model", Context: 8192}) {
+		t.Errorf("model = %+v", cfg.Model)
+	}
+	if cfg.Limits != (Limits{Nudges: 0, Triage: 2, ToolRounds: 5, JudgeRounds: 4, OutputLines: 20, OutputBytes: 2048}) {
+		t.Errorf("limits = %+v", cfg.Limits)
+	}
+	if cfg.Judge != (Judge{Mode: JudgeModeCall, Command: "judge --packet {packet}"}) {
+		t.Errorf("judge = %+v", cfg.Judge)
+	}
+	if cfg.Workspace.CWD != "sub" || cfg.Workspace.WorkDir() != filepath.Join(workspace, "sub") {
+		t.Errorf("workspace = %+v", cfg.Workspace)
+	}
+	wantDeny := []string{filepath.Join(workspace, "secrets"), filepath.Join(workspace, "keys")}
+	if !reflect.DeepEqual(cfg.Workspace.Deny, wantDeny) {
+		t.Errorf("deny = %v, want %v", cfg.Workspace.Deny, wantDeny)
+	}
+	wantAllow := [][]string{{"make", "check"}, {"scripts/run", "re:^[a-z]+$", "*"}}
+	if !reflect.DeepEqual(cfg.Commands.Allow, wantAllow) {
+		t.Errorf("allow = %v", cfg.Commands.Allow)
+	}
+	if len(cfg.MCP.Servers) != 2 || cfg.MCP.Servers[0].Env["TOKEN"] != "t" || cfg.MCP.Servers[1].URL == "" {
+		t.Errorf("mcp = %+v", cfg.MCP)
+	}
+}
+
+func TestHomeExpansion(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, "ws"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := writeConfig(t, "[workspace]\nroot = \"~/ws\"\n")
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	realHome, _ := filepath.EvalSymlinks(home)
+	if cfg.Workspace.Root != filepath.Join(realHome, "ws") {
+		t.Errorf("root = %q", cfg.Workspace.Root)
+	}
+}
+
+func TestAbsoluteCWDInsideRoot(t *testing.T) {
+	path, workspace := writeConfig(t, "[workspace]\nroot = \"WORKSPACE\"\ncwd = \"WORKSPACE/sub\"\n")
+	cfg, err := Load(path)
+	if err != nil || cfg.Workspace.CWD != "sub" || cfg.Workspace.WorkDir() != filepath.Join(workspace, "sub") {
+		t.Errorf("Load() = %+v, %v", cfg, err)
+	}
+}
+
+func TestLoadErrors(t *testing.T) {
+	const workspace = "[workspace]\nroot = \"WORKSPACE\"\n"
+	tests := []struct {
+		name string
+		toml string
+		want []string
+	}{
+		{"not toml", "[model", []string{"harness.toml"}},
+		{"unknown top-level key", workspace + "colour = 1\n", []string{"unknown keys", "colour"}},
+		{"unknown nested key", workspace + "[limits]\nnudge = 1\n", []string{"unknown keys", "limits.nudge"}},
+		{"unknown api", workspace + "[model]\napi = \"grpc\"\n", []string{`model.api: "grpc"`}},
+		{"empty endpoint", workspace + "[model]\nendpoint = \"\"\n", []string{"model.endpoint"}},
+		{"bad context", workspace + "[model]\ncontext = 0\n", []string{"model.context"}},
+		{"negative nudges", workspace + "[limits]\nnudges = -1\n", []string{"limits.nudges: must not be negative"}},
+		{"zero output lines", workspace + "[limits]\noutput_lines = 0\n", []string{"limits.output_lines: must be greater than 0"}},
+		{"unknown judge mode", workspace + "[judge]\nmode = \"ask\"\n", []string{`judge.mode: "ask"`}},
+		{"call without command", workspace + "[judge]\nmode = \"call\"\n", []string{"judge.command: required"}},
+		{"call without placeholder", workspace + "[judge]\nmode = \"call\"\ncommand = \"judge\"\n", []string{"{packet}"}},
+		{"empty allow entry", workspace + "[commands]\nallow = [[]]\n", []string{"commands.allow[0]"}},
+		{"no workspace root", "", []string{"workspace.root: required"}},
+		{"missing workspace root", "[workspace]\nroot = \"WORKSPACE/nope\"\n", []string{"workspace.root", "no such file"}},
+		{"cwd with dotdot", workspace + "cwd = \"../x\"\n", []string{"workspace.cwd", "outside workspace.root"}},
+		{"absolute cwd outside", workspace + "cwd = \"/\"\n", []string{"workspace.cwd", "outside workspace.root"}},
+		{"cwd missing", workspace + "cwd = \"nope\"\n", []string{"workspace.cwd", "no such file"}},
+		{"mcp without name", workspace + "[[mcp.servers]]\ncommand = \"x\"\n", []string{"mcp.servers[0]", "name: required"}},
+		{
+			"mcp duplicate name",
+			workspace + "[[mcp.servers]]\nname = \"a\"\ncommand = \"x\"\n[[mcp.servers]]\nname = \"a\"\ncommand = \"y\"\n",
+			[]string{"duplicate"},
+		},
+		{"mcp neither command nor url", workspace + "[[mcp.servers]]\nname = \"a\"\n", []string{"exactly one of command"}},
+		{"mcp both", workspace + "[[mcp.servers]]\nname = \"a\"\ncommand = \"x\"\nurl = \"u\"\n", []string{"exactly one of command"}},
+		{
+			"several problems at once",
+			workspace + "[model]\napi = \"x\"\n[judge]\nmode = \"y\"\n",
+			[]string{"model.api", "judge.mode"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, _ := writeConfig(t, tt.toml)
+			_, err := Load(path)
+			if err == nil {
+				t.Fatal("Load() = nil, want an error")
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestCWDSymlinkLeavingRoot(t *testing.T) {
+	path, workspace := writeConfig(t, "[workspace]\nroot = \"WORKSPACE\"\ncwd = \"escape\"\n")
+	if err := os.Symlink(t.TempDir(), filepath.Join(workspace, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "resolves outside workspace.root") {
+		t.Errorf("Load() error = %v", err)
+	}
+}
+
+func TestLoadMissingFile(t *testing.T) {
+	if _, err := Load(filepath.Join(t.TempDir(), FileName)); err == nil {
+		t.Error("Load() of a missing file = nil, want an error")
+	}
+}
+
+func TestLocate(t *testing.T) {
+	tests := []struct{ sheet, explicit, want string }{
+		{"/a/b/sheet.yaml", "", "/a/b/harness.toml"},
+		{"sheet.yaml", "", "harness.toml"},
+		{"/a/b/sheet.yaml", "/x/my.toml", "/x/my.toml"},
+	}
+	for _, tt := range tests {
+		if got := Locate(tt.sheet, tt.explicit); got != tt.want {
+			t.Errorf("Locate(%q, %q) = %q, want %q", tt.sheet, tt.explicit, got, tt.want)
+		}
+	}
+}

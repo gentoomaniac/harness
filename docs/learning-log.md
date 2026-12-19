@@ -4,6 +4,24 @@ Decisions, experiments and lessons while building the harness, newest first. Eac
 what, why, and (for experiments) what we saw. Claims are *checked* (seen, with how) or
 *expected* (not yet seen).
 
+## 2026-12-19: core data packages (task 1a)
+
+- **Variables need two passes.** A captured value (`capture`) only exists at run time, but an
+  unknown `${name}` should fail at load, not hours into a run. So a sheet is checked once at
+  load with a placeholder for captured names (a name captured by a *later* step is still
+  unknown), and each step is resolved again with real values when the engine reaches it.
+- **`$` is also a regex anchor.** Only `${` starts a variable and `$$` is a literal `$`; any other
+  `$` stays, so `'^OK$'` needs no escaping.
+- **One reflection walk instead of per-field substitution.** `Step.Resolve` copies the step and
+  replaces variables in every string field, including nested `verify`, `known_fixes` and
+  `checks`. A new field is covered without touching the substitution code.
+- **Per-line matching.** `contains`, `fail` and `capture` use `(?m)`, so `^\S+ +FAIL` finds one
+  FAIL line in a status block; `last_line` and `done` look at one line only.
+- **Quote what the program said, not what the author wrote.** A captured value (a version like
+  `1.2(rc)`) inserted into a regex would change its meaning, so captures are `QuoteMeta`d in
+  regex fields. `vars:` and `--var` stay plain: the author may mean them as regex.
+- **A field the kind ignores is an error**, e.g. an `expect` on an `edit` would never be checked.
+
 ## 2026-12-19: who runs what
 
 - **We build, DK2 runs.** marco: this project writes the tooling; the DK2 session runs it on

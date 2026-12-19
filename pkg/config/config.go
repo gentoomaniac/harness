@@ -1,0 +1,307 @@
+// Package config loads and validates harness.toml: the model, limits, judge, workspace,
+// command allowlist and MCP servers that belong to a project but not to one run sheet.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+// FileName is the config file looked up next to the run sheet.
+const FileName = "harness.toml"
+
+// Supported values of model.api and judge.mode.
+const (
+	APIOllama = "ollama"
+	APIOpenAI = "openai"
+
+	JudgeModeStop = "stop"
+	JudgeModeCall = "call"
+)
+
+// packetPlaceholder is replaced by the packet path in judge.command.
+const packetPlaceholder = "{packet}"
+
+// Config is the content of harness.toml, with defaults filled in and paths made absolute.
+type Config struct {
+	Model     Model     `toml:"model"`
+	Limits    Limits    `toml:"limits"`
+	Judge     Judge     `toml:"judge"`
+	Workspace Workspace `toml:"workspace"`
+	Commands  Commands  `toml:"commands"`
+	MCP       MCP       `toml:"mcp"`
+}
+
+// Model says which chat endpoint executes the small judgement calls.
+type Model struct {
+	Endpoint string `toml:"endpoint"`
+	// API is APIOllama (native /api/chat) or APIOpenAI (/v1/chat/completions).
+	API  string `toml:"api"`
+	Name string `toml:"name"`
+	// Context is the context window in tokens, sent as num_ctx.
+	Context int `toml:"context"`
+}
+
+// Limits are the counters of design.md §5.
+type Limits struct {
+	Nudges      int `toml:"nudges"`
+	Triage      int `toml:"triage"`
+	ToolRounds  int `toml:"tool_rounds"`
+	JudgeRounds int `toml:"judge_rounds"`
+	OutputLines int `toml:"output_lines"`
+	OutputBytes int `toml:"output_bytes"`
+}
+
+// Judge says what happens when a run escalates.
+type Judge struct {
+	// Mode is JudgeModeStop (wait for a verdict handed in from outside) or JudgeModeCall.
+	Mode string `toml:"mode"`
+	// Command is run in mode call; {packet} is replaced by the packet path.
+	Command string `toml:"command"`
+}
+
+// Workspace is where commands run and what the harness may touch.
+type Workspace struct {
+	// Root is an absolute path to an existing directory.
+	Root string `toml:"root"`
+	// CWD is the working directory for commands, relative to Root (default: Root itself).
+	CWD string `toml:"cwd"`
+	// Deny are absolute paths that stay forbidden even inside Root.
+	Deny []string `toml:"deny"`
+}
+
+// Commands is the allowlist of commands a run sheet may start.
+type Commands struct {
+	// Allow holds argv patterns, stored as written; pkg/execx matches them.
+	Allow [][]string `toml:"allow"`
+}
+
+// MCP lists the MCP servers whose tools a model may be offered.
+type MCP struct {
+	Servers []MCPServer `toml:"servers"`
+}
+
+// MCPServer is an MCP server started over stdio (Command, Args, Env) or reached by URL.
+type MCPServer struct {
+	Name    string            `toml:"name"`
+	Command string            `toml:"command"`
+	Args    []string          `toml:"args"`
+	URL     string            `toml:"url"`
+	Env     map[string]string `toml:"env"`
+}
+
+// WorkDir is the absolute directory commands run in.
+func (w Workspace) WorkDir() string { return filepath.Join(w.Root, w.CWD) }
+
+// defaults are the values of design.md; keys in the file overwrite them.
+func defaults() Config {
+	return Config{
+		Model: Model{Endpoint: "http://127.0.0.1:11434", API: APIOllama, Name: "gpt-oss:20b", Context: 32768},
+		Limits: Limits{
+			Nudges: 2, Triage: 1, ToolRounds: 12, JudgeRounds: 3,
+			OutputLines: 40, OutputBytes: 4096,
+		},
+		Judge: Judge{Mode: JudgeModeStop},
+	}
+}
+
+// Locate returns the config path: explicit (from --config) if given, else harness.toml in the
+// directory of the run sheet.
+func Locate(sheetPath, explicit string) string {
+	if explicit != "" {
+		return explicit
+	}
+	return filepath.Join(filepath.Dir(sheetPath), FileName)
+}
+
+// Load reads, completes and validates the config file at path. Unknown keys are errors. All
+// problems found are reported together.
+func Load(path string) (*Config, error) {
+	cfg := defaults()
+	meta, err := toml.DecodeFile(path, &cfg)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if undecoded := meta.Undecoded(); len(undecoded) > 0 {
+		keys := make([]string, len(undecoded))
+		for i, key := range undecoded {
+			keys[i] = key.String()
+		}
+		return nil, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(keys, ", "))
+	}
+	if err := cfg.finish(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &cfg, nil
+}
+
+// finish expands paths and validates; the workspace is checked on disk.
+func (c *Config) finish() error {
+	var errs []error
+	errs = append(errs, c.validateSimple()...)
+	errs = append(errs, c.resolveWorkspace()...)
+	return errors.Join(errs...)
+}
+
+func (c *Config) validateSimple() []error {
+	var errs []error
+	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	if c.Model.API != APIOllama && c.Model.API != APIOpenAI {
+		bad("model.api: %q is not one of %s, %s", c.Model.API, APIOllama, APIOpenAI)
+	}
+	if c.Model.Endpoint == "" {
+		bad("model.endpoint: must not be empty")
+	}
+	if c.Model.Context <= 0 {
+		bad("model.context: must be greater than 0")
+	}
+
+	l := c.Limits
+	limits := []struct {
+		name      string
+		value     int
+		mayBeZero bool
+	}{
+		{"nudges", l.Nudges, true},
+		{"triage", l.Triage, true},
+		{"tool_rounds", l.ToolRounds, false},
+		{"judge_rounds", l.JudgeRounds, true},
+		{"output_lines", l.OutputLines, false},
+		{"output_bytes", l.OutputBytes, false},
+	}
+	for _, limit := range limits {
+		switch {
+		case limit.value < 0:
+			bad("limits.%s: must not be negative", limit.name)
+		case limit.value == 0 && !limit.mayBeZero:
+			bad("limits.%s: must be greater than 0", limit.name)
+		}
+	}
+
+	switch c.Judge.Mode {
+	case JudgeModeStop:
+	case JudgeModeCall:
+		if c.Judge.Command == "" {
+			bad("judge.command: required when judge.mode is %q", JudgeModeCall)
+		} else if !strings.Contains(c.Judge.Command, packetPlaceholder) {
+			bad("judge.command: must contain %s, where the packet path goes", packetPlaceholder)
+		}
+	default:
+		bad("judge.mode: %q is not one of %s, %s", c.Judge.Mode, JudgeModeStop, JudgeModeCall)
+	}
+
+	for i, entry := range c.Commands.Allow {
+		if len(entry) == 0 || entry[0] == "" {
+			bad("commands.allow[%d]: must start with a command name", i)
+		}
+	}
+	return append(errs, c.validateMCP()...)
+}
+
+func (c *Config) validateMCP() []error {
+	var errs []error
+	seen := map[string]bool{}
+	for i, server := range c.MCP.Servers {
+		bad := func(format string, args ...any) {
+			errs = append(errs, fmt.Errorf("mcp.servers[%d] %q: %s", i, server.Name, fmt.Sprintf(format, args...)))
+		}
+		if server.Name == "" {
+			bad("name: required")
+		}
+		if seen[server.Name] && server.Name != "" {
+			bad("name: duplicate")
+		}
+		seen[server.Name] = true
+		if (server.Command == "") == (server.URL == "") {
+			bad("exactly one of command (stdio) and url is required")
+		}
+	}
+	return errs
+}
+
+// resolveWorkspace makes the paths absolute and checks that root exists and cwd lies inside it.
+func (c *Config) resolveWorkspace() []error {
+	w := &c.Workspace
+	if w.Root == "" {
+		return []error{errors.New("workspace.root: required")}
+	}
+	root, err := absoluteDir(expandHome(w.Root))
+	if err != nil {
+		return []error{fmt.Errorf("workspace.root: %w", err)}
+	}
+	w.Root = root
+
+	cwd := expandHome(w.CWD)
+	if filepath.IsAbs(cwd) {
+		rel, err := filepath.Rel(root, cwd)
+		if err != nil {
+			return []error{fmt.Errorf("workspace.cwd: %w", err)}
+		}
+		cwd = rel
+	}
+	cwd = filepath.Clean(cwd)
+	if !filepath.IsLocal(cwd) {
+		return []error{fmt.Errorf("workspace.cwd: %q is outside workspace.root", w.CWD)}
+	}
+	w.CWD = cwd
+
+	// The symlink check catches a cwd that points out of the root.
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return []error{fmt.Errorf("workspace.root: %w", err)}
+	}
+	realCWD, err := absoluteDir(w.WorkDir())
+	if err != nil {
+		return []error{fmt.Errorf("workspace.cwd: %w", err)}
+	}
+	if rel, err := filepath.Rel(realRoot, realCWD); err != nil || !filepath.IsLocal(rel) {
+		return []error{fmt.Errorf("workspace.cwd: %q resolves outside workspace.root", w.CWD)}
+	}
+
+	for i, deny := range w.Deny {
+		deny = expandHome(deny)
+		if !filepath.IsAbs(deny) {
+			deny = filepath.Join(root, deny)
+		}
+		w.Deny[i] = filepath.Clean(deny)
+	}
+	return nil
+}
+
+// absoluteDir returns path as an absolute, symlink-free directory path that must exist.
+func absoluteDir(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(real)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", real)
+	}
+	return real, nil
+}
+
+// expandHome replaces a leading ~ with the user's home directory.
+func expandHome(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return filepath.Join(home, path[1:])
+}
