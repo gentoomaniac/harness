@@ -109,7 +109,12 @@ Details fixed in `pkg/expect` and `pkg/capout`:
   `^\S+ +FAIL` finds a FAIL line anywhere. `last_line` is matched against the last non-blank
   line, trailing whitespace removed. `output_empty` means only whitespace.
 - File paths in `files` are relative to a base directory the caller gives and must stay inside
-  it (`..` and absolute paths fail the check).
+  it (`..` and absolute paths fail the check); the engine resolves them through `pathguard`
+  instead (root and deny list), so a refused path fails the check with the reason.
+- `Result.OutputFile` is the file with the **whole** output. `output_empty`, `contains` and
+  `not_contains` then stream it line by line (a line over 16 MiB, or an unreadable file, fails
+  the check: fail closed), so they see everything and not only the 8 MiB tail kept in memory.
+  `last_line` and `capture` use the tail.
 - `Check` lists **every** failed check, one short reason each, for the incident file. Patterns
   are compiled once by `Compile` when the sheet is loaded.
 - Capped output (`capout.Cap`) keeps the **last** lines, cut at a line (or, for one huge line,

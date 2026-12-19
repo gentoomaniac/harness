@@ -6,8 +6,11 @@
 package expect
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -48,8 +51,12 @@ type FileCheck struct {
 // Result is what a command left behind.
 type Result struct {
 	ExitCode int
-	// Output is stdout and stderr together, in the order they were written.
+	// Output is stdout and stderr together, in the order they were written. `last_line` reads
+	// it only when OutputFile is empty.
 	Output string
+	// OutputFile, if set, holds the whole output; `last_line`, `output_empty`, `contains` and
+	// `not_contains` then read it instead of Output, so they see all of it.
+	OutputFile string
 }
 
 // Outcome is the verdict of Check.
@@ -153,9 +160,28 @@ func compilePattern(source, flags string) (pattern, error) {
 	return pattern{source: source, re: re}, nil
 }
 
+// MaxLine is the longest output line the checks (and the engine) read. A longer one cannot be matched
+// reliably, so it fails the check instead of being cut (a cut could hide a forbidden match).
+const MaxLine = 16 << 20
+
+// PathResolver turns the path of a `files` check into the file to read, or says why the path is
+// refused.
+type PathResolver func(path string) (string, error)
+
 // Check applies e to r. File paths are resolved against baseDir and must stay inside it.
 // An Expect that was not compiled fails every check, as a programming error made visible.
 func Check(e Expect, r Result, baseDir string) Outcome {
+	return CheckResolving(e, r, func(path string) (string, error) {
+		if !filepath.IsLocal(path) {
+			return "", errors.New("path must be relative and stay inside the base directory")
+		}
+		return filepath.Join(baseDir, path), nil
+	})
+}
+
+// CheckResolving is Check with the caller deciding where `files` paths point (the engine
+// resolves them through pathguard).
+func CheckResolving(e Expect, r Result, resolve PathResolver) Outcome {
 	if !e.compiled.hasBeenBuilt {
 		return Outcome{Failures: []string{"expect was not compiled (call Compile at load time)"}}
 	}
@@ -170,44 +196,125 @@ func Check(e Expect, r Result, baseDir string) Outcome {
 	}
 
 	if e.compiled.lastLine != nil {
-		last := capout.LastLine([]byte(r.Output))
-		if !e.compiled.lastLine.re.MatchString(last) {
+		last, err := lastLine(r)
+		switch {
+		case err != nil:
+			failures = append(failures, "last_line cannot be checked: "+err.Error())
+		case !e.compiled.lastLine.re.MatchString(last):
 			failures = append(failures, fmt.Sprintf("last line %s does not match %s", quote(last), quote(e.compiled.lastLine.source)))
 		}
 	}
-	if e.OutputEmpty && strings.TrimSpace(r.Output) != "" {
-		failures = append(failures, "output is not empty")
-	}
-	failures = append(failures, checkText("output", r.Output, e.compiled.contains, e.compiled.notContains)...)
+	failures = append(failures, checkOutput(e, r)...)
 
 	for i, f := range e.Files {
-		failures = append(failures, checkFile(f, e.compiled.files[i], baseDir)...)
+		failures = append(failures, checkFile(f, e.compiled.files[i], resolve)...)
 	}
 	return Outcome{Failures: failures}
 }
 
-func checkFile(f FileCheck, c compiledFile, baseDir string) []string {
-	name := "file " + f.Path
-	if !filepath.IsLocal(f.Path) {
-		return []string{name + ": path must be relative and stay inside the base directory"}
+// lastLine is the last non-blank line of the whole output: read from the end of r.OutputFile
+// when there is one, so a long output is not judged by its in-memory tail.
+func lastLine(r Result) (string, error) {
+	if r.OutputFile == "" {
+		return capout.LastLine([]byte(r.Output)), nil
 	}
-	content, err := os.ReadFile(filepath.Join(baseDir, f.Path))
+	return capout.LastLineOfFile(r.OutputFile, MaxLine)
+}
+
+// checkOutput applies output_empty, contains and not_contains to the whole output: the file
+// r.OutputFile if set, else r.Output. A file that cannot be read fails the check.
+func checkOutput(e Expect, r Result) []string {
+	if !e.OutputEmpty && len(e.compiled.contains) == 0 && len(e.compiled.notContains) == 0 {
+		return nil
+	}
+	var source io.Reader = strings.NewReader(r.Output)
+	if r.OutputFile != "" {
+		file, err := os.Open(r.OutputFile)
+		if err != nil {
+			return []string{"output cannot be read: " + err.Error()}
+		}
+		defer file.Close()
+		source = file
+	}
+	text, err := scanText(source, e.compiled.contains, e.compiled.notContains)
+	if err != nil {
+		return []string{"output cannot be read: " + err.Error()}
+	}
+	var failures []string
+	if e.OutputEmpty && text.hasContent {
+		failures = append(failures, "output is not empty")
+	}
+	return append(failures, text.failures("output", e.compiled.contains, e.compiled.notContains)...)
+}
+
+func checkFile(f FileCheck, c compiledFile, resolve PathResolver) []string {
+	name := "file " + f.Path
+	path, err := resolve(f.Path)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: %v", name, err)}
+	}
+	file, err := os.Open(path)
 	if err != nil {
 		return []string{fmt.Sprintf("%s: cannot read: %v", name, err)}
 	}
-	return checkText(name, string(content), c.contains, c.notContains)
+	defer file.Close()
+	text, err := scanText(file, c.contains, c.notContains)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: cannot read: %v", name, err)}
+	}
+	return text.failures(name, c.contains, c.notContains)
 }
 
-// checkText reports each required pattern that is missing and each forbidden one that is found.
-func checkText(subject, text string, contains, notContains []pattern) []string {
+// textScan is what scanText found in a text.
+type textScan struct {
+	hasContent bool
+	found      []bool // per contains pattern
+	forbidden  []bool // per not_contains pattern
+}
+
+// scanText reads r line by line (a line is at most MaxLine bytes) and matches every pattern
+// against every line, so a log of any size is checked without being held in memory.
+func scanText(r io.Reader, contains, notContains []pattern) (textScan, error) {
+	scan := textScan{found: make([]bool, len(contains)), forbidden: make([]bool, len(notContains))}
+	reader := bufio.NewReader(r)
+	var line []byte
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		line = append(line, chunk...)
+		if len(line) > MaxLine {
+			return scan, fmt.Errorf("a line is longer than %d bytes", MaxLine)
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return scan, err
+		}
+		text := bytes.TrimSuffix(line, []byte("\n"))
+		scan.hasContent = scan.hasContent || len(bytes.TrimSpace(text)) > 0
+		for i, p := range contains {
+			scan.found[i] = scan.found[i] || p.re.Match(text)
+		}
+		for i, p := range notContains {
+			scan.forbidden[i] = scan.forbidden[i] || p.re.Match(text)
+		}
+		line = line[:0]
+		if err != nil {
+			return scan, nil
+		}
+	}
+}
+
+// failures reports each required pattern that is missing and each forbidden one that is found.
+func (s textScan) failures(subject string, contains, notContains []pattern) []string {
 	var failures []string
-	for _, p := range contains {
-		if !p.re.MatchString(text) {
+	for i, p := range contains {
+		if !s.found[i] {
 			failures = append(failures, fmt.Sprintf("%s does not contain %s", subject, quote(p.source)))
 		}
 	}
-	for _, p := range notContains {
-		if p.re.MatchString(text) {
+	for i, p := range notContains {
+		if s.forbidden[i] {
 			failures = append(failures, fmt.Sprintf("%s contains forbidden %s", subject, quote(p.source)))
 		}
 	}
