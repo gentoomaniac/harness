@@ -5,7 +5,7 @@ from the DK2 spec; the inside is in [docs/design.md](docs/design.md).
 
 | # | Task | Covers | State |
 |---|---|---|---|
-| 0 | Scaffold from go-template, docs, task list | - | in review |
+| 0 | Scaffold from go-template, docs, task list | - | done |
 | 1a | Core data: `capout`, `expect`, `runsheet` (+ vars, validation), `config` | R1, R13 | open |
 | 1b | `execx`: argv parsing, allowlist and built-in denies, `harness _job` wrapper, detached start, PID + start-time checks, exit file | R4, R5, R15 | open |
 | 2a | Engine without model: `rundir` (state, events, lock), kinds `command`, `long_command` (fresh rule), `edit`, `commit`; `on_fail`, retries, escalation, resume | R3, R4, R10, R12; AT 1, 2, 5 | open |
