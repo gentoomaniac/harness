@@ -47,6 +47,7 @@ const (
 var FailureTypes = []string{
 	"expect_failed", "stale_or_not_fresh", "no_finish_step", "invalid_answer",
 	"timeout", "killed", "limit", "check_failed",
+	"status_unreliable",
 }
 
 // Sheet is a run sheet: a named list of steps and the variables they use.

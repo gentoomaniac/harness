@@ -12,7 +12,12 @@ import (
 	"github.com/gentoomaniac/local-harness/pkg/expect"
 )
 
-var stepID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+// stepID and fixID name files in the run folder (logs, exit files), so they are short and
+// have no path characters.
+var (
+	stepID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	fixID  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+)
 
 var allKinds = []Kind{
 	KindCommand, KindLongCommand, KindEdit, KindEditFromWords,
@@ -68,7 +73,7 @@ func validateStep(where string, s Step, rules stepRules) []string {
 
 	if rules.needID {
 		if !stepID.MatchString(s.ID) {
-			bad("id", "required, letters, digits, '_' and '-' only (it names files); got %q", s.ID)
+			bad("id", "required, 1-64 letters, digits, '_' and '-' only (it names files); got %q", s.ID)
 		}
 	}
 	if !slices.Contains(rules.kinds, s.Kind) {
@@ -202,9 +207,12 @@ func validateCapture(where string, s Step) []string {
 
 func validateKnownFixes(where string, s Step) []string {
 	var problems []string
-	for _, fixID := range slices.Sorted(maps.Keys(s.KnownFixes)) {
-		steps := s.KnownFixes[fixID]
-		fixWhere := fmt.Sprintf("%s: known_fixes[%s]", where, fixID)
+	for _, id := range slices.Sorted(maps.Keys(s.KnownFixes)) {
+		steps := s.KnownFixes[id]
+		fixWhere := fmt.Sprintf("%s: known_fixes[%s]", where, id)
+		if !fixID.MatchString(id) {
+			problems = append(problems, fixWhere+": the fix id must be 1-64 lowercase letters, digits, '_' and '-' (it names files)")
+		}
 		if len(steps) == 0 {
 			problems = append(problems, fixWhere+": needs at least one step")
 		}

@@ -120,8 +120,9 @@ Details fixed in `pkg/runsheet`:
 - One flat `Step` type serves all kinds; `fixes.json` is `{"steps": [...], "commit_message": ""}`
   with `edit` / `edit_from_words` steps in the same shape. Unknown fields are errors in both.
 - `on_fail: retry` needs `retries > 0`. `capture` is allowed on `command` and `long_command`.
-  `known_fixes` entries are `command` or `edit` steps and need no `id`. Step ids may use
-  letters, digits, `_` and `-` only, because they name files.
+  `known_fixes` entries are `command` or `edit` steps and need no `id`. Step ids (1-64
+  letters, digits, `_`, `-`) and the keys of `known_fixes` (`^[a-z0-9][a-z0-9_-]{0,63}$`) name
+  files in the run folder, so they may not hold path characters.
 - Load collects all problems (each names the step and the field) instead of stopping at the
   first. Unknown YAML fields are reported with a line number.
 - `done` and `status_id` match the status output's last line; `fail` and `capture` match per
@@ -400,7 +401,9 @@ pasting into a project's research notes).
 
 Failure types in the report are the escalation reasons the harness knows (`expect_failed`,
 `stale_or_not_fresh`, `no_finish_step`, `invalid_answer`, `timeout`, `killed` (job ended
-without an exit file), `limit`, `check_failed`).
+without an exit file), `limit`, `check_failed`, `refused`, `capture_failed`, `edit_failed`,
+`commit_failed`, `job_failed`, `status_unreliable`; `runsheet.FailureTypes` is the
+authoritative list).
 A sheet may map them to its own names (for example F1-F6 of [requirements.md](requirements.md) §3) with
 `report.failure_names`.
 

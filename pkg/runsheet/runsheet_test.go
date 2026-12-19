@@ -207,6 +207,21 @@ func TestParseErrors(t *testing.T) {
 			"name: n\nsteps: [{id: a, kind: command, command: c, known_fixes: {f: [{kind: edit, file: x}]}}]",
 			[]string{`step "a": known_fixes[f][0]: old: required`},
 		},
+		{
+			"fix id with path characters",
+			"name: n\nsteps: [{id: a, kind: command, command: c, known_fixes: {'../x': [{kind: command, command: c}]}}]",
+			[]string{"known_fixes[../x]: the fix id must be"},
+		},
+		{
+			"fix id uppercase",
+			"name: n\nsteps: [{id: a, kind: command, command: c, known_fixes: {Fix: [{kind: command, command: c}]}}]",
+			[]string{"known_fixes[Fix]: the fix id must be"},
+		},
+		{
+			"step id too long",
+			"name: n\nsteps: [{id: " + strings.Repeat("a", 65) + ", kind: command, command: c}]",
+			[]string{"id: required, 1-64"},
+		},
 		{"empty model tool", "name: n\nsteps: [{id: a, kind: command, command: c, model_tools: ['']}]", []string{"model_tools[0]"}},
 		{
 			"several problems are all reported",
