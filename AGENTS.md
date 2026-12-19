@@ -22,5 +22,9 @@ Global rules (`~/.claude/CLAUDE.md`, `~/git/claude/docs/`) apply; these are the 
 - **Live model tests** (real Ollama at `127.0.0.1:11434`) only when the task says so, short and
   one at a time.
 - **Commits:** atomic, imperative subject, body says why. Work on branches; the coordinator
-  merges to `main` (fast-forward) after review. Nobody pushes.
+  merges to `main` (fast-forward) after review.
+- **Push (marco, 2026-12-19):** after every merge the coordinator pushes `main` to both
+  remotes, `origin` (git.srv.gentoomaniac.net) and `github`, with the write deploy key in the
+  git-ignored `.deploy/` (set as `core.sshCommand` in the local git config). Never
+  force-push. Workers and reviewers never push.
 - **Workers and reviewers** never start helper agents of their own.

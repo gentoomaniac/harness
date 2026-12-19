@@ -2,3 +2,4 @@ dist/
 /harness
 /.claude/worktrees/
 /second-opinions.md
+/.deploy/
