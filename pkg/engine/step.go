@@ -88,6 +88,7 @@ func (e *Engine) runStep(ctx context.Context, step runsheet.Step) (*Outcome, err
 		e.state.Status = rundir.StatusRunning
 		if result.ok() {
 			maps.Copy(e.state.Captured, result.Captured)
+			e.previousResult = result.LastLine
 			return nil, nil
 		}
 		if err := e.save(); err != nil {
@@ -134,7 +135,7 @@ func (e *Engine) handleFailure(ctx context.Context, step runsheet.Step, attempt 
 	}
 
 	var notes string
-	if e.opts.Triage != nil && counters.TriageCalls < e.opts.Config.Limits.Triage {
+	if e.triager != nil && counters.TriageCalls < e.opts.Config.Limits.Triage {
 		counters.TriageCalls++
 		if err := e.setCounters(step.ID, counters); err != nil {
 			return false, nil, err
@@ -178,9 +179,10 @@ func (e *Engine) countRetry(step runsheet.Step, attempt int, why string) error {
 func (e *Engine) triage(ctx context.Context, step runsheet.Step, attempt int, result stepResult) (TriageDecision, error) {
 	limits := e.opts.Config.Limits
 	output, _ := capout.Cap(result.Output, limits.OutputLines, limits.OutputBytes)
-	decision, err := e.opts.Triage.Triage(ctx, TriageInput{
+	decision, err := e.triager.Triage(ctx, TriageInput{
 		Step: step, Attempt: attempt, Command: result.Command, Output: output,
 		LastLine: result.LastLine, Failures: result.Failures, Reason: result.Reason,
+		RetriesLeft: step.Retries - e.counters(step.ID).Retries, PreviousResult: e.previousResult,
 	})
 	if ctx.Err() != nil {
 		return TriageDecision{}, ctx.Err()

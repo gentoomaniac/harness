@@ -30,6 +30,10 @@ type TriageInput struct {
 	Failures []string
 	// Reason is the failure type, e.g. expect_failed.
 	Reason string
+	// RetriesLeft is how many retries the step has left; a `retry` decision with none escalates.
+	RetriesLeft int
+	// PreviousResult is the last output line of the step that passed before this one, if any.
+	PreviousResult string
 }
 
 // TriageDecision is a Triager's answer.
@@ -40,8 +44,8 @@ type TriageDecision struct {
 	Notes string
 }
 
-// Triager judges a failed step. The engine counts the calls against limits.triage; task 3
-// provides the model-backed implementation.
+// Triager judges a failed step. The engine counts the calls against limits.triage. The
+// implementation the engine uses when it has a model is modelTriager (modelcalls.go).
 type Triager interface {
 	Triage(ctx context.Context, input TriageInput) (TriageDecision, error)
 }

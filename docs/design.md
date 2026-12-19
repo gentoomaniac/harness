@@ -549,6 +549,25 @@ the record path) and the engine acts on it.
   ms), `nudge` (number, why), `model_result` per call (outcome, decision, nudges, tool rounds,
   total tokens and model ms, the record file).
 
+### As built: the engine's model calls (`pkg/engine/modelcalls.go`)
+
+`Options.Model` (a `model.Client`) turns the model on: the engine builds an `agent.Agent` from
+the config's `[limits]` and `[model]` sampling settings and uses it for triage and
+`edit_from_words`. `Options.Triage` still overrides the model-backed triage (tests give fixed
+answers with it). Without a model nothing changes: a failed step goes straight to `on_fail`.
+
+- **Triage** (`modelTriager`): one agent call per triage, counted against `limits.triage`
+  as before. The task text names the failure type, what ran, the failed checks, the last output
+  line, the retries left and each known fix in one line (`edit file, replace "a" with "b"`);
+  the capped output and the result line of the last step that passed follow. The decision maps
+  to the engine's: `retry` (only while the step has retries), `fix` with a `fix_id` that
+  `finish_step` already checked against the step's `known_fixes`, `escalate`; `done` is kept
+  as it is and counts as escalate. A call that ends without a valid answer (nudges used up,
+  tool rounds) is an escalation whose notes say why. A model that cannot be asked (not
+  reachable, not found) makes the triage fail, which the engine already turns into an
+  escalation with `triage failed: <error>` in the incident: a run whose model is down ends
+  at the first failed step, not at the start.
+
 ## 7. Safety (R5, R15)
 
 - Commands are split into argv (single and double quotes, no shell; `|;&<>$\`` and newlines

@@ -51,7 +51,7 @@ func newWorkspace(t *testing.T) *workspace {
 		Commands: config.Commands{Allow: [][]string{
 			{"echo", "*"}, {"true"}, {"false"}, {"cat", "*"}, {"rm", "*"}, {"./fakerun.sh", "*"}, {"git", "log", "*"},
 		}},
-		Limits: config.Limits{Triage: 1, OutputLines: 40, OutputBytes: 4096},
+		Limits: config.Limits{Triage: 1, OutputLines: 40, OutputBytes: 4096, ToolCallsPerResponse: 8, ToolCalls: 24, ModelCallTimeout: config.Duration(time.Minute)},
 		Git:    config.Git{Author: "Test <test@example.com>"},
 	}
 	return &workspace{t: t, root: root, cfg: cfg}

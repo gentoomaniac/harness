@@ -22,6 +22,9 @@ func (e *Engine) writeIncident(step runsheet.Step, attempt int, result stepResul
 	}
 	limits := e.opts.Config.Limits
 	output, _ := capout.Cap(result.Output, limits.OutputLines, limits.OutputBytes)
+	// Output, failures and notes come from commands and from a model; whoever reads the file
+	// in a terminal must not get their escape sequences.
+	output = capout.Escape(output, "\n\t")
 
 	var b strings.Builder
 	title := step.ID
@@ -32,20 +35,20 @@ func (e *Engine) writeIncident(step runsheet.Step, attempt int, result stepResul
 	fmt.Fprintf(&b, "- run: %s\n- step: %s (kind %s)\n- attempt: %d\n- reason: %s\n- on_fail: %s\n",
 		e.run.ID, step.ID, step.Kind, attempt, result.Reason, step.OnFail)
 	if result.Command != "" {
-		fmt.Fprintf(&b, "- command: `%s`\n", result.Command)
+		fmt.Fprintf(&b, "- command: `%s`\n", capout.Escape(result.Command, ""))
 	}
 	if result.LogPath != "" {
 		fmt.Fprintf(&b, "- full log: %s\n", result.LogPath)
 	}
 	b.WriteString("\n## Failures\n\n")
 	for _, failure := range result.Failures {
-		fmt.Fprintf(&b, "- %s\n", failure)
+		fmt.Fprintf(&b, "- %s\n", capout.Escape(failure, ""))
 	}
 	fmt.Fprintf(&b, "\n## Output\n\n~~~~\n%s~~~~\n", withFinalNewline(output))
 	if notes != "" {
-		fmt.Fprintf(&b, "\n## Triage notes\n\n%s\n", notes)
+		fmt.Fprintf(&b, "\n## Triage notes\n\n%s\n", capout.Escape(notes, "\n"))
 	}
-	return path, rundir.WriteFileAtomically(path, []byte(b.String()), 0o644)
+	return path, rundir.WriteFileAtomically(path, []byte(b.String()), 0o600)
 }
 
 func withFinalNewline(text string) string {

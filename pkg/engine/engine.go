@@ -14,8 +14,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/gentoomaniac/harness/pkg/agent"
 	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/execx"
+	"github.com/gentoomaniac/harness/pkg/model"
 	"github.com/gentoomaniac/harness/pkg/pathguard"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
@@ -60,8 +62,11 @@ type Options struct {
 	// JobEnv entries ("KEY=value") are added to the environment of long jobs; tests use it
 	// to make their own binary act as the wrapper.
 	JobEnv []string
-	// Triage is asked what to do after a failed step; nil means no model: the step goes
-	// straight to its on_fail handling.
+	// Model answers the model calls: triage after a failed step and edit_from_words steps. Nil
+	// means no model: a failed step goes straight to its on_fail handling and a sheet with an
+	// edit_from_words step is refused.
+	Model model.Client
+	// Triage replaces the model-backed triage; tests use it to give fixed answers.
 	Triage Triager
 	// Clock is the time source; nil means real time.
 	Clock Clock
@@ -109,6 +114,14 @@ type Engine struct {
 	aliveInterval time.Duration
 	jobKillGrace  time.Duration
 	jobGoTimeout  time.Duration
+
+	// agent makes the model calls; nil without a model.
+	agent *agent.Agent
+	// triager judges failed steps; nil means no triage.
+	triager Triager
+	// previousResult is the last output line of the step that passed last; the model is told it.
+	// A resumed run starts without one.
+	previousResult string
 
 	state *rundir.State
 	// hooks lets tests stop the engine at chosen points, as a crash would.
@@ -161,6 +174,21 @@ func New(opts Options) (*Engine, error) {
 		configHash: hex.EncodeToString(configSum[:]),
 		workDir:    opts.Config.Workspace.WorkDir(), clock: opts.Clock, aliveInterval: opts.AliveInterval,
 		jobKillGrace: opts.JobKillGrace, jobGoTimeout: opts.JobGoTimeout,
+	}
+	if opts.Model != nil {
+		limits := opts.Config.Limits
+		e.agent = &agent.Agent{
+			Client: opts.Model, RunDir: opts.Run, Options: model.Options{Temperature: opts.Config.Model.Temperature, Seed: opts.Config.Model.Seed},
+			Limits: agent.Limits{
+				Nudges: limits.Nudges, ToolRounds: limits.ToolRounds,
+				ToolCallsPerResponse: limits.ToolCallsPerResponse, ToolCalls: limits.ToolCalls, Timeout: limits.ModelCallTimeout.Std(),
+				OutputLines: limits.OutputLines, OutputBytes: limits.OutputBytes,
+			},
+		}
+		e.triager = modelTriager{engine: e}
+	}
+	if opts.Triage != nil {
+		e.triager = opts.Triage
 	}
 	if e.clock == nil {
 		e.clock = realClock{}
