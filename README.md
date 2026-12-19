@@ -24,7 +24,8 @@ Status: under construction, see [TASKS.md](TASKS.md).
 ## Build and check
 
 ```bash
-make build    # ./harness
+make build    # ./harness, version stamped from git
+make install  # copies it to ~/bin/harness (what DK2 uses)
 make check    # gofumpt, go vet, race tests; prints OK
 ./harness -V
 ```

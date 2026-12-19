@@ -273,7 +273,15 @@ A sheet may map them to its own names (DK2: F1-F6) with `report.failure_names`.
 CLI flags beyond the spec: `--model NAME` overrides `[model] name` for one run (A/B tests),
 `--var k=v` sets a run sheet variable.
 
-## 10. Exit codes
+## 10. Build and delivery
+
+`make build` stamps the git version and commit into the binary (`harness -V`), so a run's
+events can name the harness build that made them. `make install` copies it to
+`~/bin/harness`, where the projects that use it (DK2) run it; they never build it themselves.
+`make check` runs gofumpt over the repo's own `.go` files (agent worktrees under
+`.claude/worktrees/` are git-ignored and skipped), `go vet` and the race tests.
+
+## 11. Exit codes
 
 `0` done, `1` error (bad sheet, config, internal), `2` step failed with `on_fail: stop`,
 `3` escalated (waits for a person or a verdict).
