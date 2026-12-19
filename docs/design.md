@@ -19,7 +19,7 @@ what that call needs, and each call must end with a structured `finish_step` ans
 
 Nothing project-specific lives in the Go code. A project brings:
 
-| What | Where | Example (DK2) |
+| What | Where | Example (DK2, planned in task 6) |
 |---|---|---|
 | Steps, commands, expected output | run sheet YAML (R1) | `examples/dk2/imp-run.yaml` |
 | Allowed commands, workspace, model, limits, judge, MCP servers | `harness.toml` (R13) | `examples/dk2/harness.toml` |
@@ -78,8 +78,10 @@ steps:
 ```
 
 Common step fields: `id`, `title`, `kind`, `on_fail` (`stop`|`retry`|`escalate`, default
-`stop`), `retries` (0), `timeout` (default 10m; 3h max for `long_command` unless set),
-`model_tools` (allowlist of MCP tools for model calls in this step).
+`stop`), `retries` (0), `timeout` (default 10m for `command`, 3h for `long_command`;
+`long_command` also has `poll`, default 5m, and `settle`, default 1m),
+`model_tools` (allowlist of MCP tools for model calls in this step), `known_fixes`
+(`{<fix_id>: [steps]}`, what a triage `fix` may pick, §5).
 
 | Kind | Fields | Model |
 |---|---|---|
@@ -115,20 +117,76 @@ for each step from state.current:
 ```
 
 - **Success is only `expect`.** The model's words never mark a step done.
-- **Long jobs:** started with `setsid`, stdin `/dev/null`, stdout/stderr to
-  `outputs/<step>.log`. The PID and start time go into `state.json` at once. Waiting is
-  event-based: `Wait()` on the child while the harness lives; after a resume, a PID liveness
-  check (`kill(pid, 0)` plus `/proc/<pid>/stat` start time to rule out PID reuse) every few
-  seconds. The `status` command runs every `poll` interval and once when the process exits.
-  The model is never called while waiting.
-- **Fresh results (F1/F2):** with `fresh: true`, the harness reads `status_id` before starting
-  and accepts `done` only for a different id.
+- **Long jobs:** the harness starts its own binary as a tiny wrapper,
+  `harness _job --exit-file outputs/<step>.exit -- <argv>`, with `setsid`, stdin `/dev/null`
+  and stdout/stderr to `outputs/<step>.log`. The wrapper runs the command (no shell), and when
+  it ends writes the exit code to the exit file (temp file + rename). So the exit code survives
+  a harness that died meanwhile. The wrapper's PID and start time (from `/proc/<pid>/stat`, to
+  rule out PID reuse) go into `state.json` at once.
+- **Waiting** is event-based: `Wait()` on the wrapper while this harness process started it;
+  after a resume, a liveness check (`kill(pid, 0)` plus the start time) every few seconds. The
+  `status` command runs every `poll` interval and once after the job ends. The model is never
+  called while waiting.
+- **Job outcome:** **done** = the `done` pattern on the status's last line (for a fresh id, see
+  below) **and**, once the job has ended, `expect` on the job's own output and exit file.
+  **Failed** = a `fail` pattern (for a fresh id), a job that ended without reaching `done`
+  within `settle` (default 1m, for status files to catch up), a missing exit file after the
+  job ended (killed), or `timeout`.
+- **Fresh results (F1/F2, AT 1/2):** with `fresh: true` and `status_id` set:
+  1. Before the start the harness runs `status` once and stores the id as the **baseline**.
+     No match (for example `no run`) means the baseline is empty. `done`/`fail` patterns are
+     **ignored** on this pre-start status: a `STALE` or `11/11 ok; next: done` there is only the
+     state the new run replaces (AT 1, AT 2).
+  2. After the start, a status whose id equals the baseline (or has no id) is "not started yet":
+     neither done nor failed, only the timeout and job-ended rules apply.
+  3. Only a status with a new id is checked against `fail` and `done`.
+  4. If the job has ended and, after `settle`, the status id still equals the baseline, the
+     step fails with reason `stale_or_not_fresh` and the incident says the runner may reuse ids
+     (then `fresh` can't be used with it). Never a silent pass.
 - **Escalation:** writes `incidents/<n>-<step>.md` (step, command, capped output, the model's
   notes), records an event, then either stops (exit code 3, `state=escalated`) or, with judge
   mode `call`, runs the judge.
-- **Resume:** `harness resume <id>` loads `state.json`, re-attaches to a running job or
-  re-runs the current step from its start. A finished run is never resumed; running a sheet
-  again makes a new run id.
+- **Resume:** `harness resume <id>` loads `state.json`, re-attaches to a running job (or reads
+  its exit file) or re-runs the current step from its start. A finished run is never resumed;
+  running a sheet again makes a new run id.
+- **One writer per run:** the process that drives a run holds an exclusive `flock` on
+  `<run>/lock`. `resume`, `submit_verdict` and a second `run` refuse while it's held; `status`,
+  `tail` and `report` only read.
+
+### Limits (R8)
+
+| Limit | Counted per | Default | Config | When reached |
+|---|---|---|---|---|
+| retries | step | step's `retries` (0) | run sheet | triage, else escalate |
+| triage calls | step | 1 | `limits.triage` | escalate |
+| nudges | model call | 2 | `limits.nudges` | escalate |
+| tool rounds | model call | 12 | `limits.tool_rounds` | escalate (does not count as a nudge) |
+| judge rounds | run chain (a run and its follow-ups, see R9 below) | 3 | `limits.judge_rounds` | escalate to the user |
+| output to the model | tool result or capped output | 40 lines, 4 KB | `limits.output_lines`, `limits.output_bytes` | cut with a marker |
+
+### Triage decisions (R7)
+
+| `decision` | What the harness does |
+|---|---|
+| `retry` | runs the step again if `retries` are left, else escalates |
+| `fix` | applies the step's `known_fixes` entry named in `fix_id` (a list of `edit`/`command` steps defined in the sheet), then retries once; no `known_fixes` or an unknown id = escalate |
+| `escalate` | escalates with the model's notes |
+| `done` | ignored, counts as `escalate` (only `expect` decides success) |
+
+`finish_step.step_id` must equal the current step id, else it counts as an invalid call (a
+nudge).
+
+### Judge and fix lists (R8, R9)
+
+- A `judge` step that fails its `packet` expect or a `checks` file pattern **always escalates**,
+  whatever its `on_fail` (AT 3): a failed check is never retried into success.
+- `apply_fixes` applies the `edit` entries itself, calls the model only for `edit_from_words`,
+  runs each `verify`, commits the files the fixes named with the step's `commit_message`
+  (through the `commit` kind, which runs `git add -- <files>` and `git commit` internally,
+  not through the allowlisted argv path where both are denied), then starts
+  the `then` sheet as a **new run** whose `state.json` names its `parent` run; the parent ends
+  `done` with `followup=<id>`. The judge round counter is carried over the chain. A `STALE`
+  status right after the commit is the expected pre-state of that follow-up run (rule 1 above).
 
 ## 6. Model calls (R2, R5-R7)
 
@@ -149,18 +207,39 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
 - `read_excerpt` only reads files the step names (resolved inside the workspace, symlinks
   checked); at most 200 lines. `edit` needs the old text exactly once.
 - The whole conversation, with token counts and timings, goes to `model/<step>-<n>.json`
-  (training data for DK-54).
+  (training data for a later fine-tune of the executor).
 - Clients: `api = "ollama"` uses `POST /api/chat` with `tools`, `stream: false`,
   `options.num_ctx`; `api = "openai"` uses `/v1/chat/completions`. Both map to one internal
   message/tool-call type. Tests use a replay client that plays back recorded answers.
 
 ## 7. Safety (R5, R15)
 
-- Commands are split into argv (simple quoting, no shell, no `|;&<>$\``) and must match an
-  allowlist prefix in `harness.toml` (`[commands] allow = [["make","check"], ["scripts/creature"], ...]`).
-  `git push`, network tools and `rm` are rejected even if a prefix would match.
-- All file paths (edits, excerpts, run folder) must resolve inside `workspace.root`;
-  `workspace.deny` lists extra forbidden paths (the DK2 game folder).
+- Commands are split into argv (single and double quotes, no shell; `|;&<>$\`` and newlines
+  outside quotes are an error) and run in `workspace.root/workspace.cwd`.
+- **Allowlist** in `harness.toml`: each entry is an argv pattern matched token by token; a
+  token is a literal or a `re:` regex, and a final `*` allows any further arguments. Without
+  `*` the length must match exactly.
+
+  ```toml
+  [commands]
+  allow = [
+    ["make", "check"],
+    ["scripts/creature", "re:^[a-z0-9_]+$", "*"],
+    ["git", "status", "--short"],
+    ["git", "log", "*"],
+    ["git", "diff", "*"],
+  ]
+  ```
+- **Built-in denies**, whatever the allowlist says: `git push`, `git add`/`git commit` (only
+  the `commit` step kind commits, and only its named files), `rm`, `sudo`, package managers,
+  `curl`/`wget`/`ssh`. Deleting is never offered; the harness itself writes only in the run
+  folder and through `edit`/`commit`.
+- All harness-made writes and reads (edits, excerpts, run folder) must resolve inside
+  `workspace.root` (symlinks resolved); `workspace.deny` lists paths that stay forbidden even
+  inside it.
+- **Known limit:** an allowed command (`make check`, a project script) can itself write
+  anywhere. R15 binds what the harness and the model do; the project's scripts are trusted as
+  written by their authors.
 - The harness never installs software and never pushes.
 
 ## 8. MCP (R16)
@@ -171,15 +250,28 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
 - **Server:** `harness mcp` (stdio) offers `run`, `status`, `resume`, `report`,
   `submit_verdict`, `list_runs`. `run` starts the engine in a detached `harness run` process
   and returns the run id at once. `submit_verdict` writes `verdict.md` and `fixes.json` into the
-  run's judge folder and resumes a run that waits in judge mode `stop`.
+  run's judge folder and resumes a run that waits in judge mode `stop`. Both take the run lock
+  (§5), so a verdict can't race a live run.
 
 ## 9. Observability (R10, R11, R14)
 
 `<workspace>/harness/runs/<YYYYMMDD-HHMMSS>/`: `state.json`, `events.jsonl`,
-`outputs/<step>.log`, `model/<step>-<n>.json`, `incidents/`, `judge/`, `report.md`.
-`harness status` shows one screen; `harness tail` follows the events; `harness report`
+`outputs/<step>.log`, `outputs/<step>.exit` (long jobs), `model/<step>-<n>.json`,
+`incidents/`, `judge/`, `report.md`, and `lock` (§5).
+`harness status` shows one screen: run id and state (running, waiting on a job with its PID,
+age and last status line, escalated, done), the current step, and the counters (retries,
+triage calls, nudges, judge round). `harness tail` follows the events; `harness report`
 rebuilds `report.md` (steps, nudges, triage calls, escalations per failure type, tokens, model
-time against job time, unattended yes/no, and a block to paste into `hybrid-poc.md`).
+time against job time, unattended yes/no, and a compact "summary block" in Markdown meant for
+pasting into a project's research notes, e.g. DK2's `hybrid-poc.md`).
+
+Failure types in the report are the escalation reasons the harness knows (`expect_failed`,
+`stale_or_not_fresh`, `no_finish_step`, `invalid_answer`, `timeout`, `killed` (job ended
+without an exit file), `limit`, `check_failed`).
+A sheet may map them to its own names (DK2: F1-F6) with `report.failure_names`.
+
+CLI flags beyond the spec: `--model NAME` overrides `[model] name` for one run (A/B tests),
+`--var k=v` sets a run sheet variable.
 
 ## 10. Exit codes
 

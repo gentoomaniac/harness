@@ -4,6 +4,27 @@ Decisions, experiments and lessons while building the harness, newest first. Eac
 what, why, and (for experiments) what we saw. Claims are *checked* (seen, with how) or
 *expected* (not yet seen).
 
+## 2026-12-19: design review round
+
+A Sonnet reviewer read the first design against the spec; most gaps were about time and state
+across a crash.
+- **Exit codes survive a dead harness.** A process started by an earlier harness can't be
+  `Wait()`ed on after a resume, and its exit code would be lost. Fix: the harness starts its own
+  binary as a tiny wrapper (`harness _job`) that runs the command and writes the exit code to a
+  file. No shell needed, and the PID's start time guards against PID reuse.
+- **"Fresh" needs a precise rule.** F1/F2 happened because an old `done` looked like a new one.
+  The rule: read the job id before starting, ignore `done`/`fail` on that pre-start status
+  (so `STALE` there is just the state the new run replaces), and judge only statuses with a new
+  id. A job that ends while the id never changed fails as `stale_or_not_fresh`.
+- **Allowlist by argv patterns, not prefixes.** A prefix like `scripts/creature` allows any
+  arguments. Entries now match token by token (`re:` regexes, a final `*`), and some commands
+  are always denied (`git push`, `rm`, network tools). Committing is a step kind, not a command
+  the model or sheet can shape.
+- **Honest limit.** An allowed script can still write anywhere; the harness's safety rules bind
+  the harness and the model, not the project's own scripts.
+- **Every limit has a unit.** Nudges per model call, triage per step, judge rounds per run
+  chain: written as one table, because "after 2 nudges" alone was ambiguous.
+
 ## 2026-12-19: start
 
 - **Why a harness at all.** The DK2 proof of concept (`docs/hybrid-poc.md` there) ran

@@ -3,7 +3,7 @@
 Global rules (`~/.claude/CLAUDE.md`, `~/git/claude/docs/`) apply; these are the project's own.
 
 - **Generic core.** No project-specific names, commands or paths in Go code. Project behaviour
-  is data: run sheets, `harness.toml`, `fixes.json`. DK2 material lives in `examples/dk2/`.
+  is data: run sheets, `harness.toml`, `fixes.json`. DK2 material lives in `examples/dk2/` (planned, task 6).
 - **Document everything.** This is also a learning and research project. Every change updates
   `docs/design.md` (how) and, for decisions, experiments or surprises, `docs/learning-log.md`
   (why and what we learned), in the same commit. Exported Go identifiers get doc comments.
