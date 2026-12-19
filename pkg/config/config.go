@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -35,6 +36,7 @@ type Config struct {
 	Workspace Workspace `toml:"workspace"`
 	Commands  Commands  `toml:"commands"`
 	MCP       MCP       `toml:"mcp"`
+	Git       Git       `toml:"git"`
 }
 
 // Model says which chat endpoint executes the small judgement calls.
@@ -95,6 +97,25 @@ type MCPServer struct {
 	Env     map[string]string `toml:"env"`
 }
 
+// Git is how the harness's own git commands (the `commit` step) identify themselves. They run
+// without the user's and the system's git config, so the identity must come from here.
+type Git struct {
+	// Author is "Name <email>"; it is used as author and committer.
+	Author string `toml:"author"`
+}
+
+var authorPattern = regexp.MustCompile(`^([^<>]*[^<>\s])\s*<([^<>@\s]+@[^<>\s]+)>$`)
+
+// Identity splits Author into name and email; both are empty when Author is not "Name <email>"
+// (Load rejects that).
+func (g Git) Identity() (name, email string) {
+	match := authorPattern.FindStringSubmatch(strings.TrimSpace(g.Author))
+	if match == nil {
+		return "", ""
+	}
+	return match[1], match[2]
+}
+
 // WorkDir is the absolute directory commands run in.
 func (w Workspace) WorkDir() string { return filepath.Join(w.Root, w.CWD) }
 
@@ -107,6 +128,7 @@ func defaults() Config {
 			OutputLines: 40, OutputBytes: 4096,
 		},
 		Judge: Judge{Mode: JudgeModeStop},
+		Git:   Git{Author: "harness <harness@localhost>"},
 	}
 }
 
@@ -194,6 +216,10 @@ func (c *Config) validateSimple() []error {
 		}
 	default:
 		bad("judge.mode: %q is not one of %s, %s", c.Judge.Mode, JudgeModeStop, JudgeModeCall)
+	}
+
+	if name, _ := c.Git.Identity(); name == "" {
+		bad("git.author: %q is not of the form \"Name <email>\"", c.Git.Author)
 	}
 
 	for i, entry := range c.Commands.Allow {

@@ -318,7 +318,9 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   Unknown keys are errors. `workspace.root` must exist and is stored absolute and
   symlink-free; `cwd` is relative to it (an absolute one inside it is accepted) and must stay
   inside it after symlinks; `deny` entries are made absolute against the root. `judge.command`
-  must contain `{packet}`. An MCP server has exactly one of `command` and `url`.
+  must contain `{packet}`. An MCP server has exactly one of `command` and `url`. `[git] author`
+  (`"Name <email>"`, default `harness <harness@localhost>`) is author and committer of the
+  `commit` step: the harness's git runs without the user's git config, so it needs its own.
 - **Parsing** (`execx.Split`): words split on blanks; single quotes are literal; double quotes
   allow only the escapes `\"` and `\\`. Outside quotes `| ; & < > $ \` ( ) * ? \`, a newline
   and `~` at the start of a word are errors that name the character: nothing is expanded or
