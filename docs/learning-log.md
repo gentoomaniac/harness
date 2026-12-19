@@ -4,6 +4,26 @@ Decisions, experiments and lessons while building the harness, newest first. Eac
 what, why, and (for experiments) what we saw. Claims are *checked* (seen, with how) or
 *expected* (not yet seen).
 
+## 2026-12-19: the CLI (task 2b)
+
+- **The journal is the display.** `run` does not print from inside the engine: it follows
+  `events.jsonl`, the same file `tail` reads. So the live output, `tail` and a later look at an
+  old run show the same lines, the engine needs no output code, and a detached run needs no
+  second code path. Cost: up to 200 ms delay, and the waiting notice (a job awaited, nothing
+  new for 30 s) has to be made by the printer from `state.json`, because the engine writes a
+  `job_status` event only every `poll` (default 5 min).
+- **An interrupted run gets its own exit code (4).** Ctrl-C during a long job must not look like
+  a failed step (2) or an escalation (3): nothing ended, the job still runs and `resume`
+  re-attaches. The signal only cancels the engine's context; the state was already saved before
+  every side effect, so the CLI adds nothing but the hint.
+- **`--model` is part of the config the run hashes.** Setting it changes `config_hash`, so a
+  `resume` must be given the same `--model`; otherwise the engine says the config changed.
+  Accepted for now (nothing uses the model before task 3a); a stored override would need a
+  state field.
+- **Dry run needs the same checks as a run.** It builds the engine (so an unsupported kind or a
+  bad allowlist is an error) and only skips the run folder; a command the allowlist would
+  refuse makes it exit 1, since that run can only fail.
+
 ## 2026-12-19: module path follows the repository
 
 - The module is now `github.com/gentoomaniac/harness`, the name of the repository on both

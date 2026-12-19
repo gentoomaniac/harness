@@ -14,6 +14,9 @@ func TestGitAuthor(t *testing.T) {
 	if name, email := cfg.Git.Identity(); name != "Ada L." || email != "ada@example.test" {
 		t.Errorf("Identity() = %q, %q", name, email)
 	}
+	if cfg.Git.DefaultAuthor {
+		t.Error("DefaultAuthor is set although the file names an author")
+	}
 
 	defaulted, _ := writeConfig(t, "[workspace]\nroot = \"WORKSPACE\"\n")
 	cfg, err = Load(defaulted)
@@ -22,6 +25,9 @@ func TestGitAuthor(t *testing.T) {
 	}
 	if name, email := cfg.Git.Identity(); name != "harness" || email != "harness@localhost" {
 		t.Errorf("default Identity() = %q, %q", name, email)
+	}
+	if !cfg.Git.DefaultAuthor {
+		t.Error("DefaultAuthor is not set although the file has no author")
 	}
 }
 

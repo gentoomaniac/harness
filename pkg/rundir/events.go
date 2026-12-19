@@ -116,6 +116,16 @@ func (r *Run) ReadEvents() ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	events, err := ParseEvents(content)
+	if err != nil {
+		return nil, fmt.Errorf("events of run %s: %w", r.ID, err)
+	}
+	return events, nil
+}
+
+// ParseEvents parses lines of events.jsonl; text after the last newline is a torn write and is
+// skipped.
+func ParseEvents(content []byte) ([]map[string]any, error) {
 	content = content[:bytes.LastIndexByte(content, '\n')+1]
 	var events []map[string]any
 	for line := range bytes.SplitSeq(content, []byte("\n")) {
@@ -124,7 +134,7 @@ func (r *Run) ReadEvents() ([]map[string]any, error) {
 		}
 		var event map[string]any
 		if err := json.Unmarshal(line, &event); err != nil {
-			return nil, fmt.Errorf("events of run %s: %w", r.ID, err)
+			return nil, err
 		}
 		events = append(events, event)
 	}

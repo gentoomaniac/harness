@@ -11,6 +11,8 @@ import (
 type PlannedAction struct {
 	StepID string
 	Kind   runsheet.Kind
+	// Step is the step with its variables expanded: its expect, limits and the like.
+	Step runsheet.Step
 	// Actions are the commands, edits and commits of the step in order, with variables expanded.
 	Actions []string
 	// Refused is set when the policy would refuse one of the step's commands, with the reason.
@@ -27,7 +29,7 @@ func (e *Engine) Plan() ([]PlannedAction, error) {
 		if err != nil {
 			return nil, fmt.Errorf("step %s: %w", step.ID, err)
 		}
-		action := PlannedAction{StepID: step.ID, Kind: step.Kind}
+		action := PlannedAction{StepID: step.ID, Kind: step.Kind, Step: resolved}
 		switch step.Kind {
 		case runsheet.KindCommand:
 			action.Actions = []string{resolved.Command}

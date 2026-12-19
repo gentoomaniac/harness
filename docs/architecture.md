@@ -52,7 +52,7 @@ Dependencies point downwards only. The lower layers know nothing about runs or m
 
 ```mermaid
 flowchart TB
-    cmd["cmd/harness<br/>CLI (Kong) + hidden _job wrapper<br/>uses pkg/cli (version) and pkg/logging"]
+    cmd["cmd/harness<br/>CLI (Kong) + hidden _job wrapper<br/>commands in pkg/cli (run, status, tail, resume, runs), pkg/logging"]
 
     subgraph L3["orchestration"]
         engine["engine<br/>step loop, kinds, on_fail, resume"]

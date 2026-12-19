@@ -2,6 +2,9 @@
 package main
 
 import (
+	"context"
+	"os"
+
 	"github.com/alecthomas/kong"
 
 	gocli "github.com/gentoomaniac/harness/pkg/cli"
@@ -17,13 +20,48 @@ var (
 	date    = "unknown"
 )
 
-var cli struct {
+// app is the command line: the global flags and the commands.
+type app struct {
 	logging.LoggingConfig
 
-	Version gocli.VersionFlag `short:"V" help:"Display version."`
+	Workspace string            `help:"Workspace root; replaces workspace.root of harness.toml (and stands in for it when there is no harness.toml)." type:"path"`
+	Version   gocli.VersionFlag `short:"V" help:"Display version."`
+
+	Run runCmd `cmd:"" help:"Run a run sheet."`
 
 	// Job is the wrapper that execx.StartJob runs around a detached command; not for people.
 	Job jobCmd `cmd:"" name:"_job" hidden:"" help:"Internal: run a detached job and record its exit code."`
+}
+
+// env is the shared environment of the commands, made from the global flags.
+func (a *app) env() gocli.Env {
+	return gocli.Env{Workspace: a.Workspace, Version: version, Stdout: os.Stdout, Stderr: os.Stderr}
+}
+
+// exit ends the process with the command's exit code; an error ends it with 1 and its message.
+func exit(ctx *kong.Context, code int, err error) error {
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		ctx.Exit(code)
+	}
+	return nil
+}
+
+type runCmd struct {
+	Sheet  string   `arg:"" help:"Run sheet (YAML)." type:"path"`
+	Config string   `help:"Config file; default: harness.toml in the current directory, next to the sheet, or in --workspace." type:"path"`
+	Var    []string `help:"Set a run sheet variable, name=value; repeatable." placeholder:"NAME=VALUE"`
+	Model  string   `help:"Model name for this run, replacing [model] name. Stored now, used once model steps exist."`
+	DryRun bool     `help:"Print what the sheet would do and run nothing; no run folder is made."`
+}
+
+func (c *runCmd) Run(ctx *kong.Context, a *app) error {
+	code, err := a.env().Run(context.Background(), gocli.RunArgs{
+		Sheet: c.Sheet, Config: c.Config, Vars: c.Var, Model: c.Model, DryRun: c.DryRun,
+	})
+	return exit(ctx, code, err)
 }
 
 type jobCmd struct {
@@ -37,7 +75,8 @@ func (c *jobCmd) Run(ctx *kong.Context) error {
 }
 
 func main() {
-	ctx := kong.Parse(&cli, kong.UsageOnError(), kong.Vars{
+	var cli app
+	ctx := kong.Parse(&cli, kong.UsageOnError(), kong.Bind(&cli), kong.Vars{
 		"version": version,
 		"commit":  commit,
 		"binName": binName,

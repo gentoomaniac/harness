@@ -630,6 +630,40 @@ A sheet may map them to its own names (for example F1-F6 of [requirements.md](re
 CLI flags beyond the spec: `--model NAME` overrides `[model] name` for one run (A/B tests),
 `--var k=v` sets a run sheet variable.
 
+### CLI (`cmd/harness`, `pkg/cli`, R14)
+
+`cmd/harness/main.go` only declares the Kong commands and flags; every command is a method of
+`cli.Env` (global `--workspace`, stdout for human output, stderr for warnings and logs), so
+tests call it directly and the end-to-end tests run the built binary
+(`cmd/harness/e2e_test.go`). Commands return an exit code and an error; an error is exit 1.
+
+- **Config lookup** (`harness run`): `--config`, else `harness.toml` in the current directory,
+  next to the sheet, or in `--workspace`, the first that exists. `--workspace` replaces
+  `workspace.root` (`config.LoadWithWorkspace`); without any config file the commands that only
+  read runs use it as the workspace. `-v` turns on zerolog debug output on stderr (console
+  format; `--json` for JSON).
+- **`run`**: loads config and sheet (`--var k=v` overrides the sheet's vars), applies `--model`
+  to `model.name` (stored in the config the run hashes; no model step uses it before task 3a),
+  prints warnings on stderr, makes the run folder, builds the engine and runs it. A start that
+  fails in `engine.New` (for example a sheet with a kind the engine cannot run yet:
+  `kind edit_from_words is not supported yet`) removes the empty run folder again.
+- **`--dry-run`** calls `engine.Plan` (variables expanded, captured values shown as `${name}`)
+  and prints per step the commands, `expect`, `timeout`/`retries`/`on_fail` (and `poll`/`settle`),
+  then the warnings. It creates no run folder and exits 1 if the allowlist would refuse a command
+  of the sheet. Warning: a `commit` step while the config has no `[git] author`
+  (`config.Git.DefaultAuthor`), because commits then use `harness <harness@localhost>`.
+- **Live output:** `drive` prints `run <id>` and `folder <path>`, then an event printer follows
+  `events.jsonl` (every 200 ms, complete lines only, `FormatEvent` makes the lines) while the
+  engine works in the same process; the file is the single source of what is shown, so `tail`
+  prints the same lines. After 30 s without a new event while a long job is awaited it prints a
+  `waiting for the job (pid, running for ...)` line. The last line is
+  `result: <status>, exit code N, took T[, reason R][, incident P][, report P]`, and for
+  anything but `done` a hint to resume.
+- **Signals:** the first SIGINT or SIGTERM cancels the engine's context. The state stays as
+  written, so a waiting job keeps `waiting_job` and the job (own session) goes on; the CLI
+  prints `interrupted: ... harness resume <id>` and exits **4**. A new code, because 2 and 3
+  mean "the run ended and says why", while an interrupted run has not ended (section 13).
+
 ## 10. Build and delivery
 
 `make build` stamps the git version and commit into the binary (`harness -V`), so a run's
@@ -898,4 +932,6 @@ them: an adapter that doesn't measurably help is never promoted.
 ## 13. Exit codes
 
 `0` done, `1` error (bad sheet, config, internal), `2` step failed with `on_fail: stop`,
-`3` escalated (waits for a person or a verdict).
+`3` escalated (waits for a person or a verdict), `4` interrupted by SIGINT/SIGTERM (the run is
+not finished and `harness resume` continues it; chosen in task 2b because no other code says
+"not ended"). `--dry-run` exits 0, or 1 if a command would be refused.

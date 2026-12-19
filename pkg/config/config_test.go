@@ -229,3 +229,23 @@ func TestLocate(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadWithWorkspaceReplacesTheRoot(t *testing.T) {
+	path, _ := writeConfig(t, "[workspace]\nroot = \"WORKSPACE\"\n")
+	other := t.TempDir()
+	cfg, err := LoadWithWorkspace(path, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if realOther, _ := filepath.EvalSymlinks(other); cfg.Workspace.Root != realOther {
+		t.Errorf("root = %q, want %q", cfg.Workspace.Root, realOther)
+	}
+
+	noRoot, _ := writeConfig(t, "[limits]\nnudges = 1\n")
+	if _, err := Load(noRoot); err == nil {
+		t.Error("Load accepted a config without workspace.root")
+	}
+	if _, err := LoadWithWorkspace(noRoot, other); err != nil {
+		t.Errorf("--workspace should stand in for workspace.root: %v", err)
+	}
+}

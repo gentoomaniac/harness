@@ -102,6 +102,9 @@ type MCPServer struct {
 type Git struct {
 	// Author is "Name <email>"; it is used as author and committer.
 	Author string `toml:"author"`
+	// DefaultAuthor is true when the file has no [git] author, so Author is the built-in
+	// default; the CLI warns about that before a run with a commit step.
+	DefaultAuthor bool `toml:"-" json:"-"`
 }
 
 var authorPattern = regexp.MustCompile(`^([^<>]*[^<>\s])\s*<([^<>@\s]+@[^<>\s]+)>$`)
@@ -128,7 +131,7 @@ func defaults() Config {
 			OutputLines: 40, OutputBytes: 4096,
 		},
 		Judge: Judge{Mode: JudgeModeStop},
-		Git:   Git{Author: "harness <harness@localhost>"},
+		Git:   Git{Author: "harness <harness@localhost>", DefaultAuthor: true},
 	}
 }
 
@@ -144,6 +147,12 @@ func Locate(sheetPath, explicit string) string {
 // Load reads, completes and validates the config file at path. Unknown keys are errors. All
 // problems found are reported together.
 func Load(path string) (*Config, error) {
+	return LoadWithWorkspace(path, "")
+}
+
+// LoadWithWorkspace is Load with workspace.root set to root (from --workspace) unless root is
+// empty; the file may then leave workspace.root out.
+func LoadWithWorkspace(path, root string) (*Config, error) {
 	cfg := defaults()
 	meta, err := toml.DecodeFile(path, &cfg)
 	if err != nil {
@@ -155,6 +164,12 @@ func Load(path string) (*Config, error) {
 			keys[i] = key.String()
 		}
 		return nil, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(keys, ", "))
+	}
+	if meta.IsDefined("git", "author") {
+		cfg.Git.DefaultAuthor = false
+	}
+	if root != "" {
+		cfg.Workspace.Root = root
 	}
 	if err := cfg.finish(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)

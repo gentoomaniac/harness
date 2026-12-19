@@ -1,0 +1,184 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/gentoomaniac/harness/pkg/config"
+	"github.com/gentoomaniac/harness/pkg/engine"
+	"github.com/gentoomaniac/harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
+)
+
+// ExitInterrupted is the exit code of a run or resume that was stopped by SIGINT or SIGTERM.
+// The run is not finished and can be resumed. Codes 0-3 are the engine's (design.md §13).
+const ExitInterrupted = 4
+
+const (
+	// followInterval is how often the printer looks for new events.
+	followInterval = 200 * time.Millisecond
+	// waitNoticeInterval is how long a run may be silent before it says it still waits for a job.
+	waitNoticeInterval = 30 * time.Second
+)
+
+// RunArgs are the flags and argument of `harness run`.
+type RunArgs struct {
+	// Sheet is the path of the run sheet.
+	Sheet string
+	// Config is --config; empty means look for harness.toml.
+	Config string
+	// Vars are --var values "k=v".
+	Vars []string
+	// Model is --model: it replaces model.name of the config for this run.
+	Model string
+	// DryRun prints the plan and runs nothing.
+	DryRun bool
+}
+
+// Run is `harness run`. It returns the exit code of design.md §13; the error is for problems
+// that make it exit 1.
+func (e Env) Run(ctx context.Context, args RunArgs) (int, error) {
+	vars, err := ParseVars(args.Vars)
+	if err != nil {
+		return 0, err
+	}
+	sheetPath, err := filepath.Abs(args.Sheet)
+	if err != nil {
+		return 0, err
+	}
+	cfg, err := e.loadConfig(args.Config, sheetPath)
+	if err != nil {
+		return 0, err
+	}
+	if args.Model != "" {
+		cfg.Model.Name = args.Model
+	}
+	sheet, err := runsheet.Load(sheetPath, vars)
+	if err != nil {
+		return 0, err
+	}
+	opts := engine.Options{Config: cfg, Sheet: sheet, SheetPath: sheetPath, Vars: vars, Version: e.Version}
+
+	if args.DryRun {
+		return e.dryRun(opts)
+	}
+	for _, warning := range Warnings(cfg, sheet) {
+		fmt.Fprintln(e.Stderr, "warning: "+warning)
+	}
+	run, err := rundir.Create(cfg.Workspace.Root, cfg.Workspace.Deny)
+	if err != nil {
+		return 0, err
+	}
+	opts.Run = run
+	eng, err := engine.New(opts)
+	if err != nil {
+		// Nothing was started, so no empty run folder is left behind.
+		_ = os.RemoveAll(run.Dir)
+		return 0, err
+	}
+	return e.drive(ctx, run, false, eng.Run)
+}
+
+// Warnings are things in the sheet and config that are legal but probably not what the author
+// wants.
+func Warnings(cfg *config.Config, sheet *runsheet.Sheet) []string {
+	var warnings []string
+	for _, step := range sheet.Steps {
+		if step.Kind == runsheet.KindCommit && cfg.Git.DefaultAuthor {
+			warnings = append(warnings, fmt.Sprintf("step %s is a commit and the config has no [git] author: commits use the default author %s", step.ID, cfg.Git.Author))
+		}
+	}
+	return warnings
+}
+
+// drive runs the engine and shows its events while it works. The first SIGINT or SIGTERM cancels
+// the engine's context: the run keeps its state, so it can be resumed, and a long job that
+// was started goes on running. A resume (fromEnd) shows only the events it makes itself.
+func (e Env) drive(ctx context.Context, run *rundir.Run, fromEnd bool, start func(context.Context) (engine.Outcome, error)) (int, error) {
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	fmt.Fprintf(e.Stdout, "run %s\nfolder %s\n", run.ID, run.Dir)
+	printer := newEventPrinter(run, e.Stdout, fromEnd)
+	engineDone := make(chan struct{})
+	printerDone := make(chan struct{})
+	go func() {
+		defer close(printerDone)
+		printer.follow(engineDone)
+	}()
+	began := time.Now()
+	outcome, err := start(ctx)
+	close(engineDone)
+	<-printerDone
+
+	if err != nil && ctx.Err() != nil {
+		fmt.Fprintf(e.Stdout, "interrupted: the run is not finished; continue it with: harness resume %s\n", run.ID)
+		return ExitInterrupted, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	fmt.Fprintln(e.Stdout, summary(run, outcome, time.Since(began)))
+	if outcome.Status != rundir.StatusDone {
+		fmt.Fprintf(e.Stdout, "after fixing the cause, continue with: harness resume %s\n", run.ID)
+	}
+	return outcome.ExitCode(), nil
+}
+
+// summary is the last line of a run: status, exit code, why it ended and where to read more.
+func summary(run *rundir.Run, outcome engine.Outcome, took time.Duration) string {
+	line := fmt.Sprintf("result: %s, exit code %d, took %s", outcome.Status, outcome.ExitCode(), took.Round(time.Millisecond))
+	if outcome.Reason != "" {
+		line += ", reason " + outcome.Reason
+	}
+	if outcome.Incident != "" {
+		line += ", incident " + outcome.Incident
+	}
+	report := run.Path("report.md")
+	if _, err := os.Stat(report); err == nil {
+		line += ", report " + report
+	}
+	return line
+}
+
+// follow prints new events until the run ended or stop is closed, then once more. While no
+// event comes it tells every waitNoticeInterval that a job is still awaited.
+func (p *eventPrinter) follow(stop <-chan struct{}) {
+	ticker := time.NewTicker(followInterval)
+	defer ticker.Stop()
+	lastOutput := time.Now()
+	for !p.ended {
+		select {
+		case <-stop:
+			_ = p.print()
+			return
+		case <-ticker.C:
+		}
+		before := p.offset
+		_ = p.print()
+		now := time.Now()
+		switch {
+		case p.offset != before:
+			lastOutput = now
+		case now.Sub(lastOutput) >= waitNoticeInterval:
+			if notice := waitNotice(p.run, now); notice != "" {
+				fmt.Fprintln(p.out, notice)
+				lastOutput = now
+			}
+		}
+	}
+}
+
+// waitNotice says which job the run waits for and for how long; "" when it waits for none.
+func waitNotice(run *rundir.Run, now time.Time) string {
+	state, err := run.LoadState()
+	if err != nil || state.Job == nil {
+		return ""
+	}
+	elapsed := now.Sub(state.Job.StartedAt).Round(time.Second)
+	return fmt.Sprintf("%s [%s] waiting for the job (pid %d, running for %s)", now.Format(time.TimeOnly), state.Job.StepID, state.Job.PID, elapsed)
+}
