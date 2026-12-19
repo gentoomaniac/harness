@@ -1,7 +1,7 @@
 # Design
 
 How the harness is built and why. The requirements are in
-[requirements.md](requirements.md) (R1-R16, acceptance tests §6);
+[requirements.md](requirements.md) (R1-R21, acceptance tests §6);
 this file is the inside. The same in diagrams: [architecture.md](architecture.md). Living
 document: update it in the same commit as the change it describes. Decisions and what we
 learned go into [learning-log.md](learning-log.md).
@@ -411,7 +411,7 @@ events can name the harness build that made them. `make install` copies it to
 `make check` runs gofumpt over the repo's own `.go` files (agent worktrees under
 `.claude/worktrees/` are git-ignored and skipped), `go vet` and the race tests.
 
-## 11. Human interfaces (R17-R20, planned)
+## 11. Human interfaces (R17-R21, planned)
 
 ### Chat sessions (`pkg/session`)
 
@@ -424,42 +424,126 @@ A session is a long conversation, but built from the same parts as a run's model
 - **Tools:** `read_file` (excerpt, ≤ 200 lines), `search` (literal/regex over the workspace,
   capped), `list_files`, `edit` (exact replace), `write_file` (new files), `run` (a command
   through the policy), allowlisted MCP tools. All paths go through pathguard.
-- **Permissions:** every `edit`, `write_file` and `run` creates a **permission request** event
-  with the exact diff or argv; the turn waits until the person answers through the API:
-  `allow_once`, `allow_session` (this tool + this argv pattern or file for the session),
-  `deny` (with a note sent back to the model). Session modes: `ask` (default), `auto_edit`
-  (edits inside the workspace auto-allowed, commands still ask), `read_only` (no writes or
-  commands offered). A person may allow a command outside the allowlist for the session; the
-  built-in denies (§7) can't be allowed.
-- **Context budget:** the harness counts tokens per message (from the model's reported counts,
-  estimated before); above ~70 % of `model.context` it replaces the oldest turns by a summary
-  (one model call with a fixed prompt), keeping the system prompt, the last N turns and pinned
-  items (files the person attached).
+- **Permissions:** every `edit`, `write_file` and `run` creates a **permission request** with
+  an id, the exact diff or argv and, for files, the hash of the file the diff was made from. It
+  goes to `events.jsonl` and, while pending, to `state.json`. The turn waits until the person
+  answers **that request id** through the API: `allow_once`, `allow_session` (this tool + this
+  argv pattern or file for the rest of the session), `deny` (with a note sent back to the
+  model). An answer for another or an old id is refused. Applying an edit re-checks the hash;
+  if the file changed, the diff is made again and the person is asked again.
+- **Modes:** `ask` (default), `auto_edit` (edits inside the workspace allowed without asking,
+  commands still ask), `read_only` (no writes, commands or `start_run` offered). Some paths
+  **always ask**, whatever the mode: `.git/`, the harness folders (`harness/`), `harness.toml`
+  and run sheets, hook and editor config (`.githooks/`, `.husky/`, `.vscode/`, `.claude/`),
+  plus `[session] always_ask` patterns. This also limits what a prompt injection hidden in a
+  file can do. A person may allow a command outside the allowlist for the session; the
+  built-in denies (§7) can't be allowed. `allow_session` grants are kept in `state.json`
+  (shown in the UI, revocable) and survive a resume.
+- **Interrupt:** Stop (Esc) cancels the model stream and kills a running `run` command's
+  process group; a pending permission becomes `deny` with the note "interrupted"; the partial
+  answer stays in the conversation, marked interrupted, and the model is told at the start of
+  the next turn. A turn cut off by a crash is marked the same way on resume.
+- **Restart:** sessions run inside the server. On start it reloads every session whose
+  `state.json` says `waiting_permission` and offers the stored request again (re-rendered if the
+  file's hash changed). Nothing is ever allowed automatically after a restart.
+- **Context budget:** token counts come from the model's reported counts (estimated before a
+  call). Compaction starts when the **next** call's estimated size (history + the new message
+  + the expected tool results + room for the summary call itself) would pass ~70 % of the
+  context. It replaces the oldest turns by a summary (one call to the `compaction` role, R21),
+  keeps the system prompt, the last N turns and pinned items, and stubs large tool results in
+  the kept turns ("[output of run: 312 lines, see log]"). Pinned items (`@file`) are capped
+  (default 25 % of the context; bigger files are attached as an excerpt with a note).
+  `conversation.jsonl` keeps the full history; the summary is added as a marker entry, nothing
+  is overwritten. The person sees a "compacted" notice and the context meter.
+- **MCP tools in chat:** `[session] mcp_tools` in `harness.toml` lists the tools a chat may
+  offer; only the person edits it, never the model.
 - **Folder:** `<workspace>/harness/sessions/<id>/` with `state.json`, `events.jsonl`,
   `conversation.jsonl`; resumable; `harness sessions export` writes training data.
 - **Links to runs:** a tool `start_run(sheet)` (needs permission) and "open session from
   incident", which preloads the incident and the step's log tail.
 
+### Model roles and profiles (R21)
+
+```toml
+[models.local]                      # profiles
+api = "ollama"
+endpoint = "http://127.0.0.1:11434"
+name = "gpt-oss:20b"
+context = 32768
+
+[models.claude-fast]
+api = "anthropic"                   # Messages API with tool use
+name = "claude-haiku-5-5"
+api_key_env = "ANTHROPIC_API_KEY"   # read from the environment, never stored
+
+[models.claude-strong]
+api = "anthropic"
+name = "claude-sonnet-5-5"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[roles]                             # role = profile, or a fallback chain
+executor   = "local"
+triage     = ["local", "claude-strong"]
+chat       = "local"
+compaction = "claude-fast"
+summary    = "local"
+
+[external]                          # limits per run and per session
+max_calls = 20
+max_tokens = 200000
+local_only = false                  # true: every role uses its first local profile only
+```
+
+- `pkg/model` gets a third client, `anthropic` (Messages API, native tool use, streaming,
+  prompt caching for the fixed system prompt and tools). The implementer reads the Claude API
+  reference (`claude-api` skill) for current model ids, parameters and caching rules.
+- `pkg/agent` asks a small **router** for the client of a role. A failure that ends a call
+  (limits reached, invalid answers, a transport error) moves to the next profile of the chain,
+  writes a `model_fallback` event and retries the call from scratch. A `done` from any model
+  still counts as `escalate`: only `expect` decides success.
+- Every call records `role`, `profile`, `external`, tokens in and out and a cost estimate from
+  a price table in the config; `report.md` splits local against external.
+- The single `[model]` table of earlier configs stays valid: it becomes the `local` profile
+  with every role mapped to it.
+- The judge role can use a profile instead of a command (`[judge] profile = "claude-strong"`),
+  with the packet's text files in the prompt; images need a model that reads them.
+
 ### `harness serve` (`pkg/server`)
 
-- `net/http`, bound to `127.0.0.1:7317` by default; a random token in
-  `~/.local/state/harness/serve.json` (mode 0600), sent as `Authorization: Bearer`; the web UI
-  gets it through a one-time login link printed by `harness serve`.
+- `net/http`, **one server per workspace**, bound to `127.0.0.1` on a free port. Port, PID and a
+  random token go to `<workspace>/harness/serve.json` (mode 0600); the CLI and the VS Code
+  extension read it and send `Authorization: Bearer <token>`.
+- **The server runs commands and edits files, so any way around its auth is code execution.**
+  Hence, for every request: the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`
+  (stops DNS rebinding); non-GET requests need a matching `Origin` (or none, for non-browser
+  clients with the bearer token); no CORS. The browser never sees the token: `harness serve`
+  prints a login link with a **one-time code** (single use, expires after 2 minutes) that is
+  exchanged for an `HttpOnly`, `SameSite=Strict` session cookie. SSE (`EventSource` can't send
+  headers) authenticates with that cookie. Tokens and codes are never logged.
 - **REST:** `/api/runs` (list, start, get, resume, stop, answer escalation, submit verdict),
-  `/api/sessions` (list, create, get, send message, answer permission, stop, resume),
+  `/api/sessions` (list, create, get, send message, answer permission, set mode, set model,
+  stop, resume),
   `/api/sheets` (list run sheets in the workspace, dry-run plan).
-- **Live:** `GET /api/runs/{id}/events` and `/api/sessions/{id}/events` as server-sent events,
-  replaying `events.jsonl` from a given offset and then following it; model tokens stream as
-  `delta` events. The files on disk stay the single source of truth; the server holds no state
+- **Live:** `GET /api/runs/{id}/events` and `/api/sessions/{id}/events` as server-sent events.
+  Each event's SSE `id` is its line number in `events.jsonl`; a reconnect with `Last-Event-ID`
+  replays from the next line, then follows the file (a partial last line is held back until
+  its newline). Model tokens stream as `delta` events on a **live-only** channel: they are not
+  written to `events.jsonl` (the finished text is, in `conversation.jsonl` and a `turn_end`
+  event), so replay and `report` stay small. The files on disk stay the single source of truth; the server holds no state
   a restart would lose.
-- Runs started through the API run in a detached `harness run` process (like MCP `run`), so
-  the server can restart without killing them. Sessions run inside the server process and are
+- Runs started through the API use the same mechanism as MCP `run`: a detached `harness run`
+  process (own session) that holds the run lock and does all writing; the server only reads the
+  run folder. After a restart the server finds runs by listing the runs folder and checking
+  each `state.json` PID (`Alive`). Several runs in one workspace are allowed (separate folders);
+  the UI warns when two touch the same sheet. Sessions run inside the server process and are
   resumable from their folder.
 
 ### Web UI (`web/`)
 
 TypeScript with a small framework (Preact + Vite), built by `make web` into `pkg/server/dist`
-and embedded with `go:embed`, so the binary has no runtime dependencies. Views: runs list, run
+and embedded with `go:embed`, so the binary has no runtime dependencies. The chat lives in a
+package of its own (`web/chat`) that is built twice: into the web UI and into the VS Code
+webview bundle. Views: runs list, run
 detail (step timeline, live job state, output tail, model calls, incidents with actions,
 report), chat (streaming, tool cards, diffs, permission prompts), sessions list. Light and dark
 mode, phone width. The built files are committed so `go build` works without Node.
@@ -467,9 +551,14 @@ mode, phone width. The built files are committed so `go build` works without Nod
 ### VS Code extension (`vscode/`)
 
 TypeScript, VS Code API only (works in VSCodium), packaged with `vsce` as a `.vsix`:
-- a chat view in the side bar (a webview that reuses the web UI's chat components);
-- edit permission requests open a **native diff editor** (`vscode.diff` on a virtual document
-  with the proposed content) with Accept / Reject actions; file:line references are links;
+- a chat view in the side bar: a webview with the `web/chat` bundle and a strict CSP. The
+  webview never talks to the server; it posts messages to the **extension host**, which holds
+  the token and talks to the API (REST and SSE) and passes events back;
+- edit permission requests open a **native diff editor**: the real file on the left, the
+  proposed content on the right through a `harness-proposed:` text document provider, with
+  Accept / Reject actions. Accept sends the request id and the file hash the diff was made
+  from; a changed file gets a "stale diff" answer and a fresh diff. File:line references are
+  links;
 - a native **Runs** tree view with live state, commands *Start run sheet*, *Resume*, *Stop*,
   *Open output*;
 - it finds or starts `harness serve` for the workspace and reads its token.
@@ -485,6 +574,7 @@ flowchart LR
     Serve -. "detached harness run" .-> Engine
     Engine & Session --> Disk[("run and session<br/>folders")]
     Serve -- "follows events.jsonl" --> Disk
+    Agent -- "role router (R21)" --> Local["local model"] & Ext["external model<br/>(Claude API)"]
 ```
 
 ## 12. Exit codes

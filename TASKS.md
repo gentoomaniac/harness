@@ -1,6 +1,6 @@
 # Tasks
 
-One task at a time: worker, review, merge. **We build the tooling; projects run it** (marco, 2026-12-19): we never start a project's real jobs ourselves, we ask its session for test runs. Delivery is the binary in `~/bin/harness`. Requirements R1-R16 and acceptance tests (AT 1-8) are
+One task at a time: worker, review, merge. **We build the tooling; projects run it** (marco, 2026-12-19): we never start a project's real jobs ourselves, we ask its session for test runs. Delivery is the binary in `~/bin/harness`. Requirements R1-R21 and acceptance tests (AT 1-14) are
 from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design.md](docs/design.md).
 
 | # | Task | Covers | State |
@@ -10,12 +10,14 @@ from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design
 | 1b | `execx`: argv parsing, allowlist and built-in denies, `harness _job` wrapper, detached start, PID + start-time checks, exit file | R4, R5, R15 | done |
 | 2a | Engine without model: `rundir` (state, events, lock), kinds `command`, `long_command` (fresh rule), `edit`, `commit`; `on_fail`, retries, escalation, resume | R3, R4, R10, R12; AT 1, 2, 5 | open |
 | 2b | CLI: `run`, `status`, `tail`, `resume`, `--dry-run`, `--var`, `--model` | R14 | open |
-| 3 | Model: `model` (Ollama, OpenAI, replay), `tools`, `agent` (nudges, `finish_step`); triage and `edit_from_words` in the engine | R2, R5-R7; AT 4, 6 | open |
+| 3a | Model calls: `model` (Ollama, OpenAI-compatible, replay fake), `tools`, `agent` (tool loop, nudges, `finish_step`); triage and `edit_from_words` in the engine | R2, R5-R7; AT 4, 6 | open |
+| 3b | Model roles: `anthropic` client (Messages API, tools, streaming, caching), role router with fallback chains, `[models]`/`[roles]`/`[external]` config, external-call events and limits, `local_only`, judge as a profile | R21; AT 14 | open |
 | 4 | Judge and fixes: `judge` kind, file checks, `apply_fixes`, limits, judge `stop`/`call` | R8, R9; AT 3, 7 | open |
 | 5 | MCP client and `harness mcp` server | R16 | open |
 | 6 | `report.md` metrics; user docs `docs/runsheet.md` and `docs/config.md`; generic examples in `examples/` (a fake project modelled on the failures F1-F6, used by our own tests); a live smoke test with a fake job | R11; AT 8 prep | open |
 | 7 | AT 8: a real project's run end to end. The project writes and runs its own sheet and config with `~/bin/harness`; it's a test, run only after asking marco; we read the run folder and fix findings | AT 8 | waits for task 6 |
-| 8 | Chat sessions (`pkg/session`): turn loop, chat tools, permission requests and modes, context compaction, session folder, resume, `harness chat` for the terminal | R17 | open |
-| 9 | `harness serve` (`pkg/server`): REST, SSE event streams, token auth, detached runs | R18 | open |
+| 8a | Chat sessions (`pkg/session`): turn loop, chat tools, interrupt, context compaction (via the `compaction` role), session folder, `harness chat` for the terminal | R17, R21; AT 10, 13 | open |
+| 8b | Chat permissions: requests bound to ids and file hashes, modes, always-ask paths, `allow_session` grants, restart with a pending request, `start_run` and sessions from incidents | R17; AT 9 | open |
+| 9 | `harness serve` (`pkg/server`): REST, SSE with `Last-Event-ID`, Host/Origin checks, one-time login code → cookie, detached runs | R18; AT 11, 12 | open |
 | 10 | Web UI (`web/`, Preact + Vite, embedded): runs, run detail, chat with diffs and prompts | R19 | open |
-| 11 | VS Code extension (`vscode/`): chat panel, native diff editors for edits, runs tree view, `.vsix` | R20 | open |
+| 11 | VS Code extension (`vscode/`): chat panel (webview with `web/chat`, the extension host talks to the API), native diff editors with hash check, runs tree view, `.vsix`; needs task 10 | R20 | open |

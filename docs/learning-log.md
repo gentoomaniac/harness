@@ -35,6 +35,17 @@ what, why, and (for experiments) what we saw. Claims are *checked* (seen, with h
   one source of truth and a restart loses nothing.
 - **Order:** after the core (model calls, judge, MCP, reports), so the UI shows real behaviour
   from the start.
+- **Model roles** (marco): critical work can move to an external model, e.g. Claude for
+  context compaction. Each kind of model work is a role mapped to a profile or a fallback chain
+  (local first, Claude second). Compaction is the first candidate: a small model's bad summary
+  silently corrupts every later turn, while the call itself is small and rare, so an external
+  model there costs little and protects a lot.
+- **What the design review caught** (Sonnet): a localhost server with a browser UI needs more
+  than a token (Host and Origin checks against DNS rebinding, a one-time code exchanged for an
+  HttpOnly cookie, because `EventSource` can't send headers); permissions must be bound to a
+  request id and a file hash and survive a restart; interrupt was missing although it's the
+  first thing a Claude Code user reaches for; a VS Code webview can't call the server itself,
+  so the extension host does.
 
 ## 2026-12-19: public and generic
 

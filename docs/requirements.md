@@ -1,8 +1,8 @@
 # Requirements
 
 What the harness must do (the "what"); [design.md](design.md) and
-[architecture.md](architecture.md) describe how. Requirement numbers (R1-R16) and acceptance
-tests (AT 1-8) are referenced throughout the docs and the code.
+[architecture.md](architecture.md) describe how. Requirement numbers (R1-R21) and acceptance
+tests (AT 1-14) are referenced throughout the docs and the code.
 
 ## 1. Goal
 
@@ -206,6 +206,15 @@ tool goes through the same guards as run sheets (pathguard, the command policy, 
   listed and exported as training data.
 - A session can start a run sheet, and a run's escalation can open a session with the incident
   loaded.
+- **Claude Code basics in v1:** interrupt at any time (Esc or Stop: the answer stops, a running
+  command is killed, a pending permission counts as denied, the partial answer stays); streamed
+  answers; a live card per tool call showing what was read, searched, edited or run; a context
+  meter ("62 % of 32k") and a notice when the conversation was compacted; slash commands (at
+  least `/clear`, `/compact`, `/mode`, `/model`, `/stop`, `/resume`); `@file` to attach a file;
+  Enter sends, Esc stops; the permission mode can change during a session; several sessions side
+  by side.
+- **Later:** undo of an edit (the pre-edit content is kept, a diff card offers "revert"),
+  history search, image attachments.
 
 ### R18. `harness serve`: one API for all front ends
 A local server (bound to `127.0.0.1` by default, with a token) exposes runs and sessions:
@@ -229,6 +238,31 @@ An extension for VS Code and VSCodium with its own panel, using the R18 API:
 - a runs view (tree) with live state, commands to start, resume and stop a run, and the output
   tail;
 - it starts `harness serve` for the workspace if none is running.
+
+### R21. Model roles: local by default, external where it matters
+Each kind of model work is a **role** with its own model, so critical work can move to a
+stronger external model while the routine work stays local:
+
+| Role | Default | Typical external choice |
+|---|---|---|
+| `executor` (`edit_from_words`) | local | — |
+| `triage` | local | external as a second opinion before escalating |
+| `chat` (R17) | local | external for a hard session |
+| `compaction` (R17) | local | Claude (a small, fast model): a bad summary derails everything after it |
+| `summary` (report) | local | — |
+| `judge` (R8) | the judge command | Claude or another cloud model through the API |
+
+- A role names a **model profile**: the local Ollama model, Claude through the Anthropic API,
+  or any OpenAI-compatible endpoint.
+- **Fallback chains:** a role can list profiles in order; the next one is tried when the
+  previous one fails (no `finish_step` after the nudges, invalid answers, the server is down),
+  before the harness escalates to a person.
+- **Visible and bounded:** every external call is an event (role, model, tokens, cost estimate,
+  why it was used); per-run and per-session limits on external calls and tokens; a run or a
+  session can be forced local only, and then every role, compaction included, uses the first
+  local profile of its chain (the local model if the chain has none). API keys come from the environment, never from
+  `harness.toml` or the logs.
+- People can switch a chat session's model at any time (R17, `/model`).
 
 ## 5. Non-functional
 
@@ -256,7 +290,24 @@ An extension for VS Code and VSCodium with its own panel, using the R18 API:
 8. **End to end:** a real project's run sheet with the real gpt-oss:20b finishes unattended and
    its packet step succeeds. Run by the project that uses the harness, not from this repo.
 
+### Human use (R17-R21)
+
+9. **Restart with a pending permission:** a session waits on an edit permission; the server
+   restarts; the request is offered again (re-rendered if the file changed) and nothing was
+   applied meanwhile.
+10. **Interrupt:** Stop during a running command kills its process group; the partial answer
+    stays; a pending permission is recorded as denied.
+11. **Localhost safety:** requests with a foreign `Host` or `Origin`, without a session cookie
+    or token, or with a used login code are refused.
+12. **Live events:** an SSE client that reconnects with `Last-Event-ID` gets exactly the missed
+    events, none twice.
+13. **Compaction:** a session that grows past the threshold stays within the model's context,
+    keeps the full history on disk and shows a compaction notice.
+14. **Fallback:** a role whose local model fails twice moves to the next profile, records a
+    `model_fallback` event, and a `done` from any model still counts as escalate.
+
 ## 7. Out of scope
 
 Authoring project code (the cloud author), judging visual results (the judge), training models.
-(An interactive agent and a UI were out of scope at first; R17-R20 added them.)
+An interactive agent and a UI are in scope since R17-R21 (they were not in the first version
+of these requirements).

@@ -302,9 +302,15 @@ flowchart LR
     Serve["harness serve<br/>127.0.0.1, token"] --> Engine["engine (runs)"] & Session["session (chat)"]
     Session --> Agent["agent + tools<br/>(same guards)"]
     Engine --> Agent
+    Serve -. "detached harness run" .-> Engine
     Engine & Session --> Disk[("run and session<br/>folders")]
     Serve -- "follows events.jsonl" --> Disk
+    Agent -- "role router (R21)" --> Local["local model"] & Ext["external model<br/>(Claude API)"]
 ```
+
+Each kind of model work is a role (executor, triage, chat, compaction, summary, judge) mapped to
+a model profile or a fallback chain, so critical work like context compaction can use Claude
+while the routine work stays local (R21).
 
 A chat turn with a permission prompt:
 
@@ -320,12 +326,12 @@ sequenceDiagram
     S->>C: append, run a turn
     C->>M: conversation (compacted to fit the context)
     M-->>C: tool call: edit(file, old, new)
-    C->>S: permission request (real diff from the file)
+    C->>S: permission request (id, real diff, file hash)
     S-->>P: SSE: permission_request
     Note over P: VS Code opens a native diff editor
-    P->>S: allow_once / allow_session / deny + note
+    P->>S: answer for that request id:<br/>allow_once / allow_session / deny + note
     S->>C: answer
-    C->>C: apply the edit through pathguard
+    C->>C: re-check the hash, apply through pathguard
     C->>M: tool result
     M-->>C: text answer (streamed as deltas)
     C-->>P: SSE: delta ... turn_end
