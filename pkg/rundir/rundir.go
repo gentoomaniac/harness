@@ -277,6 +277,25 @@ func (r *Run) Lock() error {
 	return nil
 }
 
+// Locked reports whether a process holds the run's lock, so whether a harness is driving the
+// run. It never creates the lock file and takes the lock only for the instant of the probe
+// (shared, so two probes do not collide), which a starting driver can notice as a failed
+// Lock only if it starts in that instant.
+func (r *Run) Locked() bool {
+	if r.lock != nil {
+		return true
+	}
+	file, err := os.OpenFile(r.Path(lockFile), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		return errors.Is(err, syscall.EWOULDBLOCK)
+	}
+	return false
+}
+
 // Unlock releases the lock; it does nothing if the run is not locked.
 func (r *Run) Unlock() {
 	if r.lock != nil {

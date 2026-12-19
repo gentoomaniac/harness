@@ -143,3 +143,34 @@ func TestNewIncidentPathCounts(t *testing.T) {
 		t.Errorf("second = %s", path)
 	}
 }
+
+func TestLockedSeesAnotherHandleHoldingTheLock(t *testing.T) {
+	root := t.TempDir()
+	run, err := Create(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Locked() {
+		t.Error("a run nobody locked reports Locked")
+	}
+	if _, err := os.Stat(run.Path(lockFile)); !os.IsNotExist(err) {
+		t.Errorf("Locked created the lock file: %v", err)
+	}
+	other, err := Open(root, nil, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	if !run.Locked() {
+		t.Error("Locked does not see the lock of another handle")
+	}
+	other.Unlock()
+	if run.Locked() {
+		t.Error("Locked still true after Unlock")
+	}
+	if err := run.Lock(); err != nil {
+		t.Errorf("Lock after a probe: %v", err)
+	}
+}

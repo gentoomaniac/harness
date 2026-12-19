@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The end-to-end tests run the real binary, built once per test run, in temp workspaces.
@@ -328,5 +330,73 @@ steps:
 	}
 	if entries, _ := os.ReadDir(filepath.Join(elsewhere, "harness", "runs")); len(entries) != 1 {
 		t.Errorf("runs in --workspace: %v", entries)
+	}
+}
+
+func TestStatusAndRunsShowTheFinishedRun(t *testing.T) {
+	p := newProject(t)
+	p.write("sheet.yaml", longSheet(1), 0o644)
+	stdout, _, _ := p.harness("run", "sheet.yaml")
+	id := runID(t, stdout)
+
+	status, _, code := p.harness("status")
+	if code != 0 {
+		t.Fatalf("status exit %d", code)
+	}
+	wantContains(t, "status", status, "run       "+id, "status    done", "counters  attempts 3", "took")
+	if strings.Contains(status, "no harness process") {
+		t.Errorf("a done run is not waiting for a driver:\n%s", status)
+	}
+
+	byID, _, _ := p.harness("status", id)
+	if byID != status {
+		t.Errorf("status by id differs:\n%s\n%s", byID, status)
+	}
+
+	asJSON, _, code := p.harness("status", "--json")
+	var view struct {
+		RunID  string `json:"run_id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(asJSON), &view); err != nil || code != 0 {
+		t.Fatalf("status --json: %v, exit %d\n%s", err, code, asJSON)
+	}
+	if view.RunID != id || view.Status != "done" {
+		t.Errorf("json view = %+v", view)
+	}
+
+	runs, _, _ := p.harness("runs")
+	wantContains(t, "runs", runs, "RUN", id, "done", "sheet.yaml")
+
+	if _, stderr, code := p.harness("status", "no-such-run"); code != 1 || !strings.Contains(stderr, "no-such-run") {
+		t.Errorf("status of a missing run: exit %d, %q", code, stderr)
+	}
+}
+
+func TestStatusAndRunsWithoutRunsSayWhy(t *testing.T) {
+	p := newProject(t)
+	runs, _, code := p.harness("runs")
+	if code != 0 || !strings.Contains(runs, "no runs") {
+		t.Errorf("runs: exit %d, %q", code, runs)
+	}
+	if _, stderr, code := p.harness("status"); code != 1 || !strings.Contains(stderr, "no runs") {
+		t.Errorf("status: exit %d, %q", code, stderr)
+	}
+}
+
+func TestRunsListsNewestFirst(t *testing.T) {
+	p := newProject(t)
+	p.write("sheet.yaml", `name: quick
+steps:
+  - id: say
+    kind: command
+    command: echo hi
+`, 0o644)
+	first, _, _ := p.harness("run", "sheet.yaml")
+	time.Sleep(1100 * time.Millisecond) // run ids have a resolution of one second
+	second, _, _ := p.harness("run", "sheet.yaml")
+	runs, _, _ := p.harness("runs")
+	if strings.Index(runs, runID(t, second)) > strings.Index(runs, runID(t, first)) {
+		t.Errorf("newest run not first:\n%s", runs)
 	}
 }

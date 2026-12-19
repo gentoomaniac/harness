@@ -27,7 +27,9 @@ type app struct {
 	Workspace string            `help:"Workspace root; replaces workspace.root of harness.toml (and stands in for it when there is no harness.toml)." type:"path"`
 	Version   gocli.VersionFlag `short:"V" help:"Display version."`
 
-	Run runCmd `cmd:"" help:"Run a run sheet."`
+	Run    runCmd    `cmd:"" help:"Run a run sheet."`
+	Status statusCmd `cmd:"" help:"Show where a run stands, on one screen."`
+	Runs   runsCmd   `cmd:"" help:"List the runs of the workspace, newest first."`
 
 	// Job is the wrapper that execx.StartJob runs around a detached command; not for people.
 	Job jobCmd `cmd:"" name:"_job" hidden:"" help:"Internal: run a detached job and record its exit code."`
@@ -63,6 +65,17 @@ func (c *runCmd) Run(ctx *kong.Context, a *app) error {
 	})
 	return exit(ctx, code, err)
 }
+
+type statusCmd struct {
+	RunID string `arg:"" optional:"" name:"run-id" help:"Run id; default: the latest run."`
+	JSON  bool   `name:"json" help:"Print the status as JSON for scripts (fields: docs/usage.md)."`
+}
+
+func (c *statusCmd) Run(a *app) error { return a.env().Status(c.RunID, c.JSON) }
+
+type runsCmd struct{}
+
+func (c *runsCmd) Run(a *app) error { return a.env().Runs() }
 
 type jobCmd struct {
 	Args []string `arg:"" passthrough:"" help:"--exit-file <path> -- <command> [args...]"`

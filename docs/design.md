@@ -641,7 +641,7 @@ tests call it directly and the end-to-end tests run the built binary
   next to the sheet, or in `--workspace`, the first that exists. `--workspace` replaces
   `workspace.root` (`config.LoadWithWorkspace`); without any config file the commands that only
   read runs use it as the workspace. `-v` turns on zerolog debug output on stderr (console
-  format; `--json` for JSON).
+  format; `--log-json` for JSON).
 - **`run`**: loads config and sheet (`--var k=v` overrides the sheet's vars), applies `--model`
   to `model.name` (stored in the config the run hashes; no model step uses it before task 3a),
   prints warnings on stderr, makes the run folder, builds the engine and runs it. A start that
@@ -659,6 +659,16 @@ tests call it directly and the end-to-end tests run the built binary
   `waiting for the job (pid, running for ...)` line. The last line is
   `result: <status>, exit code N, took T[, reason R][, incident P][, report P]`, and for
   anything but `done` a hint to resume.
+- **`status [<run-id>] [--json]`** (`BuildStatus`, `RenderStatus`): reads `state.json` and
+  `events.jsonl` and writes one screen: run id and folder, sheet, status, the current step
+  (`index/total`, id, kind from `step_start`, attempt), for a long job its PID (alive by
+  `execx.Alive`), age, phase and the last status line, the summed counters, time, and the newest
+  incident with its reason. It also asks `Run.Locked()` whether a harness process holds the lock:
+  a `running` or `waiting_job` run that nobody drives says so and names `harness resume`. A run
+  without `state.json` (a detached run that is still starting) is `starting`. `--json` prints the
+  same `StatusView`; its field names are an interface (documented in `docs/usage.md`). No id
+  means the latest run.
+- **`runs`**: id, status, sheet file, start and duration, newest first (`rundir.List`).
 - **Signals:** the first SIGINT or SIGTERM cancels the engine's context. The state stays as
   written, so a waiting job keeps `waiting_job` and the job (own session) goes on; the CLI
   prints `interrupted: ... harness resume <id>` and exits **4**. A new code, because 2 and 3

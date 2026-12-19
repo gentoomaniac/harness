@@ -12,7 +12,7 @@ import (
 type LoggingConfig struct {
 	Verbosity int  `name:"verbose" short:"v" help:"Log debug output to stderr." type:"counter"`
 	Quiet     bool `short:"q" help:"Do not run upgrades." default:"false" negatable:""`
-	Json      bool `help:"Log as json" default:"false" negatable:""`
+	Json      bool `name:"log-json" help:"Log as json" default:"false" negatable:""`
 	Debug     bool `help:"shortcut for -vvvv" default:"false" negatable:""`
 }
 
