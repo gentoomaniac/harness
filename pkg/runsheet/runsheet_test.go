@@ -163,7 +163,7 @@ func TestParseErrors(t *testing.T) {
 			[]string{"status_id: ", "needs exactly 1 group"},
 		},
 		{"edit needs file and old", "name: n\nsteps: [{id: a, kind: edit}]", []string{"file: required", "old: required"}},
-		{"edit_from_words needs fields", "name: n\nsteps: [{id: a, kind: edit_from_words}]", []string{"instruction: required", "files: required"}},
+		{"edit_from_words needs fields", "name: n\nsteps: [{id: a, kind: edit_from_words}]", []string{"instruction: required", "files: required", "verify: required for kind edit_from_words"}},
 		{"commit needs fields", "name: n\nsteps: [{id: a, kind: commit}]", []string{"files: required", "message: required"}},
 		{"judge needs packet", "name: n\nsteps: [{id: a, kind: judge}]", []string{"packet: required"}},
 		{"apply_fixes needs fixes", "name: n\nsteps: [{id: a, kind: apply_fixes}]", []string{"fixes: required"}},

@@ -56,6 +56,7 @@ steps:
     kind: edit_from_words
     instruction: change the greeting
     files: [greeting.txt]
+    verify: {command: "true"}
 `, 0o644)
 	_, stderr, code := p.harness("run", "sheet.yaml", "--detach")
 	if code != 1 {

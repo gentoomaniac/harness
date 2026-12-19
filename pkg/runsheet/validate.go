@@ -174,6 +174,9 @@ func validateKindFields(where string, s Step) []string {
 	case KindEditFromWords:
 		need("instruction", s.Instruction != "")
 		need("files", len(s.Files) > 0)
+		if s.Verify == nil {
+			problems = append(problems, fmt.Sprintf("%s: verify: required for kind %s: the model's edit is only believed after a command has checked it", where, s.Kind))
+		}
 	case KindCommit:
 		need("files", len(s.Files) > 0)
 		need("message", s.Message != "")
