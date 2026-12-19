@@ -2,7 +2,8 @@
 // workspace root after symlinks are resolved, and not inside a denied folder.
 //
 // Known limit: a path is checked, then used later, and a symlink swapped in between is not
-// caught. Callers that write must therefore open the final path component with O_NOFOLLOW.
+// caught. Callers that must be safe against that open the file with OpenBeneath (openat2), which
+// lets the kernel refuse every symlink on the way.
 package pathguard
 
 import (
@@ -11,12 +12,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // Guard checks paths against a workspace root and its deny list.
 type Guard struct {
 	root string
 	deny []string
+
+	// rootDir is the workspace root opened once, by OpenRoot, and kept until Close.
+	rootMu  sync.Mutex
+	rootDir *os.File
 }
 
 // New returns a Guard for root (an existing directory) and deny paths, which stay forbidden
