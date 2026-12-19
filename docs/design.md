@@ -517,6 +517,38 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   the step's known fixes) and `ParseFinish` checks every rule of R7 (also the 300-character
   notes) and returns an error in words for the nudge.
 
+### As built: `pkg/agent`
+
+`Agent.Run(ctx, Call)` is one call = one fresh conversation. The agent decides nothing about the
+run: it returns a `Result` (outcome, the valid `finish_step`, counters, tokens, model time,
+the record path) and the engine acts on it.
+
+- **Prompt shape:** system = the caller's short role prompt. User = `Step <id>: <title>`, the
+  task text, `Result line of the step before: ...` (if any), `Output:` with the capped output,
+  and `End by calling finish_step with step_id "<id>".` Tools: `read_excerpt` (and `edit` when
+  allowed) if the call names files, always `finish_step`.
+- **Loop:** each answer is one of: a valid `finish_step` (ends the call, any other call of the
+  same answer after it is ignored); tool calls (each is run, its result capped to
+  `limits.output_lines` / `output_bytes` with the cut marker, and sent back as a `tool` message,
+  an error text for a refused call); an invalid `finish_step` (its error text goes back as the
+  tool result); text only. The last two get a user message in the same conversation,
+  `Call finish_step for step <id> now: <problem>`, and count as a nudge. The `limits.nudges + 1`-th
+  miss ends the call: outcome `no_finish_step` (text only) or `invalid_answer`.
+- **Tool rounds:** an answer with tool calls other than `finish_step` is one round. The call
+  that would start round `limits.tool_rounds + 1` ends the call with outcome `limit`, without
+  running that tool and without counting a nudge.
+- **Errors:** a model that cannot be asked (`pkg/model` error) ends the call with outcome
+  `error` and the error is returned; the record is written anyway.
+- **Record** `model/<step>-<n>.json` (n counts the step's calls from 1; written whole at the end
+  of the call, atomically): step, attempt, role, `model` (api, name, digest, chat template as
+  `Describe` reports them), `request` (the tool definitions and sampling options sent with every
+  request), `messages` (the whole conversation, system prompt first, tool calls with their
+  arguments as JSON), `responses` (usage, timings and done reason of each answer), nudges, tool
+  rounds, outcome, the `finish` and total usage. A golden test pins the format.
+- **Events** (`events.jsonl`, all with `role`): `model_call` per request (tool call count, tokens,
+  ms), `nudge` (number, why), `model_result` per call (outcome, decision, nudges, tool rounds,
+  total tokens and model ms, the record file).
+
 ## 7. Safety (R5, R15)
 
 - Commands are split into argv (single and double quotes, no shell; `|;&<>$\`` and newlines

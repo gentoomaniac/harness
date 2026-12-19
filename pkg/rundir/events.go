@@ -24,9 +24,14 @@ const (
 	EventStepEnd    = "step_end"
 	EventRetry      = "retry"
 	EventTriage     = "triage"
-	EventEscalation = "escalation"
-	EventResume     = "resume"
-	EventRunEnd     = "run_end"
+	// EventModelCall is one request to the model and its answer (tokens, time); EventNudge a
+	// reminder to call finish_step; EventModelResult the end of a model call (design.md §6).
+	EventModelCall   = "model_call"
+	EventNudge       = "nudge"
+	EventModelResult = "model_result"
+	EventEscalation  = "escalation"
+	EventResume      = "resume"
+	EventRunEnd      = "run_end"
 	// EventJournalRepaired records that a torn last line of events.jsonl was cut off.
 	EventJournalRepaired = "journal_repaired"
 	// EventJobLaunch is written before a long job is started (design.md §5, launch handshake).

@@ -278,6 +278,24 @@ func (r *Run) OutputPath(stepID string, attempt int, ext string) string {
 	return r.Path("outputs", stepID+"-"+strconv.Itoa(attempt)+ext)
 }
 
+// NextModelPath is the file for the next model call of a step, model/<step>-<n>.json, with n
+// counting the calls of the step from 1. The file is not created.
+func (r *Run) NextModelPath(stepID string) (string, error) {
+	entries, err := os.ReadDir(r.Path("model"))
+	if err != nil {
+		return "", err
+	}
+	last := 0
+	for _, entry := range entries {
+		rest, hasPrefix := strings.CutPrefix(entry.Name(), stepID+"-")
+		number, hasSuffix := strings.CutSuffix(rest, ".json")
+		if n, err := strconv.Atoi(number); hasPrefix && hasSuffix && err == nil {
+			last = max(last, n)
+		}
+	}
+	return r.Path("model", fmt.Sprintf("%s-%d.json", stepID, last+1)), nil
+}
+
 // CheckIn fails unless path is a file directly in the run's subfolder sub (say "outputs"), so
 // that no name taken from a sheet or a model can make the harness write elsewhere. It also
 // looks at the folders themselves: every component from the workspace root down to the

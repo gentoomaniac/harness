@@ -1,0 +1,176 @@
+{
+  "step": "build",
+  "attempt": 1,
+  "role": "triage",
+  "model": {
+    "api": "replay",
+    "name": "replay"
+  },
+  "request": {
+    "tools": [
+      {
+        "name": "read_excerpt",
+        "description": "Read lines of one of the step's files. At most 200 lines are asked for, but the answer is cut to 1000 lines and 1048576 bytes; ask again with a later start to read on.",
+        "parameters": {
+          "properties": {
+            "file": {
+              "description": "path of the file, as the step names it",
+              "type": "string"
+            },
+            "lines": {
+              "description": "how many lines, 1 to 200",
+              "type": "integer"
+            },
+            "start": {
+              "description": "first line, counting from 1",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "file"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "name": "finish_step",
+        "description": "Ends the call. Answer only by calling this. Decision fix needs fix_id, one of clean.",
+        "parameters": {
+          "properties": {
+            "decision": {
+              "description": "done: the step's work is finished; retry: run the step again; fix: apply a known fix; escalate: hand over to a person",
+              "enum": [
+                "done",
+                "retry",
+                "fix",
+                "escalate"
+              ],
+              "type": "string"
+            },
+            "fix_id": {
+              "description": "for decision fix: which known fix to apply",
+              "enum": [
+                "clean"
+              ],
+              "type": "string"
+            },
+            "notes": {
+              "description": "at most 300 characters",
+              "type": "string"
+            },
+            "result_line": {
+              "description": "one line of at most 200 characters saying what you did or found",
+              "type": "string"
+            },
+            "step_id": {
+              "enum": [
+                "build"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "step_id",
+            "decision",
+            "result_line"
+          ],
+          "type": "object"
+        }
+      }
+    ],
+    "options": {
+      "temperature": 0,
+      "seed": 42
+    }
+  },
+  "messages": [
+    {
+      "role": "system",
+      "content": "You judge failed steps."
+    },
+    {
+      "role": "user",
+      "content": "Step build: Build it\nThe command `make` failed.\n\nOutput:\nFAIL: TestX\n\nEnd by calling finish_step with step_id \"build\"."
+    },
+    {
+      "role": "assistant",
+      "content": "let me think"
+    },
+    {
+      "role": "user",
+      "content": "Call finish_step for step build now: you answered with text; answer only by calling finish_step"
+    },
+    {
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "name": "read_excerpt",
+          "arguments": {
+            "file": "a.txt"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "alpha\nbeta\n",
+      "tool_name": "read_excerpt"
+    },
+    {
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "name": "finish_step",
+          "arguments": {
+            "step_id": "build",
+            "decision": "retry",
+            "result_line": "flaky test",
+            "notes": "looks transient"
+          }
+        }
+      ]
+    }
+  ],
+  "responses": [
+    {
+      "usage": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      },
+      "timings": {
+        "total_ns": 0
+      }
+    },
+    {
+      "usage": {
+        "prompt_tokens": 100,
+        "completion_tokens": 10
+      },
+      "timings": {
+        "total_ns": 2000000
+      }
+    },
+    {
+      "usage": {
+        "prompt_tokens": 150,
+        "completion_tokens": 20
+      },
+      "timings": {
+        "total_ns": 3000000
+      }
+    }
+  ],
+  "nudges": 1,
+  "tool_rounds": 1,
+  "outcome": "finished",
+  "finish": {
+    "step_id": "build",
+    "decision": "retry",
+    "result_line": "flaky test",
+    "notes": "looks transient"
+  },
+  "usage": {
+    "prompt_tokens": 250,
+    "completion_tokens": 30
+  }
+}

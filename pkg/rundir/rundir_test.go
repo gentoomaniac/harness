@@ -32,6 +32,24 @@ func TestCreateMakesFoldersAndSuffixesTakenIds(t *testing.T) {
 	}
 }
 
+func TestNextModelPathCountsTheCallsOfOneStep(t *testing.T) {
+	run, err := Create(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"build-1.json", "build-2.json", "build-fix-x-1-7.json", "build-3.log", "other-9.json"} {
+		if err := os.WriteFile(run.Path("model", name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for step, want := range map[string]string{"build": "build-3.json", "build-fix-x-1": "build-fix-x-1-8.json", "new": "new-1.json"} {
+		got, err := run.NextModelPath(step)
+		if err != nil || got != run.Path("model", want) {
+			t.Errorf("NextModelPath(%q) = %q, %v, want %s", step, got, err, want)
+		}
+	}
+}
+
 func TestListLatestAndOpen(t *testing.T) {
 	root := t.TempDir()
 	if ids, err := List(root); err != nil || len(ids) != 0 {
