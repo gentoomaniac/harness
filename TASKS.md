@@ -13,5 +13,5 @@ from the DK2 spec; the inside is in [docs/design.md](docs/design.md).
 | 3 | Model: `model` (Ollama, OpenAI, replay), `tools`, `agent` (nudges, `finish_step`); triage and `edit_from_words` in the engine | R2, R5-R7; AT 4, 6 | open |
 | 4 | Judge and fixes: `judge` kind, file checks, `apply_fixes`, limits, judge `stop`/`call` | R8, R9; AT 3, 7 | open |
 | 5 | MCP client and `harness mcp` server | R16 | open |
-| 6 | `report.md` metrics; DK2 run sheets written from `RUNSHEET.md` and `FIX-1.md` (`examples/dk2/`); `make install` to `~/bin/harness`; a live smoke test **asked of DK2** (gpt-oss:20b on a fake job) | R11; AT 8 prep | open |
-| 7 | AT 8: Imp run end to end, **run by DK2** with the installed binary; we read its run folder and fix findings | AT 8 | waits for task 6 |
+| 6 | `report.md` metrics; user docs `docs/runsheet.md` and `docs/config.md`; generic examples in `examples/` (a fake project modelled on the DK2 failures, used by our own tests); a live smoke test with a fake job | R11; AT 8 prep | open |
+| 7 | AT 8: Imp run end to end. DK2 writes and runs its own sheet and config with `~/bin/harness`; it's a test, run only after asking marco; we read the run folder and fix findings | AT 8 | waits for task 6 |

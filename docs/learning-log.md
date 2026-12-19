@@ -22,6 +22,12 @@ what, why, and (for experiments) what we saw. Claims are *checked* (seen, with h
   regex fields. `vars:` and `--var` stay plain: the author may mean them as regex.
 - **A field the kind ignores is an error**, e.g. an `expect` on an `edit` would never be checked.
 
+## 2026-12-19: projects own their sheets
+
+- **DK2 writes its own run sheets and `harness.toml`** (marco via DK2). This repo ships the
+  binary, user docs and generic examples, nothing DK2-specific. Good for the generic goal: the
+  first real user writes sheets only from our docs, which tests whether the docs are enough.
+
 ## 2026-12-19: who runs what
 
 - **We build, DK2 runs.** marco: this project writes the tooling; the DK2 session runs it on

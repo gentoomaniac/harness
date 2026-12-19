@@ -19,11 +19,11 @@ what that call needs, and each call must end with a structured `finish_step` ans
 
 Nothing project-specific lives in the Go code. A project brings:
 
-| What | Where | Example (DK2, planned in task 6) |
+| What | Where | Documented in (planned) |
 |---|---|---|
-| Steps, commands, expected output | run sheet YAML (R1) | `examples/dk2/imp-run.yaml` |
-| Allowed commands, workspace, model, limits, judge, MCP servers | `harness.toml` (R13) | `examples/dk2/harness.toml` |
-| Fix lists from a judge | `fixes.json` (R9) | `examples/dk2/fix-1.json` |
+| Steps, commands, expected output | run sheet YAML (R1) | `docs/runsheet.md`, `examples/` |
+| Allowed commands, workspace, model, limits, judge, MCP servers | `harness.toml` (R13) | `docs/config.md`, `examples/` |
+| Fix lists from a judge | `fixes.json` (R9) | `docs/runsheet.md` |
 
 If a feature only makes sense for one project, it becomes a field in the run sheet or the
 config, not a code path (for example the packet's `SUMMARY.md` checks are `contains` patterns

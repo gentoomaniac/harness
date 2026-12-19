@@ -7,7 +7,8 @@ The model is called only for small judgement calls, each in a fresh conversation
 with a structured answer. A cloud model or a person judges; the user approves.
 
 Generic by design: a project brings a run sheet (YAML), a `harness.toml` and, from its judge,
-fix lists. The first project is the DK2 creature pipeline (`examples/dk2/`).
+fix lists. The first project to use it is the DK2 creature pipeline, which keeps its run sheets in its
+own workspace.
 
 Status: under construction, see [TASKS.md](TASKS.md).
 
