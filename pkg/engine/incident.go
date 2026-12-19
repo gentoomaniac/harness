@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/gentoomaniac/local-harness/pkg/capout"
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
-	"github.com/gentoomaniac/local-harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/capout"
+	"github.com/gentoomaniac/harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 // writeIncident writes incidents/<n>-<step>.md and returns its path. The file is what a person

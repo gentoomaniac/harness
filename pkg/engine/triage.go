@@ -3,7 +3,7 @@ package engine
 import (
 	"context"
 
-	"github.com/gentoomaniac/local-harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 // Decision is a triage answer (design.md §5, Triage decisions).

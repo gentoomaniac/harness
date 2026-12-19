@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/rundir"
 )
 
 // commitSheet is a sheet with one commit step.

@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/gentoomaniac/local-harness/pkg/execx"
+	"github.com/gentoomaniac/harness/pkg/execx"
 )
 
 // Status is where a run stands.

@@ -7,11 +7,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gentoomaniac/local-harness/pkg/capout"
-	"github.com/gentoomaniac/local-harness/pkg/execx"
-	"github.com/gentoomaniac/local-harness/pkg/expect"
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
-	"github.com/gentoomaniac/local-harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/capout"
+	"github.com/gentoomaniac/harness/pkg/execx"
+	"github.com/gentoomaniac/harness/pkg/expect"
+	"github.com/gentoomaniac/harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 // maxJobOutput is how much of a job's log the engine keeps in memory for `last_line`, `capture`

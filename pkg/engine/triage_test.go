@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/rundir"
 )
 
 // A step that fails on its first run and passes once ./fixed exists.

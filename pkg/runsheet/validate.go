@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gentoomaniac/local-harness/pkg/expect"
+	"github.com/gentoomaniac/harness/pkg/expect"
 )
 
 // stepID and fixID name files in the run folder (logs, exit files), so they are short and

@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gentoomaniac/local-harness/pkg/pathguard"
+	"github.com/gentoomaniac/harness/pkg/pathguard"
 )
 
 // subdirs every run folder has.

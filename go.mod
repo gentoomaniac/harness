@@ -1,4 +1,4 @@
-module github.com/gentoomaniac/local-harness
+module github.com/gentoomaniac/harness
 
 go 1.25.0
 

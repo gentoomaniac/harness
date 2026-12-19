@@ -16,7 +16,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/gentoomaniac/local-harness/pkg/capout"
+	"github.com/gentoomaniac/harness/pkg/capout"
 )
 
 // The `regex:"true"` tags mark the fields that hold regexes; pkg/runsheet reads them to quote

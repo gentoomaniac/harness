@@ -4,6 +4,13 @@ Decisions, experiments and lessons while building the harness, newest first. Eac
 what, why, and (for experiments) what we saw. Claims are *checked* (seen, with how) or
 *expected* (not yet seen).
 
+## 2026-12-19: module path follows the repository
+
+- The module is now `github.com/gentoomaniac/harness`, the name of the repository on both
+  remotes, so `go install github.com/gentoomaniac/harness/cmd/harness@latest` works. Done
+  right after the engine branch merged, so no open branch had to be rebased over a rename of
+  every import.
+
 ## 2026-12-19: core data packages (task 1a)
 
 - **Variables need two passes.** A captured value (`capture`) only exists at run time, but an

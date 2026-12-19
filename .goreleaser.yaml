@@ -53,7 +53,7 @@ changelog:
 nfpms:
 - maintainer: Marco Siebecke <marco@siebecke.se>
   description: harness for small local LLMs
-  homepage: https://github.com/gentoomaniac/local-harness
+  homepage: https://github.com/gentoomaniac/harness
   license: MIT
   formats:
   - deb

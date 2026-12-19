@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gentoomaniac/local-harness/pkg/execx"
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/execx"
+	"github.com/gentoomaniac/harness/pkg/rundir"
 )
 
 // A recorded timeout is provisional: the job ended before the deadline and only its exit file

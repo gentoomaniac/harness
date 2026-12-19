@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/rundir"
 )
 
 const twoSteps = `

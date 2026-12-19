@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gentoomaniac/local-harness/pkg/expect"
+	"github.com/gentoomaniac/harness/pkg/expect"
 )
 
 func TestLoadFullSheet(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/rundir"
 )
 
 // addBigLineScript adds ./bigline.sh to the workspace and the allowlist: it prints one line

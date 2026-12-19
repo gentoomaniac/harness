@@ -10,11 +10,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/gentoomaniac/local-harness/pkg/capout"
-	"github.com/gentoomaniac/local-harness/pkg/execx"
-	"github.com/gentoomaniac/local-harness/pkg/expect"
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
-	"github.com/gentoomaniac/local-harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/capout"
+	"github.com/gentoomaniac/harness/pkg/execx"
+	"github.com/gentoomaniac/harness/pkg/expect"
+	"github.com/gentoomaniac/harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 // checkAllowed splits a command line and applies the policy. The error says why it may not run.

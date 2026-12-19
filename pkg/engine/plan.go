@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/gentoomaniac/local-harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 // PlannedAction is what a step would do, for `--dry-run`.

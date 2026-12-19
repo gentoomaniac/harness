@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
-	"github.com/gentoomaniac/local-harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 func TestCommandStepsRunToDone(t *testing.T) {

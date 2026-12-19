@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gentoomaniac/local-harness/pkg/execx"
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/execx"
+	"github.com/gentoomaniac/harness/pkg/rundir"
 )
 
 // longSheet is a sheet with one long_command step on the fake runner. start is the arguments of

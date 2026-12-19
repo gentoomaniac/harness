@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/gentoomaniac/local-harness/pkg/capout"
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
-	"github.com/gentoomaniac/local-harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/capout"
+	"github.com/gentoomaniac/harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 // Failure types: the reasons a step fails (design.md §9). runsheet.FailureTypes lists them for

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/rundir"
 )
 
 // statusScript makes ./xstatus.sh the status command of longSheet and returns the sheet. The

@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
-	"github.com/gentoomaniac/local-harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 // runEditStep replaces the one occurrence of `old` in the file by `new`, then runs `verify`.

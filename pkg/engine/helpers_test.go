@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gentoomaniac/local-harness/pkg/config"
-	"github.com/gentoomaniac/local-harness/pkg/execx"
-	"github.com/gentoomaniac/local-harness/pkg/rundir"
-	"github.com/gentoomaniac/local-harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/config"
+	"github.com/gentoomaniac/harness/pkg/execx"
+	"github.com/gentoomaniac/harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 // wrapperEnv makes the test binary act as the harness binary's `_job` command.

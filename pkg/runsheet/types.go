@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/gentoomaniac/local-harness/pkg/expect"
+	"github.com/gentoomaniac/harness/pkg/expect"
 )
 
 // Kind says what the harness does in a step.

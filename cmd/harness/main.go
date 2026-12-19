@@ -4,9 +4,9 @@ package main
 import (
 	"github.com/alecthomas/kong"
 
-	gocli "github.com/gentoomaniac/local-harness/pkg/cli"
-	"github.com/gentoomaniac/local-harness/pkg/execx"
-	"github.com/gentoomaniac/local-harness/pkg/logging"
+	gocli "github.com/gentoomaniac/harness/pkg/cli"
+	"github.com/gentoomaniac/harness/pkg/execx"
+	"github.com/gentoomaniac/harness/pkg/logging"
 )
 
 var (
