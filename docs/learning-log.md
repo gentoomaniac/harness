@@ -22,6 +22,28 @@ what, why, and (for experiments) what we saw. Claims are *checked* (seen, with h
   regex fields. `vars:` and `--var` stay plain: the author may mean them as regex.
 - **A field the kind ignores is an error**, e.g. an `expect` on an `edit` would never be checked.
 
+## 2026-12-19: specialised models with LoRA
+
+- **Why** (marco): local models on consumer hardware stay small, so the way to make them better
+  at a job is to specialise them. The harness is well placed for that: it already records every
+  model call with an outcome it checked itself, so it can export **verified** examples only,
+  which is the expensive part of fine-tuning elsewhere.
+- **Fallbacks teach.** When a role falls back to Claude (R21) and the step then passes, that
+  answer is a gold example for the local model: the external model distils into the adapter
+  over time, and the fallback is needed less.
+- **The gate is the point.** Research (design §12) left the serving path for Qwen and gpt-oss
+  adapters in Ollama unconfirmed and gpt-oss training on 16 GB unproven. Rather than bet on one
+  stack, training and serving are config commands, and an adapter is only promoted after a
+  replay of held-out calls shows it beats its base. *Expected:* the first useful target is a
+  triage adapter on qwen2.5:7b.
+- **What the design review caught:** "verified only" alone biases the data towards successes,
+  so a model would never learn to escalate; labels now come from what the outcome proved, with
+  a minimum per class. A 5-point gain on 50-100 calls is noise, so promotion needs a paired
+  comparison with a confidence bound. Teacher answers from external models are opt-in, because
+  provider terms may restrict training on outputs. And replay scores one call in its recorded
+  context, which is not the same as a better multi-step run: the real proof stays the run
+  metrics (R11) after deployment.
+
 ## 2026-12-19: people use it too
 
 - **A chat agent, a web UI and a VS Code extension** (marco), with Claude Code as the

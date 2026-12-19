@@ -1,7 +1,7 @@
 # Design
 
 How the harness is built and why. The requirements are in
-[requirements.md](requirements.md) (R1-R21, acceptance tests §6);
+[requirements.md](requirements.md) (R1-R22, acceptance tests §6);
 this file is the inside. The same in diagrams: [architecture.md](architecture.md). Living
 document: update it in the same commit as the change it describes. Decisions and what we
 learned go into [learning-log.md](learning-log.md).
@@ -51,6 +51,7 @@ on a file, not project code).
 | `pkg/server` *(planned)* | `harness serve`: HTTP API, SSE event streams, token auth, embedded web UI (R18, R19) |
 | `web/` *(planned)* | the web UI source (TypeScript); built into `pkg/server/dist` and embedded (R19) |
 | `vscode/` *(planned)* | the VS Code / VSCodium extension (TypeScript), packaged as a `.vsix` (R20) |
+| `pkg/lora` *(planned)* | dataset export, eval replays, adapter registry (R22) |
 | `cmd/harness` | CLI (R14), Kong |
 
 Dependencies point downwards: `cmd` → `engine`/`mcpserver` → `agent` → `model`/`tools`/`mcpclient`
@@ -577,7 +578,98 @@ flowchart LR
     Agent -- "role router (R21)" --> Local["local model"] & Ext["external model<br/>(Claude API)"]
 ```
 
-## 12. Exit codes
+## 12. Specialised models with LoRA (R22, planned)
+
+The harness owns the data and the quality gate; training, conversion and serving are external
+commands from the config, so a change of trainer or model server is a config change.
+
+```mermaid
+flowchart LR
+    Runs[("run and session<br/>folders")] --> Export["harness lora dataset<br/>verified calls only,<br/>scrubbed, split by run"]
+    Export --> DS[("dataset<br/>train + held-out")]
+    DS --> Train["train command<br/>(e.g. trainer in a<br/>ROCm container)"]
+    Train --> Adapter[("adapter")]
+    Adapter --> Convert["convert / deploy command<br/>(e.g. GGUF LoRA → Ollama,<br/>or llama-server --lora)"]
+    Convert --> Eval{"harness lora eval<br/>base vs adapter<br/>on held-out replays"}
+    Eval -- "beats base,<br/>no regressions" --> Promote["promote:<br/>register a model profile"]
+    Eval -- "else" --> Reject["reject, keep the report"]
+    Promote --> Roles["roles can use it<br/>(R21 fallback chains)"]
+    Roles -. "new runs" .-> Runs
+```
+
+### Pieces
+
+- **`pkg/lora/dataset`:** reads `model/<step>-<n>.json` and session conversations, joins each
+  call with the outcome events that follow it (next attempt's `expect`, `verify`, permission
+  answers, reverts, a person's confirmation of an escalation) and keeps calls whose label the
+  outcome proved (R22: a failed `retry` that was then escalated is relabelled `escalate` and
+  marked `relabelled`). Roles in v1: `triage`, `edit_from_words`, `chat`. The manifest has the
+  count per label; `[lora] min_per_class` (default 30) must be met before training.
+  Near-identical prompts (same step and same capped output) are deduplicated across the split.
+  This needs each `model/*.json` to store the rendered request (system prompt, messages, tools)
+  and the template id (task 3a). Output: chat JSONL
+  (`messages` with `role`, `content`, `tool_calls`, tool results), one file per role, plus a
+  manifest (counts per decision, source runs, hash). Rendering to the model's own chat
+  template is the trainer's job, so the dataset stays model-neutral; the manifest records the
+  template the trainer must use. Scrubbing: the configured secret patterns, API-key-like
+  strings and absolute home paths are replaced. Tool results (file contents, command output)
+  may still hold private data that no pattern catches: the dataset stays in the workspace and
+  is the owner's to review. External-model answers are marked `teacher: <profile>` and only
+  exported with `[lora] allow_teacher = true` (default `false`: check the provider's terms on
+  training with its outputs first); they never go into the held-out set.
+- **Trusted commands:** `[lora] train_command` (argv template with `{dataset}`, `{base}`,
+  `{out}`, `{config}`) and `[lora] deploy_command` (`{adapter}`, `{base}`, `{name}`) come only
+  from `harness.toml`, the owner's file. They are argv lists, not strings: each placeholder is
+  substituted as exactly one argument, no shell, and `{name}` must match
+  `^[a-z0-9][a-z0-9._-]{0,63}$`. They don't go through the run-sheet allowlist (they are
+  trusted like the config itself) but the built-in denies of §7 still apply, and they are logged
+  like any command.
+- **Train:** the pipeline is a built-in run sheet `lora-train` (export → train → convert →
+  eval) that uses an internal step kind `config_command`; user run sheets can't use that kind.
+  Training runs like a `long_command` with its own run folder: detached, resumable, logged.
+- **Deploy:** the deploy command makes the adapter servable and prints the model name it
+  registered (validated with the same pattern). There is no config include: the registry is the
+  source. On load, `pkg/config` adds every **promoted** adapter in
+  `<workspace>/harness/lora/*/manifest.json` as a profile `lora:<name>` (its base profile's
+  endpoint and api, the registered model name), so roles can name it.
+- **Eval (`pkg/lora/eval`):** a single-call, teacher-forced replay: each held-out call's
+  recorded context goes through `pkg/agent` against a profile, and only that call's answer is
+  scored (not a new multi-step run). Scores: decision exact match and a confusion matrix
+  (triage), valid `finish_step` rate, nudges per call, and for `edit_from_words` the `verify`
+  result after applying the edit to a scratch checkout **at the recorded commit**; plus a
+  regression set from other roles.
+  - **Parity:** before scoring, the request is rendered with the serving template and compared
+    with the template id in the dataset manifest; a mismatch stops the eval.
+  - **Noise:** temperature 0, a fixed seed and `[lora] repeats` (default 3) per call, because
+    GPU inference is not fully deterministic; seed and repeats are recorded.
+  - **Promote rule:** at least `[lora] min_heldout` calls (default 100), a **paired** comparison
+    (same calls, base against adapter) with a bootstrap lower bound of the gain above
+    `min_gain`, and no regression-set loss beyond `max_regression`. Otherwise rejected.
+  - **Stale baselines:** the base score is stored with the base model's digest and measured
+    again when the digest changes.
+  Results go into the adapter's manifest and an `eval.md`.
+- **Registry:** `<workspace>/harness/lora/<name>/manifest.json` (base model and digest, dataset
+  hash, trainer command and version, template, metrics, status). `harness lora list` shows
+  them.
+
+### What the research found (2026-12-19)
+
+| Fact | Status |
+|---|---|
+| Unsloth supports AMD gfx1100 (RX 7900 class) on Linux with 4-bit bitsandbytes; image `unsloth/unsloth-rocm` | *checked* in AMD's and Unsloth's docs; not yet run on this card |
+| QLoRA memory on 16 GB: 7-8B comfortable, 14B tight, gpt-oss-20b ~14 GB on NVIDIA and unproven on Radeon | *checked* (gpt-oss figure, Unsloth docs); the rest *expected* |
+| Ollama `ADAPTER` documents safetensors adapters for Llama, Mistral and Gemma; Qwen2.5 and gpt-oss adapters unconfirmed; a GGUF LoRA (llama.cpp `convert_lora_to_gguf.py`) is the safer format | docs *checked*; Qwen/gpt-oss *unknown* |
+| `llama-server --lora` loads several adapters and can change their scale at runtime | *checked* (README) for `--lora`; runtime endpoints *expected* |
+| The host has no ROCm userland, so training needs a container with `/dev/kfd` and `/dev/dri` | *checked* on this machine |
+| A narrow skill (retry/fix/escalate) needs ~200-500 clean examples to show gains, 1-3k is comfortable; label quality beats volume | *expected* |
+
+**First target:** `qwen2.5:7b-instruct` for the `triage` role (small, good at tool calls,
+mainstream in llama.cpp), then 14b; gpt-oss-20b later. **Risks:** the Ollama adapter path for
+Qwen, a chat-template mismatch between training and serving, a quantized base drifting from
+the trained base, a dataset skewed towards one decision, and fast-moving ROCm versions. The eval gate is what protects against all of
+them: an adapter that doesn't measurably help is never promoted.
+
+## 13. Exit codes
 
 `0` done, `1` error (bad sheet, config, internal), `2` step failed with `on_fail: stop`,
 `3` escalated (waits for a person or a verdict).

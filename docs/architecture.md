@@ -336,3 +336,22 @@ sequenceDiagram
     M-->>C: text answer (streamed as deltas)
     C-->>P: SSE: delta ... turn_end
 ```
+
+## 10. Getting better: LoRA adapters from the harness's own data *(planned, R22)*
+
+Every model call is recorded with the outcome the harness checked. That makes the harness its
+own data source: verified calls (and answers from external fallback models, as a teacher)
+become a dataset, an external trainer makes an adapter, and the harness only promotes it when a
+replay of held-out calls shows it beats the base model.
+
+```mermaid
+flowchart LR
+    Runs[("recorded calls<br/>+ checked outcomes")] --> DS["dataset<br/>(verified only)"]
+    DS --> Train["external trainer"] --> Ad["adapter"]
+    Ad --> Eval{"eval gate:<br/>better than base?"}
+    Eval -- yes --> Prof["new model profile"] --> Roles["roles (R21)"]
+    Eval -- no --> Rej["rejected"]
+    Roles -. "more runs, more data" .-> Runs
+```
+
+Details and the research behind the choices: [design.md](design.md) §12.

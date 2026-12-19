@@ -1,6 +1,6 @@
 # Tasks
 
-One task at a time: worker, review, merge. **We build the tooling; projects run it** (marco, 2026-12-19): we never start a project's real jobs ourselves, we ask its session for test runs. Delivery is the binary in `~/bin/harness`. Requirements R1-R21 and acceptance tests (AT 1-14) are
+One task at a time: worker, review, merge. **We build the tooling; projects run it** (marco, 2026-12-19): we never start a project's real jobs ourselves, we ask its session for test runs. Delivery is the binary in `~/bin/harness`. Requirements R1-R22 and acceptance tests (AT 1-16) are
 from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design.md](docs/design.md).
 
 | # | Task | Covers | State |
@@ -10,7 +10,7 @@ from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design
 | 1b | `execx`: argv parsing, allowlist and built-in denies, `harness _job` wrapper, detached start, PID + start-time checks, exit file | R4, R5, R15 | done |
 | 2a | Engine without model: `rundir` (state, events, lock), kinds `command`, `long_command` (fresh rule), `edit`, `commit`; `on_fail`, retries, escalation, resume | R3, R4, R10, R12; AT 1, 2, 5 | open |
 | 2b | CLI: `run`, `status`, `tail`, `resume`, `--dry-run`, `--var`, `--model` | R14 | open |
-| 3a | Model calls: `model` (Ollama, OpenAI-compatible, replay fake), `tools`, `agent` (tool loop, nudges, `finish_step`); triage and `edit_from_words` in the engine | R2, R5-R7; AT 4, 6 | open |
+| 3a | Model calls: `model` (Ollama, OpenAI-compatible, replay fake), `tools`, `agent` (tool loop, nudges, `finish_step`; each `model/*.json` stores the rendered request and template id, for R22); triage and `edit_from_words` in the engine | R2, R5-R7; AT 4, 6 | open |
 | 3b | Model roles: `anthropic` client (Messages API, tools, streaming, caching), role router with fallback chains, `[models]`/`[roles]`/`[external]` config, external-call events and limits, `local_only`, judge as a profile | R21; AT 14 | open |
 | 4 | Judge and fixes: `judge` kind, file checks, `apply_fixes`, limits, judge `stop`/`call` | R8, R9; AT 3, 7 | open |
 | 5 | MCP client and `harness mcp` server | R16 | open |
@@ -21,3 +21,5 @@ from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design
 | 9 | `harness serve` (`pkg/server`): REST, SSE with `Last-Event-ID`, Host/Origin checks, one-time login code → cookie, detached runs | R18; AT 11, 12 | open |
 | 10 | Web UI (`web/`, Preact + Vite, embedded): runs, run detail, chat with diffs and prompts | R19 | open |
 | 11 | VS Code extension (`vscode/`): chat panel (webview with `web/chat`, the extension host talks to the API), native diff editors with hash check, runs tree view, `.vsix`; needs task 10 | R20 | open |
+| 12 | LoRA loop: `harness lora dataset` (verified calls, scrubbing, split by run), train/deploy commands as a built-in run sheet, `harness lora eval` (replay gate), registry and profile registration; a smoke test with a fake trainer. Needs 3b (roles, profiles) and 8a (session store, for chat data) | R22; AT 15, 16 | open |
+| 13 | First real adapter: a `triage` LoRA for `qwen2.5:7b-instruct` once enough verified runs exist. marco sets up the trainer container (we write the steps); the project's session runs the training | R22 | later |

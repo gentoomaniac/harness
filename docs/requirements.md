@@ -1,8 +1,8 @@
 # Requirements
 
 What the harness must do (the "what"); [design.md](design.md) and
-[architecture.md](architecture.md) describe how. Requirement numbers (R1-R21) and acceptance
-tests (AT 1-14) are referenced throughout the docs and the code.
+[architecture.md](architecture.md) describe how. Requirement numbers (R1-R22) and acceptance
+tests (AT 1-16) are referenced throughout the docs and the code.
 
 ## 1. Goal
 
@@ -260,9 +260,46 @@ stronger external model while the routine work stays local:
 - **Visible and bounded:** every external call is an event (role, model, tokens, cost estimate,
   why it was used); per-run and per-session limits on external calls and tokens; a run or a
   session can be forced local only, and then every role, compaction included, uses the first
-  local profile of its chain (the local model if the chain has none). API keys come from the environment, never from
-  `harness.toml` or the logs.
+  local profile of its chain (the local model if the chain has none). API keys come from the
+  environment, never from `harness.toml` or the logs.
 - People can switch a chat session's model at any time (R17, `/model`).
+
+### R22. Specialised models with LoRA (added 2026-12-19)
+Small models on consumer hardware get better at a narrow job when they are fine-tuned on it.
+The harness already records every model call with its checked outcome (R10), so it closes the
+loop: **data → adapter → evaluation → profile**.
+- **Dataset export:** from run and session folders, per role, only calls whose **label** the
+  outcome proved. v1 roles: `triage`, `edit_from_words`, `chat` (`compaction` and `summary`
+  have no reliable outcome signal yet and are left out). Triage labels come from what happened
+  next: a `retry` or `fix` whose next attempt passed, an escalation a person confirmed, and a
+  `retry` that failed and was then escalated is labelled `escalate`. The manifest reports the
+  count per decision, and training needs a minimum per class, so the model also learns when to
+  stop. Secrets are scrubbed; near-identical prompts (retries repeat them) are deduplicated
+  across the split; the split into train and held-out sets is by run or session, never by row.
+- **Teacher answers are opt-in:** answers from an external fallback model (R21) can serve as
+  examples for the local model only with `[lora] allow_teacher = true` (default `false`); check
+  the provider's terms on training with its outputs first. Teacher rows never go into the
+  held-out set.
+- **Training is external:** the harness never installs a trainer. A configured command (for
+  example a trainer in a ROCm container) gets the dataset and writes an adapter. The harness
+  starts it like a `long_command` (detached, resumable, logged).
+- **Evaluation gate:** a held-out replay suite runs the base model and base + adapter with the
+  serving template, at temperature 0 with a fixed seed and N repeats (GPU inference is not fully
+  deterministic), and scores what the harness can check: decision accuracy, valid
+  `finish_step`, nudges needed, `verify` pass rate, plus a regression set of unrelated calls.
+  It is a single-call replay of the recorded context, not a new multi-step run. Promotion needs
+  a minimum held-out size and a **paired** comparison whose lower confidence bound of the gain
+  is above the configured margin, with no regression beyond its limit. The base score is
+  re-measured whenever the base model's digest changes.
+- **Deploy and use:** a configured command makes the adapter servable (for example a GGUF LoRA
+  in Ollama via `ADAPTER`, or `llama-server --lora`); a promoted adapter becomes a model profile
+  (`lora:<name>`), so a role can use it (`triage = ["lora:triage-v1", "local", "claude-strong"]`).
+- **Trusted commands:** the train and deploy commands come only from `harness.toml` (the
+  owner's file), never from run sheets or a model. They run without a shell, as argv templates
+  whose placeholders are substituted as single arguments, and are logged like any command.
+- **Registry:** every adapter has a manifest (base model and its digest, dataset hash and size,
+  trainer command and version, chat template, metrics against the base, status `trained`,
+  `promoted` or `rejected`), so a result can be traced and reproduced.
 
 ## 5. Non-functional
 
@@ -305,9 +342,15 @@ stronger external model while the routine work stays local:
     keeps the full history on disk and shows a compaction notice.
 14. **Fallback:** a role whose local model fails twice moves to the next profile, records a
     `model_fallback` event, and a `done` from any model still counts as escalate.
+15. **Dataset export:** from recorded runs with known outcomes, only verified calls are exported,
+    secrets are scrubbed, and no run appears in both the train and the held-out set.
+16. **Evaluation gate:** with a fake trainer and a replay model, an adapter that scores below the
+    base is rejected and one that beats it by the margin is promoted and registered as a
+    profile.
 
 ## 7. Out of scope
 
-Authoring project code (the cloud author), judging visual results (the judge), training models.
+Authoring project code (the cloud author), judging visual results (the judge), installing or
+writing a model trainer (R22 calls an external one).
 An interactive agent and a UI are in scope since R17-R21 (they were not in the first version
 of these requirements).
