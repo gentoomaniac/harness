@@ -1,0 +1,317 @@
+// Package rundir is the run folder (design.md §9): where a run keeps its state, its event log,
+// its command output and its incidents, and the lock that lets one process drive it.
+package rundir
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/gentoomaniac/local-harness/pkg/pathguard"
+)
+
+// subdirs every run folder has.
+var subdirs = []string{"outputs", "model", "incidents", "judge"}
+
+const (
+	// runsDir is where runs live, below the workspace root.
+	runsDir = "harness/runs"
+	// idLayout makes ids that sort by time.
+	idLayout = "20060102-150405"
+
+	stateFile  = "state.json"
+	eventsFile = "events.jsonl"
+	lockFile   = "lock"
+)
+
+// Run is one run folder. It is a handle: state and events are read and written through it.
+type Run struct {
+	// ID names the folder, e.g. 20261219-103000 (with -2, -3 when taken in the same second).
+	ID string
+	// Dir is the absolute path of the folder.
+	Dir string
+
+	// root is the real path of the workspace root; CheckIn walks down from it.
+	root string
+	lock *os.File
+}
+
+// Create makes a new run folder below workspaceRoot, named after the current time. deny are the
+// workspace's denied paths: the run folder may not lie in one.
+func Create(workspaceRoot string, deny []string) (*Run, error) {
+	return CreateAt(workspaceRoot, deny, time.Now())
+}
+
+// CreateAt is Create with the time the id is made from; a taken id gets a suffix -2, -3, ...
+func CreateAt(workspaceRoot string, deny []string, now time.Time) (*Run, error) {
+	root, runs, err := runsFolder(workspaceRoot, deny, true)
+	if err != nil {
+		return nil, err
+	}
+	base := now.Format(idLayout)
+	for n := 1; ; n++ {
+		id := base
+		if n > 1 {
+			id = base + "-" + strconv.Itoa(n)
+		}
+		// Mkdir does not follow a symlink that already has this name: it fails with ErrExist.
+		err := os.Mkdir(filepath.Join(runs, id), 0o755)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("create run folder: %w", err)
+		}
+		run := &Run{ID: id, Dir: filepath.Join(runs, id), root: root}
+		for _, sub := range subdirs {
+			if err := os.Mkdir(run.Path(sub), 0o755); err != nil {
+				return nil, fmt.Errorf("create run folder: %w", err)
+			}
+		}
+		return run, nil
+	}
+}
+
+// Open returns the existing run with the given id.
+func Open(workspaceRoot string, deny []string, id string) (*Run, error) {
+	if id == "" || id != filepath.Base(id) || id == "." || id == ".." {
+		return nil, fmt.Errorf("invalid run id %q", id)
+	}
+	root, runs, err := runsFolder(workspaceRoot, deny, false)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(runs, id)
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("run %s not found in %s (a symlink is not a run folder)", id, runs)
+	}
+	return &Run{ID: id, Dir: dir, root: root}, nil
+}
+
+// runsFolder returns the real path of the workspace root and of harness/runs below it, made when
+// create is set. harness/ and harness/runs/ must be real directories (no symlinks) that lie
+// inside the root and outside the deny list: the harness writes to this folder, so a link there
+// could send its writes anywhere. All checks run before anything is created, so a refused
+// workspace is left untouched.
+func runsFolder(workspaceRoot string, deny []string, create bool) (root, runs string, err error) {
+	guard, err := pathguard.New(workspaceRoot, deny)
+	if err != nil {
+		return "", "", err
+	}
+	if root, err = filepath.EvalSymlinks(workspaceRoot); err != nil {
+		return "", "", err
+	}
+	runs = filepath.Join(root, filepath.FromSlash(runsDir))
+
+	// The parts that exist must be real directories; once one is missing, the rest is too.
+	var missing []string
+	dir := root
+	for _, part := range strings.Split(runsDir, "/") {
+		dir = filepath.Join(dir, part)
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			missing = append(missing, dir)
+			continue
+		}
+		if err != nil {
+			return "", "", fmt.Errorf("runs folder: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "", "", fmt.Errorf("runs folder: %s must be a real directory, not a symlink or file", dir)
+		}
+	}
+	// The guard resolves a path that does not exist yet through its nearest existing parent.
+	resolved, err := guard.Resolve(runs)
+	if err != nil {
+		return "", "", fmt.Errorf("runs folder: %w", err)
+	}
+	if resolved != runs {
+		return "", "", fmt.Errorf("runs folder: %s resolves to %s", runs, resolved)
+	}
+	if len(missing) > 0 && !create {
+		return "", "", fmt.Errorf("runs folder: %s does not exist", missing[0])
+	}
+	for _, dir := range missing {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return "", "", fmt.Errorf("runs folder: %w", err)
+		}
+	}
+	return root, runs, nil
+}
+
+// List returns the ids of all runs, oldest first. A workspace without runs has none.
+func List(workspaceRoot string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(workspaceRoot, runsDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			ids = append(ids, entry.Name())
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return idLess(ids[i], ids[j]) })
+	return ids, nil
+}
+
+// idLess orders ids by their time, then by their suffix as a number (-10 follows -2).
+func idLess(a, b string) bool {
+	timeA, suffixA := splitID(a)
+	timeB, suffixB := splitID(b)
+	if timeA != timeB {
+		return timeA < timeB
+	}
+	return suffixA < suffixB
+}
+
+// splitID returns the time part of an id and its suffix number (1 when there is none).
+func splitID(id string) (timePart string, suffix int) {
+	timePart = id
+	if len(id) > len(idLayout) {
+		timePart = id[:len(idLayout)]
+		suffix, _ = strconv.Atoi(strings.TrimPrefix(id[len(idLayout):], "-"))
+	}
+	if suffix == 0 {
+		suffix = 1
+	}
+	return timePart, suffix
+}
+
+// Latest returns the newest run, or an error if there is none.
+func Latest(workspaceRoot string, deny []string) (*Run, error) {
+	ids, err := List(workspaceRoot)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("no runs in %s", filepath.Join(workspaceRoot, runsDir))
+	}
+	return Open(workspaceRoot, deny, ids[len(ids)-1])
+}
+
+// Path joins parts to the run folder.
+func (r *Run) Path(parts ...string) string {
+	return filepath.Join(append([]string{r.Dir}, parts...)...)
+}
+
+// OutputPath is the file for the output of one attempt of a step, e.g. outputs/build-2.log.
+// ext includes the dot (".log", ".exit").
+func (r *Run) OutputPath(stepID string, attempt int, ext string) string {
+	return r.Path("outputs", stepID+"-"+strconv.Itoa(attempt)+ext)
+}
+
+// CheckIn fails unless path is a file directly in the run's subfolder sub (say "outputs"), so
+// that no name taken from a sheet or a model can make the harness write elsewhere. It also
+// looks at the folders themselves: every component from the workspace root down to the
+// subfolder must be a real directory, not a symlink, so a link swapped in for the run folder
+// or a subfolder cannot redirect a write either. (A swap between this check and the use is
+// not caught; CreateFile refuses a link at the file itself.)
+func (r *Run) CheckIn(sub, path string) error {
+	if filepath.Dir(path) != r.Path(sub) || filepath.Base(path) == "." || filepath.Base(path) == ".." {
+		return fmt.Errorf("%s is not a file in the run folder's %s/", path, sub)
+	}
+	rel, err := filepath.Rel(r.root, filepath.Dir(path))
+	if err != nil || r.root == "" {
+		return fmt.Errorf("%s is not inside the workspace", path)
+	}
+	dir := r.root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		dir = filepath.Join(dir, part)
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return fmt.Errorf("check %s: %w", dir, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("%s must be a real directory, not a symlink or file", dir)
+		}
+	}
+	return nil
+}
+
+// CreateFile creates the new file of an attempt for writing. It fails if the file exists
+// already, also as a symlink, so the harness never writes through a link or into a leftover
+// file. Call CheckIn first.
+func CreateFile(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
+}
+
+// NewIncidentPath returns the path for the next incident file, incidents/<n>-<step>.md, with n
+// counting the incidents of this run from 1. The file is not created.
+func (r *Run) NewIncidentPath(stepID string) (string, error) {
+	entries, err := os.ReadDir(r.Path("incidents"))
+	if err != nil {
+		return "", err
+	}
+	return r.Path("incidents", fmt.Sprintf("%02d-%s.md", len(entries)+1, stepID)), nil
+}
+
+// Lock takes the exclusive lock of the run without waiting, and keeps it until Unlock or the end
+// of the process. A second locker, in this or another process, gets an error that says so.
+func (r *Run) Lock() error {
+	if r.lock != nil {
+		return nil
+	}
+	file, err := os.OpenFile(r.Path(lockFile), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return fmt.Errorf("open lock: %w", err)
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		file.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("run %s is locked by another harness process", r.ID)
+		}
+		return fmt.Errorf("lock run %s: %w", r.ID, err)
+	}
+	r.lock = file
+	return nil
+}
+
+// Unlock releases the lock; it does nothing if the run is not locked.
+func (r *Run) Unlock() {
+	if r.lock != nil {
+		r.lock.Close() // closing the descriptor drops the flock
+		r.lock = nil
+	}
+}
+
+// WriteFileAtomically writes through a temp file in the same folder, fsyncs it and renames it,
+// so a reader sees the old or the new content, also after a crash. The state and the incident
+// files are written this way.
+func WriteFileAtomically(path string, content []byte) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	if _, err := temp.Write(content); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(temp.Name(), path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}

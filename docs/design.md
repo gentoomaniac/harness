@@ -411,6 +411,27 @@ rebuilds `report.md` (steps, nudges, triage calls, escalations per failure type,
 time against job time, unattended yes/no, and a compact "summary block" in Markdown meant for
 pasting into a project's research notes).
 
+Details fixed in `pkg/rundir`:
+- Run id = `YYYYMMDD-HHMMSS`, with `-2`, `-3` when taken in the same second. `Create` makes
+  `outputs/`, `model/`, `incidents/` and `judge/`; `List` sorts by length, then name (so `-10`
+  follows `-2`); `Latest` is the last of it.
+- `state.json` is written through a temp file in the same folder, fsynced, renamed, and the
+  folder fsynced. Fields: `run_id`, `sheet_path`, `sheet_hash` (SHA-256 of the sheet file),
+  `status` (`running`, `waiting_job`, `escalated`, `stopped`, `done`, `failed`), `step` (index)
+  and `step_id`, `counters` (by step id: `attempts`, `retries`, `triage_calls`), `captured`,
+  `job` (the `execx.Job` fields plus `step_id`, `attempt`, `log_path`, `exit_path`,
+  `baseline_id`; only while a job is running), `parent`, `followup`, `judge_round`,
+  `started_at`, `ended_at`, `version` (harness build).
+- `events.jsonl`: one flat JSON object per line, fsynced after each append, with `time`
+  (RFC 3339, UTC), `type`, `step` and `attempt` where they apply, and the event's own fields.
+  Types: `run_start`, `step_start`, `command`, `command_end`, `job_start`, `job_status`,
+  `job_end`, `expect`, `step_end`, `retry`, `triage`, `escalation`, `resume`, `run_end`; the
+  fields each carries are listed in section 5 (Events).
+- The lock is `flock(LOCK_EX|LOCK_NB)` on `<run>/lock`, held until `Unlock` or the end of the
+  process; the error for a second locker is `run <id> is locked by another harness process`.
+- Output files of one attempt: `outputs/<step>-<attempt>.log` (and `.exit` for jobs).
+  Incidents: `incidents/<nn>-<step>.md`, `nn` counting the run's incidents.
+
 Failure types in the report are the escalation reasons the harness knows (`expect_failed`,
 `stale_or_not_fresh`, `no_finish_step`, `invalid_answer`, `timeout`, `killed` (job ended
 without an exit file), `limit`, `check_failed`, `refused`, `capture_failed`, `edit_failed`,

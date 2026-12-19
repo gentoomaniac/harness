@@ -1,0 +1,129 @@
+package rundir
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"syscall"
+	"time"
+)
+
+// Event types written to events.jsonl; design.md §9 says what each carries.
+const (
+	EventRunStart   = "run_start"
+	EventStepStart  = "step_start"
+	EventCommand    = "command"
+	EventCommandEnd = "command_end"
+	EventJobStart   = "job_start"
+	EventJobStatus  = "job_status"
+	EventJobEnd     = "job_end"
+	EventExpect     = "expect"
+	EventStepEnd    = "step_end"
+	EventRetry      = "retry"
+	EventTriage     = "triage"
+	EventEscalation = "escalation"
+	EventResume     = "resume"
+	EventRunEnd     = "run_end"
+	// EventJournalRepaired records that a torn last line of events.jsonl was cut off.
+	EventJournalRepaired = "journal_repaired"
+	// EventJobLaunch is written before a long job is started (design.md §5, launch handshake).
+	EventJobLaunch = "job_launch"
+	// EventJobAbandoned records that a resume dropped a job whose launch was not finished.
+	EventJobAbandoned = "job_abandoned"
+)
+
+// Event is one line of events.jsonl: a flat JSON object with the common keys time, type, step
+// and attempt, and the event's own Fields next to them.
+type Event struct {
+	Time    time.Time
+	Type    string
+	Step    string
+	Attempt int
+	Fields  map[string]any
+}
+
+// MarshalJSON flattens Fields into the object. The common keys win over a field of the same name.
+func (e Event) MarshalJSON() ([]byte, error) {
+	flat := make(map[string]any, len(e.Fields)+4)
+	for key, value := range e.Fields {
+		flat[key] = value
+	}
+	flat["time"] = e.Time.UTC().Format(time.RFC3339Nano)
+	flat["type"] = e.Type
+	if e.Step != "" {
+		flat["step"] = e.Step
+	}
+	if e.Attempt != 0 {
+		flat["attempt"] = e.Attempt
+	}
+	return json.Marshal(flat)
+}
+
+// AppendEvent appends the event as one line and fsyncs, so the log survives a crash up to the
+// last event.
+func (r *Run) AppendEvent(event Event) error {
+	line, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(r.Path(eventsFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return fmt.Errorf("open events: %w", err)
+	}
+	defer file.Close()
+	if _, err := file.Write(append(line, '\n')); err != nil {
+		return fmt.Errorf("write event: %w", err)
+	}
+	return file.Sync()
+}
+
+// RepairEvents cuts a torn last line off events.jsonl: a crash in the middle of an append
+// leaves a line without its newline, and the next append would glue its event to it. It returns
+// the number of bytes dropped. Call it under the run lock before the first append.
+func (r *Run) RepairEvents() (dropped int, err error) {
+	file, err := os.OpenFile(r.Path(eventsFile), os.O_RDWR|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	content, err := io.ReadAll(file)
+	if err != nil {
+		return 0, err
+	}
+	keep := bytes.LastIndexByte(content, '\n') + 1
+	if keep == len(content) {
+		return 0, nil
+	}
+	if err := file.Truncate(int64(keep)); err != nil {
+		return 0, err
+	}
+	return len(content) - keep, nil
+}
+
+// ReadEvents returns the events of the run as generic objects, oldest first; tests and
+// `harness report` use it. A last line without its newline is a torn write and is skipped.
+func (r *Run) ReadEvents() ([]map[string]any, error) {
+	content, err := os.ReadFile(r.Path(eventsFile))
+	if err != nil {
+		return nil, err
+	}
+	content = content[:bytes.LastIndexByte(content, '\n')+1]
+	var events []map[string]any
+	for line := range bytes.SplitSeq(content, []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var event map[string]any
+		if err := json.Unmarshal(line, &event); err != nil {
+			return nil, fmt.Errorf("events of run %s: %w", r.ID, err)
+		}
+		events = append(events, event)
+	}
+	return events, nil
+}
