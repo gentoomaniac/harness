@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // writeConfig writes harness.toml with the given body into a fresh temp dir that also holds a
@@ -57,6 +58,7 @@ endpoint = "http://example.test:8080"
 api = "openai"
 name = "other-model"
 context = 8192
+max_response_bytes = 1048576
 
 [limits]
 nudges = 0
@@ -65,6 +67,9 @@ tool_rounds = 5
 judge_rounds = 4
 output_lines = 20
 output_bytes = 2048
+tool_calls_per_response = 4
+tool_calls = 10
+model_call_timeout = "90s"
 
 [judge]
 mode = "call"
@@ -96,10 +101,13 @@ url = "http://127.0.0.1:9000/mcp"
 		t.Fatalf("Load() = %v", err)
 	}
 
-	if cfg.Model != (Model{Endpoint: "http://example.test:8080", API: APIOpenAI, Name: "other-model", Context: 8192}) {
+	if cfg.Model != (Model{Endpoint: "http://example.test:8080", API: APIOpenAI, Name: "other-model", Context: 8192, MaxResponseBytes: 1 << 20}) {
 		t.Errorf("model = %+v", cfg.Model)
 	}
-	if cfg.Limits != (Limits{Nudges: 0, Triage: 2, ToolRounds: 5, JudgeRounds: 4, OutputLines: 20, OutputBytes: 2048}) {
+	if cfg.Limits != (Limits{
+		Nudges: 0, Triage: 2, ToolRounds: 5, JudgeRounds: 4, OutputLines: 20, OutputBytes: 2048,
+		ToolCallsPerResponse: 4, ToolCalls: 10, ModelCallTimeout: Duration(90 * time.Second),
+	}) {
 		t.Errorf("limits = %+v", cfg.Limits)
 	}
 	if cfg.Judge != (Judge{Mode: JudgeModeCall, Command: "judge --packet {packet}"}) {
@@ -176,6 +184,11 @@ func TestLoadErrors(t *testing.T) {
 		{"bad context", workspace + "[model]\ncontext = 0\n", []string{"model.context"}},
 		{"negative nudges", workspace + "[limits]\nnudges = -1\n", []string{"limits.nudges: must not be negative"}},
 		{"output lines below the minimum", workspace + "[limits]\noutput_lines = 4\n", []string{"limits.output_lines: must be at least 5"}},
+		{"zero tool calls", workspace + "[limits]\ntool_calls = 0\n", []string{"limits.tool_calls: must be greater than 0"}},
+		{"zero tool calls per response", workspace + "[limits]\ntool_calls_per_response = 0\n", []string{"limits.tool_calls_per_response: must be greater than 0"}},
+		{"zero model call timeout", workspace + "[limits]\nmodel_call_timeout = \"0s\"\n", []string{"limits.model_call_timeout: must be greater than 0"}},
+		{"a timeout that is no duration", workspace + "[limits]\nmodel_call_timeout = \"soon\"\n", []string{"model_call_timeout"}},
+		{"zero response limit", workspace + "[model]\nmax_response_bytes = 0\n", []string{"model.max_response_bytes: must be greater than 0"}},
 		{"output bytes below the minimum", workspace + "[limits]\noutput_bytes = 511\n", []string{"limits.output_bytes: must be at least 512"}},
 		{"zero output lines", workspace + "[limits]\noutput_lines = 0\n", []string{"limits.output_lines: must be at least 5"}},
 		{"unknown judge mode", workspace + "[judge]\nmode = \"ask\"\n", []string{`judge.mode: "ask"`}},

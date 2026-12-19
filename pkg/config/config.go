@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -64,6 +65,9 @@ type Model struct {
 	// server allows.
 	Temperature float64 `toml:"temperature"`
 	Seed        int     `toml:"seed"`
+	// MaxResponseBytes is the most the harness reads from one answer of the server; a larger
+	// answer is an error.
+	MaxResponseBytes int `toml:"max_response_bytes"`
 }
 
 // Limits are the counters of design.md §5.
@@ -74,7 +78,28 @@ type Limits struct {
 	JudgeRounds int `toml:"judge_rounds"`
 	OutputLines int `toml:"output_lines"`
 	OutputBytes int `toml:"output_bytes"`
+	// ToolCallsPerResponse and ToolCalls bound the tool calls of one model answer and of one
+	// whole model call; ModelCallTimeout bounds the time of a model call.
+	ToolCallsPerResponse int      `toml:"tool_calls_per_response"`
+	ToolCalls            int      `toml:"tool_calls"`
+	ModelCallTimeout     Duration `toml:"model_call_timeout"`
 }
+
+// Duration is a time span written as a string in the file: "90s", "5m".
+type Duration time.Duration
+
+// UnmarshalText parses the string form of a Duration.
+func (d *Duration) UnmarshalText(text []byte) error {
+	parsed, err := time.ParseDuration(string(text))
+	if err != nil {
+		return err
+	}
+	*d = Duration(parsed)
+	return nil
+}
+
+// Std is the duration as a time.Duration.
+func (d Duration) Std() time.Duration { return time.Duration(d) }
 
 // Judge says what happens when a run escalates.
 type Judge struct {
@@ -142,10 +167,11 @@ func (w Workspace) WorkDir() string { return filepath.Join(w.Root, w.CWD) }
 // defaults are the values of design.md; keys in the file overwrite them.
 func defaults() Config {
 	return Config{
-		Model: Model{Endpoint: "http://127.0.0.1:11434", API: APIOllama, Name: "gpt-oss:20b", Context: 32768},
+		Model: Model{Endpoint: "http://127.0.0.1:11434", API: APIOllama, Name: "gpt-oss:20b", Context: 32768, MaxResponseBytes: 8 << 20},
 		Limits: Limits{
 			Nudges: 2, Triage: 1, ToolRounds: 12, JudgeRounds: 3,
 			OutputLines: 40, OutputBytes: 4096,
+			ToolCallsPerResponse: 8, ToolCalls: 24, ModelCallTimeout: Duration(5 * time.Minute),
 		},
 		Judge: Judge{Mode: JudgeModeStop},
 		Git:   Git{Author: "harness <harness@localhost>", DefaultAuthor: true},
@@ -221,6 +247,9 @@ func (c *Config) validateSimple() []error {
 	if c.Model.Context <= 0 {
 		bad("model.context: must be greater than 0")
 	}
+	if c.Model.MaxResponseBytes <= 0 {
+		bad("model.max_response_bytes: must be greater than 0")
+	}
 
 	l := c.Limits
 	limits := []struct {
@@ -234,6 +263,8 @@ func (c *Config) validateSimple() []error {
 		{"judge_rounds", l.JudgeRounds, 0},
 		{"output_lines", l.OutputLines, minOutputLines},
 		{"output_bytes", l.OutputBytes, minOutputBytes},
+		{"tool_calls_per_response", l.ToolCallsPerResponse, 1},
+		{"tool_calls", l.ToolCalls, 1},
 	}
 	for _, limit := range limits {
 		switch {
@@ -244,6 +275,10 @@ func (c *Config) validateSimple() []error {
 		case limit.value < limit.minimum && limit.minimum > 1:
 			bad("limits.%s: must be at least %d, or a model sees too little to work with", limit.name, limit.minimum)
 		}
+	}
+
+	if l.ModelCallTimeout <= 0 {
+		bad("limits.model_call_timeout: must be greater than 0")
 	}
 
 	switch c.Judge.Mode {

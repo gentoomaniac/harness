@@ -67,6 +67,7 @@ first model call, with a message that names the endpoint.
 | `model.name` | `gpt-oss:20b` | model name; `--model` replaces it for one run |
 | `model.context` | `32768` | context window in tokens, sent as `num_ctx` (Ollama only) |
 | `model.temperature` | `0` | sampling temperature |
+| `model.max_response_bytes` | `8388608` | the most the harness reads from one answer of the server; a larger answer is an error. Greater than 0 |
 | `model.seed` | `0` | sampling seed; with temperature 0 it makes calls as repeatable as the server allows |
 
 ## `[limits]`
@@ -81,6 +82,9 @@ Counters that bound what a run may spend; reaching one escalates instead of loop
 | `limits.judge_rounds` | 3 | judge rounds per run |
 | `limits.output_lines` | 40 | lines of command output shown to a model or in an incident; at least 5 |
 | `limits.output_bytes` | 4096 | bytes of the same; at least 512 |
+| `limits.tool_calls_per_response` | 8 | tool calls one answer of the model may hold; the ones beyond are not run. Greater than 0 |
+| `limits.tool_calls` | 24 | tool calls in one model call, all rounds together; greater than 0 |
+| `limits.model_call_timeout` | `5m` | time one model call may take in all, as `90s` or `5m`; an `edit_from_words` step's own `timeout` replaces it. Greater than 0 |
 
 ## `[judge]`
 
