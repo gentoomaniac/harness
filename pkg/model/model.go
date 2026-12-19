@@ -151,6 +151,8 @@ func New(profile Profile) (Client, error) {
 	switch profile.API {
 	case APIOllama:
 		return newOllama(profile), nil
+	case APIOpenAI:
+		return newOpenAI(profile), nil
 	case APIReplay:
 		return newReplayFile(profile.Endpoint), nil
 	}

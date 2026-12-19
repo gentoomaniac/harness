@@ -493,6 +493,9 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   tool results go back as `role:"tool"` with `tool_name`. `Describe` asks `/api/tags` for the
   model's digest and `/api/show` for its chat template, once, after the first answer (the
   template and digest go into `model/*.json` for R22; the chat API itself reports neither).
+- **OpenAI-compatible:** `POST /v1/chat/completions`; tool call arguments travel as a JSON
+  string and are parsed back into the internal raw JSON; tool results carry `tool_call_id`.
+  There is no context-size option, so `model.context` is not sent. `Describe` knows only the name.
 - **Replay:** `api = "replay"` with `model.endpoint` naming a JSON file
   `{"responses": [{"message": {...}}, ...]}` (path relative to the config file) answers each
   request with the next recorded response and fails with `ErrReplayExhausted` when they run out.
