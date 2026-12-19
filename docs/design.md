@@ -172,7 +172,29 @@ for each step from state.current:
   and stdout/stderr to `outputs/<step>.log`. The wrapper runs the command (no shell), and when
   it ends writes the exit code to the exit file (temp file + rename). So the exit code survives
   a harness that died meanwhile. The wrapper's PID and start time (from `/proc/<pid>/stat`, to
-  rule out PID reuse) go into `state.json` at once.
+  rule out PID reuse) go into `state.json` at once (`execx.Job` is that plain record).
+  - The wrapper is `harness _job --exit-file <path> -- <argv...>`, a hidden command. It runs
+    the job as leader of its own process group and forwards SIGTERM, SIGINT and SIGHUP to that
+    **group**; if the job is still there 10 s after the first signal, the group gets SIGKILL.
+    When the job ends, what is left of its group is killed (same `WNOWAIT` rule as for
+    commands), then the exit file is written: `128+signal` for a signalled job, `127` for one
+    that could not start. Stopping a job: signal the wrapper.
+  - `LogPath` and `ExitPath` must be absolute, and **`ExitPath` must not exist**: the engine
+    uses a fresh path per attempt (`<step>-<attempt>.exit`), so an old file can never pass for
+    the result of this job.
+    Two attempts could only share one not-yet-existing path if they ran at the same time, and
+    they cannot: one harness process holds the run lock while it starts jobs.
+  - **Failed start:** everything that can fail (the boot ID) is read before the wrapper starts.
+    If reading the start time fails afterwards, the wrapper gets SIGTERM, so it stops the job's
+    own process group, and is waited for (at most its kill grace plus 5 s, then SIGKILL).
+  - **PID reuse:** `Alive` is true only if `kill(pid, 0)` succeeds, the process is not a
+    zombie (`Z`), the kernel boot ID (`/proc/sys/kernel/random/boot_id`, stored in the `Job`)
+    is the same, and field 22 of `/proc/<pid>/stat` (start time in clock ticks since boot)
+    equals the recorded one. The stat line is parsed after its last `)`, because the command
+    name in field 2 may contain spaces and parentheses.
+  - `Job.Wait()` works only in the process that started the job; after a resume the job is
+    polled with `Alive` and the exit file read with `ReadExit` (missing = still running or
+    killed, garbage = error).
 - **Waiting** is event-based: `Wait()` on the wrapper while this harness process started it;
   after a resume, a liveness check (`kill(pid, 0)` plus the start time) every few seconds. The
   `status` command runs every `poll` interval and once after the job ends. The model is never

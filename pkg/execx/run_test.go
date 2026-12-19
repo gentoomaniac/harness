@@ -248,15 +248,8 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk ful
 
 // processGone reports whether pid is gone or only a zombie waiting to be reaped.
 func processGone(pid int) bool {
-	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return true
-	}
-	return strings.HasPrefix(procStateField(string(stat)), "Z")
-}
-
-func procStateField(stat string) string {
-	return strings.TrimSpace(stat[strings.LastIndex(stat, ")")+1:])
+	state, _, err := readProcStat(pid)
+	return err != nil || state == "Z"
 }
 
 func waitUntil(t *testing.T, what string, condition func() bool) {

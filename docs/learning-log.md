@@ -107,3 +107,10 @@ across a crash.
   hold the output pipe, so `Wait` is bounded by `WaitDelay`.
 - **A log that fails must not kill the command.** Writing to a closed log would break the pipe
   and the child would die of SIGPIPE; `Run` keeps going and reports the log error afterwards.
+- **Jobs: why start time, why a test wrapper.** A PID alone says nothing after a reboot or a
+  long wait; the start time in `/proc/<pid>/stat` field 22 is the cheap, standard tie-breaker. The
+  tests use their own binary as the `_job` wrapper (`TestMain` switches on an env var), so no
+  build step is needed. **Surprise:** a SIGTERM sent right after `StartJob` can arrive before the
+  Go runtime of the wrapper has installed its handler and kills the wrapper without an exit
+  file. The test waits for the job's first output; the engine treats a missing exit file after
+  the job ended as "killed" (design.md §5), so this is covered there.
