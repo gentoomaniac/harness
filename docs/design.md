@@ -110,6 +110,31 @@ Details fixed in `pkg/expect` and `pkg/capout`:
   UTF-8) boundary, behind a one-line marker `[cut N lines, M bytes at the start; the full output
   is in the run folder]`. The marker is not counted against the limits.
 
+Details fixed in `pkg/runsheet`:
+- One flat `Step` type serves all kinds; `fixes.json` is `{"steps": [...], "commit_message": ""}`
+  with `edit` / `edit_from_words` steps in the same shape. Unknown fields are errors in both.
+- `on_fail: retry` needs `retries > 0`. `capture` is allowed on `command` and `long_command`.
+  `known_fixes` entries are `command` or `edit` steps and need no `id`. Step ids may use
+  letters, digits, `_` and `-` only, because they name files.
+- Load collects all problems (each names the step and the field) instead of stopping at the
+  first. Unknown YAML fields are reported with a line number.
+- `done` and `status_id` match the status output's last line; `fail` and `capture` match per
+  line (`(?m)`). `status_id` and each `capture` regex need exactly one group.
+- Variables: the engine calls `Step.Resolve(sheet.Vars, captured)` when it reaches a step.
+  Resolve returns a copy with `${..}` replaced and the regexes compiled (`Step.Regexes()`). At
+  load time the same check runs with a placeholder for captured values, so an unknown variable,
+  or one captured only by a *later* step, is a load error. `$$` is a literal `$` (so a literal
+  `${` is written `$${`); any other `$` (a regex anchor) is left alone.
+- **Quoting:** values from `vars:` and `--var` are inserted as written everywhere, because the
+  sheet author wrote them and may mean them as regex. **Captured** values come from program
+  output, so in regex fields (`done`, `fail`, `status_id`, `capture`, and every `expect` regex
+  including `verify`, `packet` and `checks`) they are inserted with `regexp.QuoteMeta`; in
+  `command`, `file`, `old`, `new`, `message` and the like they stay plain.
+- A field set on a kind that does not use it (`command` on an `edit`, `status` on a `command`)
+  is a load error, also in `known_fixes` and `fixes.json` steps.
+- `Fixes.Resolve` resolves all steps of a fix list up front, so a bad pattern is found before
+  the first edit is applied.
+
 **Strings:** `${var}` is replaced from `vars`, `--var k=v` and values captured by earlier steps
 (`capture: {name: 'regex with one group'}` on any command step). A missing variable is a load
 error, never an empty string.

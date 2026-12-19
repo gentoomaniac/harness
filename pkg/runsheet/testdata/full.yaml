@@ -1,0 +1,99 @@
+# A run sheet that uses every step kind and every field; the loader test reads it.
+name: widget-build
+vars:
+  product: widget
+  count: 3
+report:
+  failure_names:
+    expect_failed: F3
+    stale_or_not_fresh: F1
+steps:
+  - id: tests
+    title: Unit tests
+    kind: command
+    command: make check
+    expect:
+      exit_code: 0
+      last_line: '^OK$'
+      not_contains: ['^\S+ +FAIL']
+    capture:
+      commit: '^built (\w+)$'
+    on_fail: retry
+    retries: 2
+    timeout: 90s
+    model_tools: [docs.search]
+    known_fixes:
+      format:
+        - kind: command
+          command: make fmt
+        - kind: edit
+          file: Makefile
+          old: 'check: '
+          new: 'check: fmt '
+
+  - id: tree-clean
+    kind: command
+    command: git status --short
+    expect: {output_empty: true}
+
+  - id: full-run
+    title: Full run of ${product}
+    kind: long_command
+    command: scripts/build ${product} all --count ${count}
+    status: scripts/build ${product} status
+    status_id: '^STATUS run=(\S+)'
+    fresh: true
+    done: '^STATUS run=\S+ mode=full ${count}/${count} ok; next: done$'
+    fail: ['^STATUS run=\S+ STALE', '^\S+ +FAIL']
+    expect:
+      last_line: '^OK run=\S+ stages=${count}/${count}$'
+    capture:
+      run_id: '^OK run=(\S+)'
+    poll: 5m
+    settle: 30s
+    timeout: 3h
+    on_fail: escalate
+
+  - id: fix-docs
+    kind: edit
+    file: docs/${product}.md
+    old: 'status: draft'
+    new: 'status: ready'
+    verify:
+      command: grep -c ready docs/${product}.md
+      expect: {last_line: '^1$'}
+
+  - id: fix-by-words
+    kind: edit_from_words
+    instruction: Rename the flag in the usage text to --fast, as in the README.
+    files: [src/usage.txt]
+    anchor: 'Usage:'
+    verify:
+      command: grep -- --fast src/usage.txt
+      expect: {contains: '--fast'}
+
+  - id: save
+    kind: commit
+    files: ['docs/${product}.md', src/usage.txt]
+    message: Update ${product} docs for run ${run_id}
+
+  - id: judge-1
+    kind: judge
+    packet:
+      command: scripts/build ${product} packet --round 1
+      expect: {last_line: '^OK .* missing=\[\]$'}
+    checks:
+      - path: out/SUMMARY.md
+        contains: ['make check: PASS', 'validate: PASS']
+        not_contains: 'FAIL'
+    round: 1
+
+  - id: apply
+    kind: apply_fixes
+    fixes: out/fixes.json
+    commit_message: Apply judge fixes for ${product}
+    then: examples/followup.yaml
+
+  - id: summary
+    kind: report
+    summary: true
