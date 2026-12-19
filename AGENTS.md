@@ -1,0 +1,21 @@
+# Rules for agents on this repo
+
+Global rules (`~/.claude/CLAUDE.md`, `~/git/claude/docs/`) apply; these are the project's own.
+
+- **Generic core.** No project-specific names, commands or paths in Go code. Project behaviour
+  is data: run sheets, `harness.toml`, `fixes.json`. DK2 material lives in `examples/dk2/`.
+- **Document everything.** This is also a learning and research project. Every change updates
+  `docs/design.md` (how) and, for decisions, experiments or surprises, `docs/learning-log.md`
+  (why and what we learned), in the same commit. Exported Go identifiers get doc comments.
+- **Checks:** `make check` must print `OK`. Tests use temp dirs (`t.TempDir()`), fake commands
+  and the replay model; never the real Ollama or the DK2 workspace.
+- **Scratch and test runs** outside `go test` go under `~/.cache/local-harness-work/<task>/`,
+  not `/tmp` (tmpfs).
+- **Never:** install software (give marco the steps), push, write to the DK2 game folder or its
+  saves, start Blender runs in `~/.cache/dk2-work/imp2/`, restart or reconfigure the
+  `local-llm` container (shared GPU).
+- **Live model tests** (real Ollama at `127.0.0.1:11434`) only when the task says so, short and
+  one at a time.
+- **Commits:** atomic, imperative subject, body says why. Work on branches; the coordinator
+  merges to `main` (fast-forward) after review. Nobody pushes.
+- **Workers and reviewers** never start helper agents of their own.
