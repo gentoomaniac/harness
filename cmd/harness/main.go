@@ -57,7 +57,7 @@ type runCmd struct {
 	Sheet  string   `arg:"" help:"Run sheet (YAML)." type:"path"`
 	Config string   `help:"Config file; default: harness.toml in the current directory, next to the sheet, or in --workspace." type:"path"`
 	Var    []string `help:"Set a run sheet variable, name=value; repeatable." placeholder:"NAME=VALUE"`
-	Model  string   `help:"Model name for this run, replacing [model] name. Stored now, used once model steps exist."`
+	Model  string   `help:"Model name for this run, replacing [model] name."`
 	DryRun bool     `help:"Print what the sheet would do and run nothing; no run folder is made."`
 	Detach bool     `help:"Run in the background: print the run id and return at once; output goes to <run>/harness.log."`
 	RunID  string   `name:"run-id" hidden:"" help:"Internal: the run folder a --detach parent made."`

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gentoomaniac/harness/pkg/capout"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 )
 
@@ -45,7 +46,7 @@ func describeEvent(event map[string]any) string {
 		if event["timed_out"] == true {
 			line += ", timed out"
 		}
-		if last := text(event, "last_line"); last != "" {
+		if last := rawText(event, "last_line"); last != "" {
 			line += fmt.Sprintf(", last line %q", last)
 		}
 		return line
@@ -62,7 +63,7 @@ func describeEvent(event map[string]any) string {
 		if event["unreliable"] == true {
 			return "  job status unreliable"
 		}
-		return fmt.Sprintf("  job status %s: %q", text(event, "verdict"), text(event, "last_line"))
+		return fmt.Sprintf("  job status %s: %q", text(event, "verdict"), rawText(event, "last_line"))
 	case rundir.EventJobEnd:
 		if reason := text(event, "reason"); reason != "" {
 			return "  job ended: " + reason
@@ -75,6 +76,26 @@ func describeEvent(event map[string]any) string {
 		return "failed: " + text(event, "reason")
 	case rundir.EventRetry:
 		return fmt.Sprintf("  retry %d of %d: %s", number(event, "retry"), number(event, "retries"), text(event, "why"))
+	case rundir.EventTriage:
+		line := "  triage: " + text(event, "decision")
+		if fix := text(event, "fix_id"); fix != "" {
+			line += " " + fix
+		}
+		if notes := rawText(event, "notes"); notes != "" {
+			line += fmt.Sprintf(" (%s)", capout.Escape(strings.ReplaceAll(notes, "\n", "; "), ""))
+		}
+		return line
+	case rundir.EventModelCall:
+		return fmt.Sprintf("  model call %d (%s): %d tool calls, %d tokens in, %d out, %d ms", number(event, "n"), text(event, "role"),
+			number(event, "tool_calls"), number(event, "tokens_in"), number(event, "tokens_out"), number(event, "model_ms"))
+	case rundir.EventNudge:
+		return fmt.Sprintf("  nudge %d of %d: %s", number(event, "nudge"), number(event, "of"), text(event, "why"))
+	case rundir.EventModelResult:
+		line := fmt.Sprintf("  model result (%s): %s", text(event, "role"), text(event, "outcome"))
+		if decision := text(event, "decision"); decision != "" {
+			line += ", decision " + decision
+		}
+		return line + fmt.Sprintf(", %d nudges, %d tool rounds", number(event, "nudges"), number(event, "tool_rounds"))
 	case rundir.EventEscalation:
 		return fmt.Sprintf("escalated: %s, incident %s", text(event, "reason"), text(event, "incident"))
 	case rundir.EventResume:
@@ -98,12 +119,19 @@ func genericEvent(kind string, event map[string]any) string {
 	}
 	line := kind
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
-		line += fmt.Sprintf(" %s=%v", key, fields[key])
+		line += fmt.Sprintf(" %s=%s", key, capout.Escape(fmt.Sprint(fields[key]), ""))
 	}
 	return line
 }
 
+// text returns a string field of an event. Events carry command output and model answers, so
+// control characters are escaped: nothing in a run's events may act on the terminal.
 func text(event map[string]any, key string) string {
+	return capout.Escape(rawText(event, key), "")
+}
+
+// rawText is text without the escaping, for callers that quote or escape the value themselves.
+func rawText(event map[string]any, key string) string {
 	value, _ := event[key].(string)
 	return value
 }
@@ -117,7 +145,7 @@ func texts(event map[string]any, key string) []string {
 	values, _ := event[key].([]any)
 	var out []string
 	for _, value := range values {
-		out = append(out, fmt.Sprint(value))
+		out = append(out, capout.Escape(fmt.Sprint(value), ""))
 	}
 	return out
 }

@@ -44,6 +44,13 @@ func TestFormatEvent(t *testing.T) {
 		{"expect failed", map[string]any{"type": "expect", "step": "build", "passed": false, "failures": []any{"a", "b"}}, "[build]   expect failed: a; b"},
 		{"step failed", map[string]any{"type": "step_end", "step": "build", "ok": false, "reason": "timeout"}, "[build] failed: timeout"},
 		{"job status", map[string]any{"type": "job_status", "step": "run", "verdict": "pending", "last_line": "STATUS 3/11"}, `[run]   job status pending: "STATUS 3/11"`},
+		{"triage fix", map[string]any{"type": "triage", "step": "build", "decision": "fix", "fix_id": "clean", "notes": "stale\nobjects"}, "[build]   triage: fix clean (stale; objects)"},
+		{"model call", map[string]any{"type": "model_call", "step": "build", "role": "triage", "n": 1.0, "tool_calls": 1.0, "tokens_in": 120.0, "tokens_out": 9.0, "model_ms": 850.0}, "[build]   model call 1 (triage): 1 tool calls, 120 tokens in, 9 out, 850 ms"},
+		{"nudge", map[string]any{"type": "nudge", "step": "build", "nudge": 1.0, "of": 2.0, "why": "you answered with text"}, "[build]   nudge 1 of 2: you answered with text"},
+		{"model result", map[string]any{"type": "model_result", "step": "build", "role": "triage", "outcome": "finished", "decision": "retry", "nudges": 1.0, "tool_rounds": 0.0}, "[build]   model result (triage): finished, decision retry, 1 nudges, 0 tool rounds"},
+		{"escape sequences in a model note", map[string]any{"type": "triage", "step": "build", "decision": "retry", "notes": "x\x1b[2Jy"}, `[build]   triage: retry (x\u001b[2Jy)`},
+		{"escape sequences in a command's last line", map[string]any{"type": "job_status", "step": "run", "verdict": "pending", "last_line": "a\rb\u202ec"}, `[run]   job status pending: "a\rb\u202ec"`},
+		{"escape sequences in the fields of an unknown event", map[string]any{"type": "odd", "x": "a\x1bb"}, `odd x=a\u001bb`},
 		{"run end", map[string]any{"type": "run_end", "status": "stopped", "reason": "expect_failed"}, "run ended: stopped (expect_failed)"},
 		{"unknown type lists fields", map[string]any{"type": "journal_repaired", "dropped_bytes": 12.0}, "journal_repaired dropped_bytes=12"},
 	}

@@ -1,0 +1,22 @@
+# Run from this folder: `harness run sheet.yaml`. Runs are kept in ./harness/runs/.
+#
+# The model here is a replay: answers.json holds the model's answers in order, so the example
+# runs without a model server. For a real model use the default [model] (Ollama on this machine)
+# or set api, endpoint and name:
+#
+#   [model]
+#   api = "ollama"
+#   endpoint = "http://127.0.0.1:11434"
+#   name = "qwen2.5:7b-instruct"
+[workspace]
+root = "."
+
+[model]
+api = "replay"
+endpoint = "answers.json"
+name = "replay"
+
+[commands]
+allow = [
+  ["cat", "*"],
+]

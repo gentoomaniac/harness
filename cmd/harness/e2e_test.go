@@ -51,8 +51,16 @@ run)
 esac
 `
 
+// e2eConfig has no triage and a model endpoint where nothing listens, so a test can never reach
+// a real model server by mistake.
 const e2eConfig = `[workspace]
 root = "."
+
+[model]
+endpoint = "http://127.0.0.1:1"
+
+[limits]
+triage = 0
 
 [commands]
 allow = [["echo", "*"], ["false"], ["./job.sh", "*"]]
@@ -311,6 +319,41 @@ steps:
 	if len(entries) > 0 {
 		t.Errorf("run folders left: %v", entries)
 	}
+}
+
+// A model that is not there does not stop the run at its start: the first model call fails
+// with a message that names the server, and the step escalates.
+func TestAModelThatIsNotReachableFailsAtTheFirstCallWithAClearMessage(t *testing.T) {
+	p := newProject(t)
+	p.write("sheet.yaml", `name: model
+steps:
+  - id: greet
+    kind: command
+    command: echo hello
+  - id: ask
+    kind: edit_from_words
+    instruction: change the greeting
+    files: [greeting.txt]
+    verify: {command: echo goodbye, expect: {contains: goodbye}}
+    on_fail: escalate
+`, 0o644)
+	plan, _, code := p.harness("run", "sheet.yaml", "--dry-run")
+	if code != 0 {
+		t.Fatalf("dry run exit %d\n%s", code, plan)
+	}
+	wantContains(t, "plan", plan, "model: gpt-oss:20b via ollama at http://127.0.0.1:1", "edit_from_words steps: ask", "the model edits greeting.txt")
+
+	stdout, _, code := p.harness("run", "sheet.yaml", "--model", "other:7b")
+	if code != 3 {
+		t.Fatalf("exit %d\n%s", code, stdout)
+	}
+	wantContains(t, "stdout", stdout, "[greet] ok", "[ask] failed: edit_failed", "result: escalated")
+	incidents, _ := filepath.Glob(filepath.Join(p.dir, "harness", "runs", "*", "incidents", "*-ask.md"))
+	if len(incidents) != 1 {
+		t.Fatalf("incidents = %v", incidents)
+	}
+	incident, _ := os.ReadFile(incidents[0])
+	wantContains(t, "incident", string(incident), "the model call failed", "model server not reachable", "http://127.0.0.1:1")
 }
 
 func TestWorkspaceFlagReplacesTheConfigRoot(t *testing.T) {

@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/engine"
 	"github.com/gentoomaniac/harness/pkg/expect"
+	"github.com/gentoomaniac/harness/pkg/model"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
@@ -21,6 +23,7 @@ func (e Env) dryRun(opts engine.Options) (int, error) {
 		return 0, err
 	}
 	fmt.Fprintf(e.Stdout, "plan for %q: %d steps, workspace %s\n", opts.Sheet.Name, len(plan), opts.Config.Workspace.WorkDir())
+	fmt.Fprintln(e.Stdout, describeModel(opts.Config, plan))
 	warnings := Warnings(opts.Config, opts.Sheet)
 	exit := 0
 	for i, action := range plan {
@@ -49,6 +52,25 @@ func (e Env) dryRun(opts engine.Options) (int, error) {
 		fmt.Fprintln(e.Stdout, "warning: "+warning)
 	}
 	return exit, nil
+}
+
+// describeModel says which model the run would use and what for. A dry run does not connect to
+// it.
+func describeModel(cfg *config.Config, plan []engine.PlannedAction) string {
+	var editSteps []string
+	for _, action := range plan {
+		if action.Kind == runsheet.KindEditFromWords {
+			editSteps = append(editSteps, action.StepID)
+		}
+	}
+	line := fmt.Sprintf("model: %s via %s at %s (context %d)", cfg.Model.Name, cfg.Model.API, model.RedactEndpoint(cfg.Model.Endpoint), cfg.Model.Context)
+	if cfg.Limits.Triage > 0 {
+		line += fmt.Sprintf("\n       triage after a failed step, at most %d per step", cfg.Limits.Triage)
+	}
+	if len(editSteps) > 0 {
+		line += "\n       edit_from_words steps: " + strings.Join(editSteps, ", ")
+	}
+	return line
 }
 
 // describeLimits is the step's timeout, retries and what happens when it fails.

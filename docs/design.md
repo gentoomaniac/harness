@@ -269,8 +269,10 @@ for each step from state.current:
 - **API:** `New(Options)` rejects a sheet with a kind that is not implemented yet (`kind X is
   not supported yet`). `Run(ctx)` starts a new run folder, `Resume(ctx)` continues one,
   `Plan()` lists what a sheet would do (`--dry-run`). The `Outcome` is `done` (exit 0),
-  `stopped` (2) or `escalated` (3); anything else is a Go error (exit 1). `Options.Triage` is a
-  `Triager` (nil = no model); `Clock` and `AliveInterval` can be replaced in tests.
+  `stopped` (2) or `escalated` (3); anything else is a Go error (exit 1). `Options.Model` is the
+  model client (nil = no model; see "As built: the engine's model calls" in §6), `Options.Triage`
+  a `Triager` that replaces the model-backed one; `Clock` and `AliveInterval` can be replaced
+  in tests.
 - **Where things run:** commands in `workspace.root/workspace.cwd`; `edit` and `commit` paths
   are taken relative to the same directory (`pathguard.ResolveFrom`), so a path in a sheet
   means what it means to the commands. `expect` file checks use that directory as base.
@@ -751,13 +753,17 @@ tests call it directly and the end-to-end tests run the built binary
   read runs use it as the workspace. `-v` turns on zerolog debug output on stderr (console
   format; `--log-json` for JSON).
 - **`run`**: loads config and sheet (`--var k=v` overrides the sheet's vars), applies `--model`
-  to `model.name` (stored in the config the run hashes; no model step uses it before task 3a),
-  prints warnings on stderr, makes the run folder, builds the engine and runs it. A start that
-  fails in `engine.New` (for example a sheet with a kind the engine cannot run yet:
-  `kind edit_from_words is not supported yet`) removes the empty run folder again.
+  to `model.name` (stored in the config the run hashes), makes the model client from `[model]`
+  (`model.New`; it connects to nothing, so a down server shows at the first model call, not at
+  the start), prints warnings on stderr, makes the run folder, builds the engine and runs it. A
+  start that fails in `engine.New` (for example a sheet with a kind the engine cannot run yet:
+  `kind report is not supported yet`) removes the empty run folder again. `resume` makes the
+  client the same way. The event printer words `triage`, `model_call`, `nudge` and
+  `model_result`.
 - **`--dry-run`** calls `engine.Plan` (variables expanded, captured values shown as `${name}`)
   and prints per step the commands, `expect`, `timeout`/`retries`/`on_fail` (and `poll`/`settle`),
-  then the warnings. It creates no run folder and exits 1 if the allowlist would refuse a command
+  then the warnings. A `model:` line names the configured model, API and endpoint, whether
+  triage is on and which steps are `edit_from_words`; a dry run does not connect to it. It creates no run folder and exits 1 if the allowlist would refuse a command
   of the sheet. Warning: a `commit` step while the config has no `[git] author`
   (`config.Git.DefaultAuthor`), because commits then use `harness <harness@localhost>`.
 - **Live output:** `drive` prints `run <id>` and `folder <path>`, then an event printer follows

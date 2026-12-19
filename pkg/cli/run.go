@@ -11,6 +11,7 @@ import (
 
 	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/engine"
+	"github.com/gentoomaniac/harness/pkg/model"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
@@ -71,7 +72,11 @@ func (e Env) Run(ctx context.Context, args RunArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	opts := engine.Options{Config: cfg, Sheet: sheet, SheetPath: sheetPath, Vars: vars, Version: e.Version}
+	client, err := modelClient(cfg)
+	if err != nil {
+		return 0, err
+	}
+	opts := engine.Options{Config: cfg, Sheet: sheet, SheetPath: sheetPath, Vars: vars, Version: e.Version, Model: client}
 
 	if args.DryRun {
 		return e.dryRun(opts)
@@ -97,6 +102,15 @@ func (e Env) Run(ctx context.Context, args RunArgs) (int, error) {
 		return e.detach(run, configPath, args)
 	}
 	return e.drive(ctx, run, false, eng.Run)
+}
+
+// modelClient makes the client of the config's [model]. It does not connect: a run whose model
+// is down fails at its first model call, with the error of that call.
+func modelClient(cfg *config.Config) (model.Client, error) {
+	return model.New(model.Profile{
+		API: cfg.Model.API, Endpoint: cfg.Model.Endpoint, Name: cfg.Model.Name, Context: cfg.Model.Context,
+		MaxResponseBytes: cfg.Model.MaxResponseBytes,
+	})
 }
 
 // openOrCreateRun makes a new run folder, or opens the one a detaching parent made (id).

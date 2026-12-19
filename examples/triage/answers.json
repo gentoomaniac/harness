@@ -1,0 +1,12 @@
+{
+  "responses": [
+    {"message": {"role": "assistant", "tool_calls": [{"name": "finish_step", "arguments": {
+      "step_id": "check", "decision": "fix", "fix_id": "make-ok",
+      "result_line": "state.txt says broken", "notes": "the known fix sets it to ok"}}]}},
+    {"message": {"role": "assistant", "tool_calls": [{"name": "read_excerpt", "arguments": {"file": "page.txt"}}]}},
+    {"message": {"role": "assistant", "tool_calls": [{"name": "edit", "arguments": {
+      "file": "page.txt", "old": "Title: draft", "new": "Title: final"}}]}},
+    {"message": {"role": "assistant", "tool_calls": [{"name": "finish_step", "arguments": {
+      "step_id": "retitle", "decision": "done", "result_line": "title changed"}}]}}
+  ]
+}

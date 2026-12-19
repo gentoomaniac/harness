@@ -1,0 +1,30 @@
+name: triage
+steps:
+  # This step fails (state.txt says "broken"). The harness asks the model what to do; the
+  # model picks the known fix, the harness applies it and runs the step again. Only the
+  # step's own `expect` decides that it passed.
+  - id: check
+    title: Check the state
+    kind: command
+    command: cat state.txt
+    expect: {last_line: '^ok$'}
+    on_fail: escalate
+    retries: 1
+    known_fixes:
+      make-ok:
+        - kind: edit
+          file: state.txt
+          old: broken
+          new: ok
+
+  # The model makes an edit that is described in words. It may read and edit only `files`;
+  # `verify` decides whether the edit is good.
+  - id: retitle
+    title: Retitle the page
+    kind: edit_from_words
+    instruction: Change the title from "draft" to "final".
+    anchor: 'Title:'
+    files: [page.txt]
+    verify:
+      command: cat page.txt
+      expect: {contains: '^Title: final$'}
