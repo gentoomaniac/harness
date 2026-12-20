@@ -1012,7 +1012,8 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     refused; the owner decides what a caller may start, because a workspace holds files that a
     coordinator or a fix list wrote), and be a regular file of at most 1 MB inside the
     workspace, outside its deny list and outside the harness folder and the static part of
-    `judge.verdict_dir`, with no symlink on the way (`pathguard`, the engine's own guard); at
+    `judge.verdict_dir` (both sides compared with symlinks resolved, so a link to a folder excludes
+    that folder), with no symlink on the way (`pathguard`, the engine's own guard); at
     most 32 variables, each a name the sheet declares in its own `vars:` (a caller only overrides a
     default its author wrote) with a value of at most 256 characters of `[A-Za-z0-9._/:=,+@-]`
     and no leading `-`. They go to the child as `--caller-var`, not `--var`: a `--var` is the

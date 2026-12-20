@@ -315,3 +315,18 @@ func TestInvalidInputsAreRefused(t *testing.T) {
 		t.Errorf("refused calls left %d run folders", len(ids))
 	}
 }
+
+// A verdict folder that is a link to another folder of the workspace excludes the sheets of the
+// folder it points to, not only those named through the link.
+func TestSheetInTheTargetOfASymlinkedVerdictFolderIsRefused(t *testing.T) {
+	w := newWorkspace(t)
+	w.write("harness.toml", "[workspace]\nroot = \".\"\n[judge]\nverdict_dir = \"verdicts/{run}\"\n[mcp]\nsheets = [\"real/*.yaml\"]\n")
+	w.write("real/judge.yaml", helloSheet)
+	if err := os.Symlink(filepath.Join(w.root, "real"), filepath.Join(w.root, "verdicts")); err != nil {
+		t.Fatal(err)
+	}
+	_, errText := call(t, w.connect(), "run", map[string]any{"sheet": "real/judge.yaml"})
+	if !strings.Contains(errText, "where the harness and judges write") {
+		t.Errorf("error = %q", errText)
+	}
+}

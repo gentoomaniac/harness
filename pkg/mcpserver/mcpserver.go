@@ -146,12 +146,21 @@ func checkSheet(cfg *config.Config, sheet string) (string, error) {
 	if !slices.ContainsFunc(cfg.MCP.Sheets, func(pattern string) bool { ok, _ := path.Match(pattern, filepath.ToSlash(rel)); return ok }) {
 		return "", fmt.Errorf("sheet %q is not in [mcp] sheets of harness.toml; the owner adds it there", sheet)
 	}
-	full := filepath.Join(root, rel)
+	full, err := guard.ResolveFrom(cfg.Workspace.WorkDir(), sheet)
+	if err != nil {
+		return "", err
+	}
+	// Both sides are compared with their symlinks resolved: a verdict folder that is a link
+	// to another folder of the workspace must exclude the sheets of the folder it points to.
 	for _, folder := range []string{rundir.HarnessFolder(root), verdictFolder(cfg)} {
 		if folder == "" {
 			continue
 		}
-		if inside, err := filepath.Rel(folder, full); err == nil && filepath.IsLocal(inside) {
+		real, err := guard.Resolve(folder)
+		if err != nil {
+			continue // outside the workspace or denied: no sheet is there
+		}
+		if inside, err := filepath.Rel(real, full); err == nil && filepath.IsLocal(inside) {
 			return "", fmt.Errorf("sheet %q lies in %s, where the harness and judges write; it cannot be started over MCP", sheet, folder)
 		}
 	}
