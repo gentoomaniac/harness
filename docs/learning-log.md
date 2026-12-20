@@ -693,3 +693,11 @@ file is the mistake of round 2 again.
   defined by what the journal can show: no `resume` event. It also marks a resume after a
   plain crash as attended, which is the honest reading (a person or script had to step in), at
   the price of calling a run that merely survived a power cut not unattended.
+- **A replay is a sequence, and triage asks after every failure.** The first draft of the
+  fake project ran its one-failure sheets with the project's replay model and they consumed
+  the answers meant for the sheet that triages: the model's "fix check" came in for a failed
+  `build` step and was nudged and refused. Scenario sheets that are not about the model now run
+  with `limits.triage = 0`; only `sheet.yaml` and `early-stop.yaml` use a replay. Also: a
+  model that answers "(Continue output in the next reply.)" three times does not end the run
+  with `no_finish_step`; triage turns it into "escalate" and the step's own `expect_failed`
+  stays the reason, which is the better record (the check failed, whatever the model said).

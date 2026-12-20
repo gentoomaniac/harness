@@ -1,0 +1,20 @@
+# F1: the job dies and never writes a status, so the folder still says "STATUS done earlier-run".
+# A harness that trusted the status would report success. This one waits for a status id that is
+# new since the start, sees the job end without it, and escalates (stale_or_not_fresh).
+# Run it with: harness run stale-status.yaml --config no-triage.toml
+name: stale-status
+report:
+  failure_names: {stale_or_not_fresh: F1}
+steps:
+  - id: build
+    title: Run the job
+    kind: long_command
+    command: ./project.sh run-crash
+    status: ./project.sh status
+    status_id: '^STATUS \w+ (\S+)$'
+    fresh: true
+    done: '^STATUS done '
+    poll: 500ms
+    settle: 1s
+    timeout: 1m
+    on_fail: escalate

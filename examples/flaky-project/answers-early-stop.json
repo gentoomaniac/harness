@@ -1,0 +1,7 @@
+{
+  "responses": [
+    {"message": {"role": "assistant", "content": "(Continue output in the next reply.)"}, "usage": {"prompt_tokens": 700, "completion_tokens": 12}},
+    {"message": {"role": "assistant", "content": "(Continue output in the next reply.)"}, "usage": {"prompt_tokens": 740, "completion_tokens": 12}},
+    {"message": {"role": "assistant", "content": "(Continue output in the next reply.)"}, "usage": {"prompt_tokens": 780, "completion_tokens": 12}}
+  ]
+}

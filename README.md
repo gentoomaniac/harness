@@ -20,6 +20,7 @@ Status: under construction, see [TASKS.md](TASKS.md).
 | [docs/runsheet.md](docs/runsheet.md) | every run sheet field and step kind |
 | [docs/config.md](docs/config.md) | every `harness.toml` key |
 | [examples/hello](examples/hello) | a small example that runs as is |
+| [examples/flaky-project](examples/flaky-project) | a fake project that fails the way real ones did (F1-F6), one sheet per scenario |
 | [docs/architecture.md](docs/architecture.md) | the inner workings in diagrams: layers, step flow, long jobs, model calls, safety, MCP |
 | [docs/design.md](docs/design.md) | the exact rules, package by package |
 | [docs/learning-log.md](docs/learning-log.md) | decisions, experiments and lessons (research notes) |

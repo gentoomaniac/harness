@@ -1,0 +1,20 @@
+# Like harness.toml, but the model is never asked what to do after a failure (`triage = 0`), so
+# a failed step ends the run at once. The sheets that show one failure each run with it:
+# `harness run stale-status.yaml --config no-triage.toml`.
+[workspace]
+root = "."
+
+[limits]
+triage = 0
+
+[commands]
+allow = [
+  ["./project.sh", "*"],
+  ["./packet.sh"],
+  ["./judge.sh", "*"],
+  ["cat", "*"],
+]
+
+[judge]
+mode = "call"
+command = "./judge.sh {packet} {verdict_dir}"

@@ -16,7 +16,7 @@ the first model call, with the server's address in the message: the step escalat
 `edit_from_words`, fails with `edit_failed`), and `harness resume` continues after you fixed the
 server. `--dry-run` shows which model a run would use and which steps need it.
 `examples/triage` is a runnable sheet that uses a replay model (recorded answers), so it needs no
-server.
+server; `examples/flaky-project` is a fake project with one sheet per failure of the requirements.
 
 ## Quickstart
 

@@ -1,0 +1,33 @@
+# The judge asks for changes with a fix list; the harness applies it (exact edits, all or none),
+# checks the result, commits it, and asks again. The folder must be a git repository.
+# Run it with: harness run fix-list.yaml --config no-triage.toml
+name: fix-list
+steps:
+  - id: judge-1
+    title: First judge round
+    kind: judge
+    packet:
+      command: ./packet.sh
+      expect: {last_line: '^OK .* missing=\[\]$'}
+    packet_path: out/packet
+    checks:
+      - path: out/summary.txt
+        contains: '^build: PASS$'
+
+  - id: fixes
+    title: Apply the judge's fixes
+    kind: apply_fixes
+    verify:
+      command: cat page.txt
+      expect: {not_contains: draft}
+
+  - id: judge-2
+    title: Second judge round
+    kind: judge
+    packet:
+      command: ./packet.sh
+      expect: {last_line: '^OK .* missing=\[\]$'}
+    packet_path: out/packet
+    checks:
+      - path: out/summary.txt
+        contains: '^build: PASS$'

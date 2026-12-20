@@ -1198,6 +1198,16 @@ User documentation: `docs/usage.md` (quickstart, commands, exit codes, run folde
 `docs/runsheet.md`, `docs/config.md`; `pkg/runsheet` and `pkg/config` have a test that every
 field of their types appears in the doc, and `examples/hello` is run by an end-to-end test.
 
+`examples/flaky-project` is the fake project of the failures F1-F6 (requirements §3): a runner
+script that leaves a stale `STATUS done` behind, a check that says FAIL under 400 lines and a
+claim of "all steps done", a job that dies without a new status, a job that outlives the harness,
+a replay model that stops early or looks in the wrong folder, and a judge with a fix list. Each
+sheet is one scenario and says in its header what the harness does; `cmd/harness/e2e_flaky_test.go`
+runs them with the replay model and asserts both the outcome (escalated, never a false `done`)
+and the numbers in `report.md`. Sheets that must not call the model use `no-triage.toml`
+(`limits.triage = 0`): triage is asked after every failed step, and the replay answers are a
+sequence, so a sheet that is not about triage must not consume them.
+
 `cmd/harness/main.go` only declares the Kong commands and flags; every command is a method of
 `cli.Env` (global `--workspace`, stdout for human output, stderr for warnings and logs), so
 tests call it directly and the end-to-end tests run the built binary

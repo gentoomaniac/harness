@@ -1,0 +1,48 @@
+# The run that goes right: the harness catches three failures and finishes done.
+#  F1/F2  the folder still holds "STATUS done earlier-run" from an old run. `fresh` makes the
+#         harness ignore it until the status shows the id of THIS job.
+#  F3/F4  `check` prints 400 lines and ends in "make check: FAIL". The step passes only when its
+#         own last line says PASS. The model is asked, picks the known fix, the harness retries.
+#  F4/F6  the model writes "(Continue output in the next reply.)" instead of calling
+#         finish_step (the harness nudges it), then looks for the page in the wrong folder (the
+#         tool says what files it may read).
+name: flaky-project
+report:
+  failure_names: {expect_failed: F3}
+steps:
+  - id: build
+    title: Run the job
+    kind: long_command
+    command: ./project.sh run 2
+    status: ./project.sh status
+    status_id: '^STATUS \w+ (\S+)$'
+    fresh: true
+    done: '^STATUS done '
+    fail: ['^STATUS failed ']
+    poll: 1s
+    settle: 1s
+    timeout: 1m
+
+  - id: check
+    title: Check the result
+    kind: command
+    command: ./project.sh check
+    expect: {last_line: '^make check: PASS$'}
+    on_fail: escalate
+    retries: 1
+    known_fixes:
+      repair:
+        - kind: edit
+          file: check.state
+          old: FAIL
+          new: PASS
+
+  - id: retitle
+    title: Retitle the page
+    kind: edit_from_words
+    instruction: Change the title from "draft" to "final".
+    anchor: 'Title:'
+    files: [page.txt]
+    verify:
+      command: cat page.txt
+      expect: {contains: '^Title: final$'}

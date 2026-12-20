@@ -1,0 +1,14 @@
+# F3: the packet says "all steps done" but its last line says "make check: FAIL" (after 400 lines
+# of detail, F4). The step's own `expect` decides, not the wording above it: the run escalates
+# and the incident keeps only a capped part of the output.
+# Run it with: harness run false-done.yaml --config no-triage.toml
+name: false-done
+report:
+  failure_names: {expect_failed: F3}
+steps:
+  - id: check
+    title: Check the result
+    kind: command
+    command: ./project.sh check
+    expect: {last_line: '^make check: PASS$'}
+    on_fail: escalate

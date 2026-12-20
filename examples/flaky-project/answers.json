@@ -1,0 +1,20 @@
+{
+  "responses": [
+    {"message": {"role": "assistant", "tool_calls": [{"name": "finish_step", "arguments": {
+      "step_id": "check", "decision": "fix", "fix_id": "repair",
+      "result_line": "make check: FAIL", "notes": "the known fix repairs it"}}]},
+     "usage": {"prompt_tokens": 900, "completion_tokens": 60}},
+    {"message": {"role": "assistant", "content": "(Continue output in the next reply.)"},
+     "usage": {"prompt_tokens": 700, "completion_tokens": 12}},
+    {"message": {"role": "assistant", "tool_calls": [{"name": "read_excerpt", "arguments": {"file": "docs/page.txt"}}]},
+     "usage": {"prompt_tokens": 760, "completion_tokens": 20}},
+    {"message": {"role": "assistant", "tool_calls": [{"name": "read_excerpt", "arguments": {"file": "page.txt"}}]},
+     "usage": {"prompt_tokens": 800, "completion_tokens": 20}},
+    {"message": {"role": "assistant", "tool_calls": [{"name": "edit", "arguments": {
+      "file": "page.txt", "old": "Title: draft", "new": "Title: final"}}]},
+     "usage": {"prompt_tokens": 840, "completion_tokens": 30}},
+    {"message": {"role": "assistant", "tool_calls": [{"name": "finish_step", "arguments": {
+      "step_id": "retitle", "decision": "done", "result_line": "title changed"}}]},
+     "usage": {"prompt_tokens": 880, "completion_tokens": 25}}
+  ]
+}

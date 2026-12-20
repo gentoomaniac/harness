@@ -1,0 +1,25 @@
+# A fake project that fails the way real ones did (docs/requirements.md section 3, F1-F6).
+# Copy this folder and run it from there: `harness run sheet.yaml`. Each sheet is one scenario;
+# the header of each says which failure it shows and what the harness does about it.
+#
+# The model is a replay: answers.json holds its answers in order, so nothing needs a model
+# server. smoke.toml runs the same project against a real model.
+[workspace]
+root = "."
+
+[model]
+api = "replay"
+endpoint = "answers.json"
+name = "replay"
+
+[commands]
+allow = [
+  ["./project.sh", "*"],
+  ["./packet.sh"],
+  ["./judge.sh", "*"],
+  ["cat", "*"],
+]
+
+[judge]
+mode = "call"
+command = "./judge.sh {packet} {verdict_dir}"

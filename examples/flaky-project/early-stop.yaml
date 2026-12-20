@@ -1,0 +1,12 @@
+# F4: the model answers in prose and ends its turn. Use it with early-stop.toml:
+# `harness run early-stop.yaml --config early-stop.toml`. The harness nudges it twice, then takes
+# its answer as "escalate": the failed check stays failed, it is never taken for a success.
+name: early-stop
+steps:
+  - id: check
+    title: Check the result
+    kind: command
+    command: ./project.sh check
+    expect: {last_line: '^make check: PASS$'}
+    on_fail: escalate
+    retries: 1

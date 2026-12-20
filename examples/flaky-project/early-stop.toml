@@ -1,0 +1,15 @@
+# Like harness.toml, but the model never calls finish_step (F4: it writes "(Continue output in
+# the next reply.)" and stops). Used by early-stop.yaml.
+[workspace]
+root = "."
+
+[model]
+api = "replay"
+endpoint = "answers-early-stop.json"
+name = "replay"
+
+[commands]
+allow = [
+  ["./project.sh", "*"],
+  ["cat", "*"],
+]

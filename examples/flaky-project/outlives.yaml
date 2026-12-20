@@ -1,0 +1,17 @@
+# F5: a job that takes longer than the harness is allowed to run. Interrupt the harness while the
+# job works (Ctrl-C); the job goes on in its own session. `harness resume <run-id>` re-attaches,
+# waits for the job and judges it. Nobody polls with sleep.
+# Run it with: harness run outlives.yaml --config no-triage.toml
+name: outlives
+steps:
+  - id: build
+    title: Run the job
+    kind: long_command
+    command: ./project.sh run 3
+    status: ./project.sh status
+    status_id: '^STATUS \w+ (\S+)$'
+    fresh: true
+    done: '^STATUS done '
+    poll: 500ms
+    settle: 1s
+    timeout: 1m
