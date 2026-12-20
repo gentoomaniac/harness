@@ -40,7 +40,7 @@ type Info struct {
 // Info asks podman about itself. The field that may be empty (pasta) is not the last, since
 // the client trims trailing whitespace.
 func (c Client) Info(ctx context.Context) (Info, error) {
-	text, err := c.call(ctx, "info", "--format", "{{.Version.Version}}\t{{.Host.Security.Rootless}}\t{{.Host.CgroupsVersion}}\t{{.Host.Pasta.Executable}}\t{{.Host.CgroupControllers}}")
+	text, err := c.call(ctx, c.timeout(), "info", "--format", "{{.Version.Version}}\t{{.Host.Security.Rootless}}\t{{.Host.CgroupsVersion}}\t{{.Host.Pasta.Executable}}\t{{.Host.CgroupControllers}}")
 	if err != nil {
 		return Info{}, err
 	}

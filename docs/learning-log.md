@@ -935,3 +935,8 @@ machine, 2026-12-20):
   run folder that the run's own process may still be writing in, and a temporary file listed
   there (state.json is written through one) was renamed before `Open` reached it. A name that
   vanishes is skipped now; a test with a thread that makes and removes a file reproduces it.
+- **A podman call can hang, and then nothing enforces anything.** The lifecycle called podman
+  with the run's context only, so a `start`, `inspect` or `stop` that never returned held off
+  the step's timer (armed after them) and the cleanup. Every call but `wait` has a deadline
+  now, and the step deadline counts from before `start`: a start that hangs after the process
+  was made still ends in a stop at the deadline.

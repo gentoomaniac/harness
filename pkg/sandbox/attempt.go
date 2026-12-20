@@ -165,8 +165,16 @@ func (l Lifecycle) Run(ctx context.Context, spec Spec) (Result, error) {
 		return Result{Attempt: a}, err
 	}
 	releasedAt := time.Now()
-	if err := l.Client.Start(ctx, id); err != nil {
-		return l.startFailed(ctx, a, err)
+	// The step's deadline holds from before the start: a start call that hangs must not hold
+	// enforcement off (the runtime may have started the command meanwhile).
+	startCtx, cancelStart := ctx, context.CancelFunc(func() {})
+	if spec.Timeout > 0 {
+		startCtx, cancelStart = context.WithDeadline(ctx, releasedAt.Add(spec.Timeout))
+	}
+	err = l.Client.Start(startCtx, id)
+	cancelStart()
+	if err != nil {
+		return l.startFailed(ctx, a, err, spec.Timeout)
 	}
 	if err := l.checkpoint(&a, PhaseRunning); err != nil {
 		return Result{Attempt: a}, err
@@ -203,7 +211,7 @@ func (l Lifecycle) createFailed(ctx context.Context, a Attempt, createErr error)
 // the same (a timeout or a cancelled context after the process was made). Only a container
 // confirmed never to have started is discarded; any other is stopped, its outcome saved and then
 // removed, like one that ended, and one that cannot be looked at is kept.
-func (l Lifecycle) startFailed(ctx context.Context, a Attempt, startErr error) (Result, error) {
+func (l Lifecycle) startFailed(ctx context.Context, a Attempt, startErr error, timeout time.Duration) (Result, error) {
 	startErr = fmt.Errorf("%w: start the container: %v", ErrUnavailable, startErr)
 	cleanup, cancel := cleanupContext()
 	defer cancel()
@@ -211,7 +219,7 @@ func (l Lifecycle) startFailed(ctx context.Context, a Attempt, startErr error) (
 	if err == nil && !container.Ran() && (container.Status == "created" || container.Status == "initialized") {
 		return l.discard(a), startErr
 	}
-	return l.finish(ctx, Result{Attempt: a}, startErr, 0)
+	return l.finish(ctx, Result{Attempt: a}, startErr, timeout)
 }
 
 // discard removes a container that never ran and returns the result for it.
@@ -294,6 +302,10 @@ func (l Lifecycle) wait(ctx context.Context, result *Result, spec Spec, released
 // harness asked it to start is the origin: never later than the real start, so never a fresh timeout.
 func (l Lifecycle) timeLeft(ctx context.Context, id string, timeout time.Duration, releasedAt time.Time) time.Duration {
 	origin := releasedAt
+	// The look at podman is cut off at the deadline counted from releasedAt, so it cannot hold
+	// enforcement off.
+	ctx, cancel := context.WithDeadline(ctx, releasedAt.Add(timeout))
+	defer cancel()
 	if started, err := l.Client.Inspect(ctx, id); err == nil && started.Ran() {
 		origin = started.StartedAt
 	}

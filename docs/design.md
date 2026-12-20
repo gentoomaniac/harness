@@ -1961,6 +1961,11 @@ to `off`.
   or `initialized` and never started is discarded; any other is stopped, its outcome saved and
   then removed, one that cannot be inspected is kept. And when the inspect after `start` fails,
   the timeout counts from the time taken just before `podman start`, never from a fresh start.
+  Every podman call but `wait` has a deadline (`Client.CallTimeout`, 60 s; `stop` its grace
+  period plus half of that); one that hangs is an error of its phase and is treated as such (the
+  inspect afterwards, the container kept tracked when its end is not confirmed). The step's
+  deadline is armed before `podman start` too (the call and the inspect after it are cut off at
+  it), so a hung runtime call cannot hold enforcement off.
 - **`Lifecycle.Abandon`** is the resume of a crashed attempt: by the recorded id it stops (if
   running) and removes whatever is there, or finds nothing. A crash in `launching` has no id:
   the container is looked up by its exact name and removed only when its `harness.owner`

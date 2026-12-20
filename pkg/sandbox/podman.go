@@ -79,14 +79,33 @@ var fullID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // Client is the harness's view of podman: the few calls it needs.
 type Client struct {
 	Runner Runner
+	// CallTimeout bounds every podman call but `wait`; zero means DefaultCallTimeout. A call that
+	// hangs is an error of its phase, like any other. `stop` gets its grace period and half of this.
+	CallTimeout time.Duration
+}
+
+// DefaultCallTimeout is how long one podman call may take (create, init, start, inspect, rm).
+const DefaultCallTimeout = time.Minute
+
+// timeout is the limit of a usual call.
+func (c Client) timeout() time.Duration {
+	if c.CallTimeout == 0 {
+		return DefaultCallTimeout
+	}
+	return c.CallTimeout
 }
 
 // NewClient returns a Client that runs the podman of PATH.
 func NewClient() Client { return Client{Runner: ExecRunner{}} }
 
-// call runs podman and returns its trimmed stdout. A non-zero exit is an error carrying podman's
+// call runs podman, for at most limit (0 is no limit), and returns its trimmed stdout. A non-zero exit is an error carrying podman's
 // own message, which wraps ErrNotFound when podman says it does not know the object.
-func (c Client) call(ctx context.Context, args ...string) (string, error) {
+func (c Client) call(ctx context.Context, limit time.Duration, args ...string) (string, error) {
+	if limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
 	out, err := c.Runner.Podman(ctx, args...)
 	if err != nil {
 		return "", err
@@ -103,7 +122,7 @@ func (c Client) call(ctx context.Context, args ...string) (string, error) {
 
 // Create makes a container from args (everything after `podman create`) and returns its full id.
 func (c Client) Create(ctx context.Context, args []string) (string, error) {
-	id, err := c.call(ctx, append([]string{"create"}, args...)...)
+	id, err := c.call(ctx, c.timeout(), append([]string{"create"}, args...)...)
 	if err != nil {
 		return "", err
 	}
@@ -114,19 +133,23 @@ func (c Client) Create(ctx context.Context, args []string) (string, error) {
 }
 
 // Init has the runtime create the container and its cgroup without starting its process.
-func (c Client) Init(ctx context.Context, id string) error { return c.byID(ctx, "init", id) }
+func (c Client) Init(ctx context.Context, id string) error {
+	return c.byID(ctx, c.timeout(), "init", id)
+}
 
 // Start starts a created or initialized container.
-func (c Client) Start(ctx context.Context, id string) error { return c.byID(ctx, "start", id) }
+func (c Client) Start(ctx context.Context, id string) error {
+	return c.byID(ctx, c.timeout(), "start", id)
+}
 
 // Stop stops the container, SIGKILL after grace seconds.
 func (c Client) Stop(ctx context.Context, id string, grace int) error {
-	return c.byID(ctx, "stop", id, "--time", fmt.Sprint(grace))
+	return c.byID(ctx, time.Duration(grace)*time.Second+c.timeout()/2, "stop", id, "--time", fmt.Sprint(grace))
 }
 
 // Remove removes the container by its full id; one that is already gone is fine.
 func (c Client) Remove(ctx context.Context, id string) error {
-	err := c.byID(ctx, "rm", id, "--force", "--time", "0")
+	err := c.byID(ctx, c.timeout(), "rm", id, "--force", "--time", "0")
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
@@ -138,7 +161,7 @@ func (c Client) Wait(ctx context.Context, id string) (int, error) {
 	if !fullID.MatchString(id) {
 		return 0, fmt.Errorf("refusing to wait for %q: not a full container id", id)
 	}
-	text, err := c.call(ctx, "wait", id)
+	text, err := c.call(ctx, 0, "wait", id)
 	if err != nil {
 		return 0, err
 	}
@@ -149,11 +172,11 @@ func (c Client) Wait(ctx context.Context, id string) (int, error) {
 	return code, nil
 }
 
-func (c Client) byID(ctx context.Context, verb, id string, options ...string) error {
+func (c Client) byID(ctx context.Context, limit time.Duration, verb, id string, options ...string) error {
 	if !fullID.MatchString(id) {
 		return fmt.Errorf("refusing to %s %q: not a full container id", verb, id)
 	}
-	_, err := c.call(ctx, append([]string{verb}, append(options, id)...)...)
+	_, err := c.call(ctx, limit, append([]string{verb}, append(options, id)...)...)
 	return err
 }
 
@@ -197,7 +220,7 @@ type inspectJSON struct {
 
 // Inspect describes the container with this id or name; a missing one is ErrNotFound.
 func (c Client) Inspect(ctx context.Context, idOrName string) (Container, error) {
-	text, err := c.call(ctx, "container", "inspect", "--format", "json", idOrName)
+	text, err := c.call(ctx, c.timeout(), "container", "inspect", "--format", "json", idOrName)
 	if err != nil {
 		return Container{}, err
 	}
@@ -218,7 +241,7 @@ func (c Client) Inspect(ctx context.Context, idOrName string) (Container, error)
 
 // ImageID resolves an image reference to its full id; a missing image is ErrNotFound.
 func (c Client) ImageID(ctx context.Context, ref string) (string, error) {
-	id, err := c.call(ctx, "image", "inspect", "--format", "{{.Id}}", ref)
+	id, err := c.call(ctx, c.timeout(), "image", "inspect", "--format", "{{.Id}}", ref)
 	if err != nil {
 		return "", err
 	}
