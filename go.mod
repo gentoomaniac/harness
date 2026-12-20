@@ -1,13 +1,13 @@
 module github.com/gentoomaniac/harness
 
-go 1.25.0
+go 1.26.0
 
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/alecthomas/kong v1.10.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/rs/zerolog v1.34.0
-	golang.org/x/sys v0.41.0
+	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
