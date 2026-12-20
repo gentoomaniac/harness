@@ -58,7 +58,10 @@ func (p Plan) CreateArgs() ([]string, error) {
 	for _, label := range p.ExtraLabels {
 		args = append(args, "--label", label)
 	}
+	// The entrypoint is cleared so Argv runs as given whatever the image declares; the proxy
+	// variables of the host (which may carry credentials) are not copied into the container.
 	args = append(args,
+		"--entrypoint", "", "--http-proxy=false",
 		"--init", "--userns", "keep-id", "--cap-drop", "all", "--security-opt", "no-new-privileges",
 		"--read-only", "--tmpfs", "/run",
 		// exec: build tools run what they build in /tmp; the workspace is executable anyway.

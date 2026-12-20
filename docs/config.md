@@ -90,7 +90,11 @@ are mounted read-only, so a command cannot create a sheet that `harness mcp` wou
 Inside the container the workspace is writable at the same path; `.git` (and a worktree's git
 dir), the config, the sheets, the fix lists, the containerfile and the other protected paths
 are read-only; the workspace's `harness/` folder is hidden; `workspace.deny` paths are hidden;
-`/tmp` is private. Nothing else of the host is there.
+`/tmp` is private. Nothing else of the host is there. The command runs as written, whatever
+ENTRYPOINT the image declares, and the host's proxy variables (`http_proxy` and the like, which
+may hold credentials) are not passed in: a project that needs a proxy sets it in its image or
+its command line. A protected or hidden path that is a symlink, or has one on its way, stops the
+run with `sandbox_unavailable`: podman would follow it.
 
 ## `[model]`
 

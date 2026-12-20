@@ -861,3 +861,8 @@ machine, 2026-12-20):
   mounts it read-only, but a fix list or the model's `edit` runs on the host, where the next
   `harness sandbox build` would build what they wrote. `protectOwnFiles` now names it; a test
   edits it through a fix list.
+- **Two defaults of `podman create` that undo the plan.** The image's ENTRYPOINT is kept, so
+  an image that declares one gets the checked argv as arguments and runs something else (a test
+  with `ENTRYPOINT ["/bin/false"]` failed the step until `--entrypoint ''`). And podman copies
+  the host's `http_proxy`, `https_proxy` and `no_proxy` into the container; a proxy URL may carry
+  a password, and a `network: none` container has no use for it. `--http-proxy=false` always.

@@ -52,6 +52,46 @@ func Require(t *testing.T) (ref, id string) {
 	return image, id
 }
 
+// Derived builds an image on top of the test image with extra Containerfile lines (an
+// ENTRYPOINT, say) and returns its reference and id. It builds with --pull=never.
+func Derived(t *testing.T, lines string) (ref, id string) {
+	t.Helper()
+	base, _ := Require(t)
+	content := []byte("FROM " + base + "\n" + lines + "\n")
+	sum := sha256.Sum256(content)
+	ref = "localhost/harness-test-derived:" + hex.EncodeToString(sum[:])[:12]
+	client := sandbox.NewClient()
+	if id, err := client.ImageID(context.Background(), ref); err == nil {
+		return ref, id
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(cache, "local-harness-work")
+	if err := os.MkdirAll(scratch, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(scratch, "sandboxtest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	file := filepath.Join(dir, "Containerfile")
+	if err := os.WriteFile(file, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "podman", "build", "--pull=never", "-t", ref, "-f", file, dir).CombinedOutput(); err != nil {
+		t.Fatalf("build the derived test image: %v: %s", err, out)
+	}
+	if id, err = client.ImageID(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	return ref, id
+}
+
 func buildImage() (ref, skip string) {
 	podman, err := exec.LookPath("podman")
 	if err != nil {

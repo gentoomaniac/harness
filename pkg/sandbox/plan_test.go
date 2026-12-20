@@ -52,6 +52,9 @@ func TestCreateArgsFlags(t *testing.T) {
 			t.Errorf("%s %s is missing from %v", flag, value, args)
 		}
 	}
+	if !slices.Contains(got["--entrypoint"], "") || !slices.Contains(args, "--http-proxy=false") {
+		t.Errorf("the entrypoint is not cleared or the proxy variables are copied: %v", args)
+	}
 	for _, flag := range []string{"--init", "--read-only"} {
 		if _, found := got[flag]; !found {
 			t.Errorf("%s is missing", flag)

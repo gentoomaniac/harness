@@ -1807,7 +1807,11 @@ sequenceDiagram
 
 - `--init` (podman-init as PID 1: reaps, forwards signals; when the command exits it exits,
   and the kernel ends everything left), `--userns keep-id`, `--cap-drop all`,
-  `--security-opt no-new-privileges`, `--read-only` root with `--tmpfs /run`, `--pull never`.
+  `--security-opt no-new-privileges`, `--read-only` root with `--tmpfs /run`, `--pull never`,
+  `--entrypoint ''` (the argv runs as given, whatever ENTRYPOINT the image declares, instead of
+  being passed to it as arguments) and `--http-proxy=false` (podman otherwise copies the host's
+  `http_proxy` and friends, whose URLs can carry credentials, into the container; a project
+  that needs a proxy sets it in the step's command line or its image).
 - `--memory`, `--pids-limit`, `--cpus` per attempt, from the step or `[sandbox]`, so a step's
   own limits apply and `OOMKilled` is that step's: `resource_limit`. Every requested control
   must be in effect **before the command runs**: `podman init` has the runtime create the
@@ -1939,7 +1943,7 @@ to `off`.
 - **`Plan.CreateArgs`** (`plan.go`) builds the `podman create` argv: `--pull never`, name and
   the labels `harness.owner` and `harness.workspace` (tests add `harness.test=1`), `--init`,
   `--userns keep-id`, `--cap-drop all`, `--security-opt no-new-privileges`, `--read-only`,
-  `--tmpfs /run`, `--tmpfs /tmp:rw,exec,mode=1777,size=<tmp_max>` (`exec` because build tools
+  `--tmpfs /run`, `--entrypoint ''`, `--http-proxy=false`, `--tmpfs /tmp:rw,exec,mode=1777,size=<tmp_max>` (`exec` because build tools
   run what they build there), `--memory` with an equal `--memory-swap` (no swap), `--pids-limit`,
   `--cpus`, `--network`, `HOME`, `XDG_CACHE_HOME` and `TMPDIR` set to `/tmp`, the k8s-file log
   at the attempt's `outputs/<step>-<n>.log` (no `max-size`), the working directory, and, only
