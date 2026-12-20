@@ -99,3 +99,20 @@ func TestFixListCannotEditAnMCPAllowlistedSheet(t *testing.T) {
 		t.Errorf("sheets/other.yaml = %q", got)
 	}
 }
+
+// A fix list may not rewrite the Containerfile either: the next `harness sandbox build` would
+// run what it says on the host's podman.
+func TestFixListCannotEditTheContainerfile(t *testing.T) {
+	ws := fourFilesRepo(t)
+	ws.write("Containerfile", "FROM scratch\n")
+	ws.write("fixes.json", exactFix("Containerfile", "scratch", "evil"))
+	ws.cfg.Sandbox.Containerfile = filepath.Join(ws.root, "Containerfile")
+	engine, _ := ws.engine(applyFixesSheet(""))
+	outcome := mustRun(t, engine)
+	if outcome.Reason != "edit_failed" || !strings.Contains(readFile(t, outcome.Incident), "is protected") {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if got := ws.read("Containerfile"); got != "FROM scratch\n" {
+		t.Errorf("Containerfile = %q", got)
+	}
+}

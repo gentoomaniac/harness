@@ -9,14 +9,15 @@ import (
 
 // protectOwnFiles puts what drives the run off limits to untrusted edits, those of a fix list
 // and of the model's edit tool (design.md §7): the workspace's harness/ folder (runs, verdicts,
-// backups), the loaded config, the loaded run sheet, the sheets that `then` starts, the fix
-// lists the sheet names and every file that matches an [mcp] sheets glob. A fix that could change them would change what the harness does next,
-// with the project's authority. Paths with a .git component are refused by the guard itself.
-// The list is here and nowhere else; protect adds to it when a name becomes known that needed
-// a captured value (the follow-up sheet of an apply_fixes step) or a verdict or fix list file
-// appears.
+// backups), the loaded config, the loaded run sheet, the [sandbox] containerfile (the next image
+// build runs what it says), the sheets that `then` starts, the fix lists the sheet names and
+// every file that matches an [mcp] sheets glob. A fix that could change them would change what
+// the harness does next, with the project's authority. Paths with a .git component are refused
+// by the guard itself. The list is here and nowhere else; protect adds to it when a name becomes
+// known that needed a captured value (the follow-up sheet of an apply_fixes step) or a verdict
+// or fix list file appears.
 func (e *Engine) protectOwnFiles() error {
-	paths := []string{rundir.HarnessFolder(e.opts.Config.Workspace.Root), e.opts.ConfigPath, e.opts.SheetPath}
+	paths := []string{rundir.HarnessFolder(e.opts.Config.Workspace.Root), e.opts.ConfigPath, e.opts.SheetPath, e.opts.Config.Sandbox.Containerfile}
 	for _, step := range e.opts.Sheet.Steps {
 		if step.Kind != runsheet.KindApplyFixes {
 			continue

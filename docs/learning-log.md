@@ -857,3 +857,7 @@ machine, 2026-12-20):
   not to look: the engine finds the repository once at the start, pins `GIT_DIR` and
   `GIT_WORK_TREE` to it for every host process it starts, and `commit` refuses when a repository
   appears that the run did not have.
+- **The Containerfile was documented as protected and was not on the list.** The container
+  mounts it read-only, but a fix list or the model's `edit` runs on the host, where the next
+  `harness sandbox build` would build what they wrote. `protectOwnFiles` now names it; a test
+  edits it through a fix list.
