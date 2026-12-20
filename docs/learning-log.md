@@ -873,3 +873,15 @@ machine, 2026-12-20):
   workspace from one outside it, so a repository cloned from a local path (git hard-links the
   objects) is refused too; `git repack -a -d`, or a fresh `cp -r`, makes it single-linked. The
   walk is capped, because a refused run is better than an unchecked one.
+- **Evidence, deadlines and sizes need the runtime's word, not our timing.** Four races of
+  the first attempt code. A failed `create` was taken for "no container" although a cancelled
+  call can come after the container exists; the record is now kept until the exact name is
+  looked up. A failed inspect after the end still checkpointed `ended` and removed the
+  container, which destroyed the only record of the exit code; now the container stays. The
+  timeout was a timer started after the saves and calls that follow `podman start`, and its
+  verdict depended on whether the timer or `podman wait` won a `select`; now the deadline is
+  `StartedAt` plus the timeout and the verdict compares `FinishedAt` (a test fake that
+  hard-coded a start time in UTC showed it: the "now" of the machine was before it). And a log
+  checked only by a 250 ms poll can be far over `log_max` when the command ends in between,
+  and a decoder that budgets the plain text still scans an endless partial record: the budget
+  is raw bytes now.

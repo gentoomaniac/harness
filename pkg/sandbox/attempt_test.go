@@ -24,6 +24,8 @@ type fakeContainer struct {
 	oom       bool
 	createErr string
 	startErr  string
+	startedAt time.Time     // when `podman start` ran
+	runFor    time.Duration // how long after its start the command is reported to have ended
 	ended     chan struct{}
 	endOnce   sync.Once
 	mu        sync.Mutex
@@ -65,7 +67,11 @@ func (f *fakeContainer) handle(args []string) (Output, error) {
 			return Output{ExitCode: 125, Stderr: []byte(f.startErr)}, nil
 		}
 		f.status = "running"
+		f.startedAt = time.Now()
 	case args[0] == "stop":
+		if f.runFor == 0 {
+			f.runFor = time.Since(f.startedAt)
+		}
 		f.mu.Unlock()
 		f.end()
 		f.mu.Lock()
@@ -75,13 +81,16 @@ func (f *fakeContainer) handle(args []string) (Output, error) {
 		if f.status == "" {
 			return Output{ExitCode: 125, Stderr: []byte("Error: no such container")}, nil
 		}
-		started := "0001-01-01T00:00:00Z"
+		started, finished := "0001-01-01T00:00:00Z", "0001-01-01T00:00:00Z"
 		if f.status == "running" || f.status == "exited" {
-			started = "2026-12-20T10:00:00Z"
+			started = f.startedAt.UTC().Format(time.RFC3339Nano)
+		}
+		if f.status == "exited" {
+			finished = f.startedAt.Add(f.runFor).UTC().Format(time.RFC3339Nano)
 		}
 		info := map[string]any{
 			"Id": testID, "Name": "harness-owner-step-1", "Image": "img",
-			"State":  map[string]any{"Status": f.status, "Pid": 4242, "ExitCode": f.exitCode, "OOMKilled": f.oom, "StartedAt": started, "FinishedAt": "2026-12-20T10:00:01Z"},
+			"State":  map[string]any{"Status": f.status, "Pid": 4242, "ExitCode": f.exitCode, "OOMKilled": f.oom, "StartedAt": started, "FinishedAt": finished},
 			"Config": map[string]any{"Labels": f.labels},
 		}
 		out, _ := json.Marshal([]any{info})

@@ -373,7 +373,7 @@ func (e *Engine) runInContainer(ctx context.Context, box *stepBox, stepID string
 		run.ResourceLimit = result.LimitReason
 	}
 	if run.ResourceLimit == sandbox.LimitLogMax {
-		run.IncompleteWhy = "the log passed log_max and the command was stopped"
+		run.IncompleteWhy = "the log passed log_max (a command still running was stopped)"
 	} else if decoded.Incomplete {
 		run.IncompleteWhy = "the output is incomplete: " + decoded.Reason
 	}

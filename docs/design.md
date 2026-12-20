@@ -1928,7 +1928,17 @@ to `off`.
   beside the step's timer, the log-size ticker (`log_max`) and the context; a timeout, a
   log over `log_max` or a cancelled context save the abort intent, run `podman stop --time 10
   <id>`, wait for the end, then inspect, save the outcome, `chmod 0600` the log and remove the
-  container by id. OOM is `State.OOMKilled` of the inspect.
+  container by id. OOM is `State.OOMKilled` of the inspect. Four rules keep the evidence:
+  the timeout counts from the `StartedAt` that `podman inspect` reports (one inspect after
+  start), and whether a command timed out is decided by its `FinishedAt` against that deadline,
+  not by whether the timer or `podman wait` was seen first; the size of the raw log is checked
+  once more after the command ended (it can end between two polls), over `log_max` is
+  `resource_limit`; a container is never removed without its outcome saved, and when the
+  inspect after the end fails, the container and its record stay and the step fails as
+  `sandbox_unavailable` (a resume stops and removes it by id and runs the step again); a
+  `podman create` that fails keeps the `launching` record until a lookup by the exact name
+  finds nothing or removes an unstarted container with this run's owner label (cancellation
+  can come after the container was made).
 - **`Lifecycle.Abandon`** is the resume of a crashed attempt: by the recorded id it stops (if
   running) and removes whatever is there, or finds nothing. A crash in `launching` has no id:
   the container is looked up by its exact name and removed only when its `harness.owner`
@@ -1938,8 +1948,9 @@ to `off`.
 - **`DecodeLog`** (`logdecode.go`) turns the conmon log into the plain text that `expect`,
   capping, incidents and the model see: records are `<time> <stream> <P|F> <text>`, `P`
   records are joined into their line until an `F`, a line is kept to 64 KiB (the rest is
-  dropped up to its end), the plain text stops at the budget (`log_max`), and a malformed or
-  over-long record is skipped. Each of these marks the result incomplete, with the first
+  dropped up to its end), the budget (`log_max`) counts the raw bytes read, so the scan of a
+  record that never ends is bounded too and decoding stops at the record that passes it, and a
+  malformed or over-long record is skipped. Each of these marks the result incomplete, with the first
   reason; so does a log the harness stopped for passing `log_max`. The engine rewrites
   `outputs/<step>-<n>.log` with the plain text (mode 0600) and fails the step's check on an
   incomplete one.

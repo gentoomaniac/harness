@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 )
@@ -28,8 +29,9 @@ func TestDecodeLog(t *testing.T) {
 		{"text with spaces and a record-like text", record("stdout", "F", "x stdout F y"), 0, "x stdout F y\n", false, ""},
 		{"malformed record", "garbage\n" + record("stdout", "F", "ok"), 0, "ok\n", true, "malformed"},
 		{"bad tag", "2026-12-20T09:28:40+01:00 stdout X text\n" + record("stdout", "F", "ok"), 0, "ok\n", true, "malformed"},
-		{"budget ends the text at a line", record("stdout", "F", "aaaa") + record("stdout", "F", "bbbb") + record("stdout", "F", "cc"), 10, "aaaa\nbbbb\n", true, "budget"},
-		{"budget just fits", record("stdout", "F", "aaaa") + record("stdout", "F", "bbbb"), 10, "aaaa\nbbbb\n", false, ""},
+		{"budget ends the text at a record", record("stdout", "F", "aaaa") + record("stdout", "F", "bbbb") + record("stdout", "F", "cc"), 2 * int64(len(record("stdout", "F", "aaaa"))), "aaaa\nbbbb\n", true, "budget"},
+		{"budget just fits", record("stdout", "F", "aaaa") + record("stdout", "F", "bbbb"), 2 * int64(len(record("stdout", "F", "aaaa"))), "aaaa\nbbbb\n", false, ""},
+		{"budget is raw bytes: a record of metadata alone passes it", record("stdout", "F", "a") + record("stdout", "F", "b"), 60, "a\n", true, "budget"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -71,4 +73,37 @@ func TestDecodeLogSurvivesARecordLongerThanTheReadBuffer(t *testing.T) {
 	if err != nil || plain.String() != "after\n" || !got.Incomplete {
 		t.Errorf("got %q %+v, %v", plain.String(), got, err)
 	}
+}
+
+// A partial record that never ends costs only what the budget allows to be read, however long the
+// log is.
+func TestDecodeLogBudgetBoundsTheScanOfAnEndlessRecord(t *testing.T) {
+	endless := io.MultiReader(strings.NewReader(record("stdout", "F", "start")), &countingZeros{})
+	var plain bytes.Buffer
+	reader := &countingReader{r: endless}
+	got, err := DecodeLog(reader, &plain, 1<<20)
+	if err != nil || !got.Incomplete || plain.String() != "start\n" {
+		t.Errorf("got %q %+v, %v", plain.String(), got, err)
+	}
+	if reader.n > 2<<20 {
+		t.Errorf("read %d bytes for a budget of %d", reader.n, 1<<20)
+	}
+}
+
+type countingZeros struct{}
+
+func (countingZeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }

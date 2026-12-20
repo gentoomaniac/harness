@@ -26,12 +26,15 @@ type DecodeResult struct {
 // DecodeLog turns a conmon k8s-file log (`<time> <stream> <P|F> <text>` per record, a line
 // split over several `P` records and ended by an `F` one) into the plain text the process
 // wrote, stdout and stderr in the order of the log. It reads without holding more than one
-// line, and stops writing at budget bytes (0 means no budget).
+// line. The budget (0 means none) is a limit on the raw bytes read, so the work done is bounded
+// by the size of the log, not by what the records decode to: at the record that passes it the
+// decoding stops and the result is incomplete.
 func DecodeLog(raw io.Reader, plain io.Writer, budget int64) (DecodeResult, error) {
 	var (
-		result  DecodeResult
-		line    []byte // the logical line being joined from records
-		lineCut bool
+		result   DecodeResult
+		line     []byte // the logical line being joined from records
+		lineCut  bool
+		consumed int64 // raw bytes read so far
 	)
 	incomplete := func(reason string) {
 		result.Incomplete = true
@@ -39,31 +42,39 @@ func DecodeLog(raw io.Reader, plain io.Writer, budget int64) (DecodeResult, erro
 			result.Reason = reason
 		}
 	}
-	emit := func() (stop bool, err error) {
-		size := int64(len(line)) + 1
-		if budget > 0 && result.Bytes+size > budget {
-			incomplete("the log is over its budget")
-			return true, nil
-		}
+	emit := func() error {
 		if _, err := plain.Write(append(line, '\n')); err != nil {
-			return false, err
+			return err
 		}
-		result.Bytes += size
+		result.Bytes += int64(len(line)) + 1
 		line, lineCut = line[:0], false
-		return false, nil
+		return nil
+	}
+	overBudget := func() bool {
+		if budget > 0 && consumed > budget {
+			incomplete("the log is over its budget")
+			return true
+		}
+		return false
 	}
 
 	reader := bufio.NewReaderSize(raw, 128<<10)
 	for {
 		record, err := reader.ReadSlice('\n')
+		consumed += int64(len(record))
 		tooLong := errors.Is(err, bufio.ErrBufferFull)
 		if tooLong {
 			incomplete("a record of the log is too long to read")
-			for tooLong { // the rest of the record is not needed
-				_, err = reader.ReadSlice('\n')
+			for tooLong && !overBudget() { // the rest of the record is not needed
+				var rest []byte
+				rest, err = reader.ReadSlice('\n')
+				consumed += int64(len(rest))
 				tooLong = errors.Is(err, bufio.ErrBufferFull)
 			}
 			record = nil
+		}
+		if overBudget() {
+			return result, nil
 		}
 		if len(record) > 0 {
 			content, final, ok := parseRecord(bytes.TrimSuffix(record, []byte("\n")))
@@ -76,7 +87,7 @@ func DecodeLog(raw io.Reader, plain io.Writer, budget int64) (DecodeResult, erro
 				}
 				line = append(line, content...)
 				if final {
-					if stop, err := emit(); stop || err != nil {
+					if err := emit(); err != nil {
 						return result, err
 					}
 				}
@@ -91,7 +102,7 @@ func DecodeLog(raw io.Reader, plain io.Writer, budget int64) (DecodeResult, erro
 	}
 	// The process ended its output without a newline: the last partial record is still its text.
 	if len(line) > 0 || lineCut {
-		if _, err := emit(); err != nil {
+		if err := emit(); err != nil {
 			return result, err
 		}
 	}

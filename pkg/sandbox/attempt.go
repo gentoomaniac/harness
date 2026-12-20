@@ -151,7 +151,7 @@ func (l Lifecycle) Run(ctx context.Context, spec Spec) (Result, error) {
 	}
 	id, err := l.Client.Create(ctx, spec.CreateArgs)
 	if err != nil {
-		return Result{Attempt: a, Removed: true}, fmt.Errorf("%w: create the container: %v", ErrUnavailable, err)
+		return l.createFailed(ctx, a, err)
 	}
 	a.ID = id
 	if err := l.checkpoint(&a, PhaseStarted); err != nil {
@@ -173,7 +173,29 @@ func (l Lifecycle) Run(ctx context.Context, spec Spec) (Result, error) {
 
 	result := Result{Attempt: a}
 	waitErr := l.wait(ctx, &result, spec)
-	return l.finish(ctx, result, waitErr)
+	// The command can end between two looks at the log, with the log over its limit.
+	if result.LimitReason == "" && spec.LogMax > 0 && logSize(spec.Attempt.LogPath) > spec.LogMax {
+		result.LimitReason = LimitLogMax
+	}
+	return l.finish(ctx, result, waitErr, spec.Timeout)
+}
+
+// createFailed deals with a `podman create` that returned an error: it may have made the
+// container all the same (a cancelled context, a timeout after the container was made). The
+// record of the attempt stays until a lookup by its exact name finds nothing or the container
+// found there, which must carry this run's owner label, is removed.
+func (l Lifecycle) createFailed(ctx context.Context, a Attempt, createErr error) (Result, error) {
+	cleanup, cancel := cleanupContext()
+	defer cancel()
+	_, confirmErr := l.Abandon(cleanup, a)
+	result := Result{Attempt: a, Removed: confirmErr == nil}
+	switch {
+	case ctx.Err() != nil:
+		return result, ctx.Err()
+	case confirmErr != nil:
+		return result, fmt.Errorf("%w: create the container: %v (and a container of this name could not be ruled out: %v)", ErrUnavailable, createErr, confirmErr)
+	}
+	return result, fmt.Errorf("%w: create the container: %v", ErrUnavailable, createErr)
 }
 
 // discard removes a container that never ran and returns the result for it.
@@ -220,7 +242,7 @@ func (l Lifecycle) wait(ctx context.Context, result *Result, spec Spec) error {
 
 	var deadline <-chan time.Time
 	if spec.Timeout > 0 {
-		timer := time.NewTimer(spec.Timeout)
+		timer := time.NewTimer(l.timeLeft(ctx, id, spec.Timeout))
 		defer timer.Stop()
 		deadline = timer.C
 	}
@@ -249,6 +271,17 @@ func (l Lifecycle) wait(ctx context.Context, result *Result, spec Spec) error {
 	}
 }
 
+// timeLeft is what remains of timeout counted from the start time podman reports for the
+// container, not from when the harness got round to waiting: the saves and calls in between
+// would otherwise add to the command's time. Without a start time it is all of timeout.
+func (l Lifecycle) timeLeft(ctx context.Context, id string, timeout time.Duration) time.Duration {
+	started, err := l.Client.Inspect(ctx, id)
+	if err != nil || !started.Ran() {
+		return timeout
+	}
+	return max(0, time.Until(started.StartedAt.Add(timeout)))
+}
+
 // stopAndWait saves the abort intent, stops the container (SIGTERM, SIGKILL after the grace)
 // and waits for `podman wait` to report it.
 func (l Lifecycle) stopAndWait(result *Result, abort, detail string, ended <-chan waited) error {
@@ -270,17 +303,25 @@ func (l Lifecycle) stopAndWait(result *Result, abort, detail string, ended <-cha
 }
 
 // finish reads the outcome of the container, saves it, restricts the log and removes the
-// container. waitErr is why waiting ended abnormally, if it did; the evidence is saved and the
-// container removed either way.
-func (l Lifecycle) finish(ctx context.Context, result Result, waitErr error) (Result, error) {
+// container. waitErr is why waiting ended abnormally, if it did; the outcome is saved before
+// the container is removed, and without an outcome the container and its record stay (a resume
+// stops and removes it): its removal would destroy the only evidence of how the command ended.
+func (l Lifecycle) finish(ctx context.Context, result Result, waitErr error, timeout time.Duration) (Result, error) {
 	cleanup, cancel := cleanupContext()
 	defer cancel()
 	a := &result.Attempt
 
-	container, inspectErr := l.Client.Inspect(cleanup, a.ID)
-	if inspectErr == nil {
-		a.Outcome = &Outcome{ExitCode: container.ExitCode, OOMKilled: container.OOMKilled, StartedAt: container.StartedAt, FinishedAt: container.FinishedAt}
-		result.Outcome = *a.Outcome
+	container, err := l.Client.Inspect(cleanup, a.ID)
+	if err != nil {
+		return result, errors.Join(waitErr, fmt.Errorf("%w: inspect the ended container, which is kept (resume the run or `harness sandbox clean` removes it): %v", ErrUnavailable, err))
+	}
+	a.Outcome = &Outcome{ExitCode: container.ExitCode, OOMKilled: container.OOMKilled, StartedAt: container.StartedAt, FinishedAt: container.FinishedAt}
+	result.Outcome = *a.Outcome
+	// Whether the command met its deadline is the runtime's word, not the order in which the
+	// timer and `podman wait` happened to be noticed: a command that finished in time is not
+	// timed out, one that ended after its deadline is.
+	if timeout > 0 && (a.Abort == "" || a.Abort == AbortTimeout) && container.Ran() && !container.FinishedAt.IsZero() {
+		result.TimedOut = container.FinishedAt.After(container.StartedAt.Add(timeout))
 	}
 	if err := l.checkpoint(a, PhaseEnded); err != nil {
 		return result, err
@@ -292,11 +333,8 @@ func (l Lifecycle) finish(ctx context.Context, result Result, waitErr error) (Re
 		return result, errors.Join(waitErr, fmt.Errorf("remove the container: %w", err))
 	}
 	result.Removed = true
-	switch {
-	case waitErr != nil:
+	if waitErr != nil {
 		return result, waitErr
-	case inspectErr != nil:
-		return result, fmt.Errorf("inspect the ended container: %w", inspectErr)
 	}
 	return result, ctx.Err()
 }
