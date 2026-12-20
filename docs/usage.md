@@ -231,7 +231,7 @@ folder and the log (`<run>/harness-<n>.log`) and returns. The parent cannot see 
 over (the run has a state already), so it waits one second for it to fail: a refusal like the
 ones above is reported with the child's log, with exit 1.
 
-### `harness verdict <run-id> pass|fail [--fixes FILE] [--reason TEXT] [--config F]`
+### `harness verdict <run-id> pass|fail [--round N] [--fixes FILE] [--reason TEXT] [--config F]`
 
 Hands in the verdict for the judge round a run waits for (judge mode `stop`, see
 [runsheet.md](runsheet.md), kind `judge`). `pass` writes `APPROVED`, `fail` writes `CHANGES
@@ -241,7 +241,7 @@ otherwise, see [config.md](config.md)); `--reason` adds text below it. `--fixes`
 first, with the same rules as when the run reads it: a list that is not valid, too long or too
 big is refused with exit 1 and nothing is written. A `pass` takes no fix list. Writing the two
 files into the folder by hand does the same without the check. The command does not resume the
-run: continue with `harness resume <run-id>`. It fails when the run does not wait for a verdict
+run: continue with `harness resume <run-id>`. `--round N` says which judge round the verdict is for; it is refused if the run waits for another (default: not checked). It fails when the run does not wait for a verdict
 or another process drives it.
 
 A run that waits for a verdict ends with exit code 3, reason `awaiting_verdict`:
@@ -276,7 +276,7 @@ closes its end. Standard output is the protocol; logs and warnings go to standar
 | `list_runs` | `limit` (default 20, at most 100) | the newest runs: id, status, whether a process drives it, sheet, start, age |
 | `resume` | `run_id` | continues a stopped, escalated or interrupted run in the background (like `resume --detach`); the refusals of `resume` come back as the error |
 | `report` | `run_id` (default: the latest run) | the run's summary from its state and events; the full `report.md` is planned |
-| `submit_verdict` | `run_id`, `verdict` (`APPROVED` or `CHANGES REQUIRED`), optional `reasons`, optional `fixes` (the text of a `fixes.json`, only with `CHANGES REQUIRED`) | hands in the verdict for the judge round a run waits for (`status` shows `judge_wait`; judge mode `stop`), like `harness verdict`, then continues the run in the background |
+| `submit_verdict` | `run_id`, `round` (the judge round the verdict is for, as `status` shows it), `verdict` (`APPROVED` or `CHANGES REQUIRED`), optional `reasons`, optional `fixes` (the text of a `fixes.json`, only with `CHANGES REQUIRED`) | hands in the verdict for the judge round a run waits for (`status` shows `judge_wait`; judge mode `stop`), like `harness verdict`, then continues the run in the background |
 
 A tool that cannot do what was asked answers with an error that says what to do. `run` starts
 only sheets the owner lists in `[mcp] sheets` of `harness.toml` (globs relative to the workspace;

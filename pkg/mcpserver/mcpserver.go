@@ -318,6 +318,7 @@ func (s *Server) report(_ context.Context, _ *mcp.CallToolRequest, args RunIDArg
 // VerdictArgs are the arguments of submit_verdict.
 type VerdictArgs struct {
 	RunID   string `json:"run_id" jsonschema:"the run that waits for a verdict"`
+	Round   int    `json:"round" jsonschema:"the judge round the verdict is for: the number status shows as judge_wait.round and request.md names; refused if the run waits for another round"`
 	Verdict string `json:"verdict" jsonschema:"APPROVED or CHANGES REQUIRED, exactly"`
 	Reasons string `json:"reasons,omitempty" jsonschema:"why; written under the verdict word in verdict.md"`
 	Fixes   string `json:"fixes,omitempty" jsonschema:"the text of a fixes.json (format: docs/runsheet.md), only with CHANGES REQUIRED"`
@@ -347,6 +348,9 @@ func (s *Server) submitVerdict(_ context.Context, _ *mcp.CallToolRequest, args V
 	if args.RunID == "" {
 		return nil, Verdict{}, errors.New("run_id: required; list_runs shows the runs, status shows judge_wait")
 	}
+	if args.Round < 1 {
+		return nil, Verdict{}, errors.New("round: required, the number of the judge round (status shows judge_wait.round)")
+	}
 	if len(args.Reasons) > maxReasonBytes {
 		return nil, Verdict{}, fmt.Errorf("reasons: at most %d bytes", maxReasonBytes)
 	}
@@ -362,7 +366,7 @@ func (s *Server) submitVerdict(_ context.Context, _ *mcp.CallToolRequest, args V
 		return nil, Verdict{}, err
 	}
 	reasons := capout.Escape(args.Reasons, "\n\t")
-	dir, err := engine.SubmitVerdict(run, cfg, approved, reasons, []byte(args.Fixes))
+	dir, err := engine.SubmitVerdict(run, cfg, args.Round, approved, reasons, []byte(args.Fixes))
 	if err != nil {
 		return nil, Verdict{}, err
 	}

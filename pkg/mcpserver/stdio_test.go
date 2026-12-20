@@ -55,7 +55,7 @@ func TestHarnessMCPOverStdio(t *testing.T) {
 	}
 	judgeID := started["run_id"].(string)
 	waitForStatus(t, session, judgeID, "escalated")
-	if _, errText := call(t, session, "submit_verdict", map[string]any{"run_id": judgeID, "verdict": "APPROVED"}); errText != "" {
+	if _, errText := call(t, session, "submit_verdict", map[string]any{"run_id": judgeID, "round": 1, "verdict": "APPROVED"}); errText != "" {
 		t.Fatal(errText)
 	}
 	waitForStatus(t, session, judgeID, "done")

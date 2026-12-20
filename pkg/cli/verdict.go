@@ -13,6 +13,9 @@ import (
 // VerdictArgs are the flags and arguments of `harness verdict`.
 type VerdictArgs struct {
 	RunID string
+	// Round is the judge round the verdict is for; 0 does not check it. Given, it must be the
+	// round the run waits for.
+	Round int
 	// Approved is the verdict: pass (true) or fail (false).
 	Approved bool
 	// Fixes is the path of a fixes.json that goes with a fail; "-" reads standard input.
@@ -41,7 +44,7 @@ func (e Env) Verdict(args VerdictArgs) error {
 			return err
 		}
 	}
-	dir, err := engine.SubmitVerdict(run, cfg, args.Approved, args.Reason, fixes)
+	dir, err := engine.SubmitVerdict(run, cfg, args.Round, args.Approved, args.Reason, fixes)
 	if err != nil {
 		return err
 	}

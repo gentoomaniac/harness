@@ -85,7 +85,7 @@ func (w *workspace) resume(run *rundir.Run) Outcome {
 
 func (w *workspace) submit(run *rundir.Run, approved bool, fixes string) {
 	w.t.Helper()
-	if _, err := SubmitVerdict(run, w.cfg, approved, "because", []byte(fixes)); err != nil {
+	if _, err := SubmitVerdict(run, w.cfg, 0, approved, "because", []byte(fixes)); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -262,7 +262,7 @@ func TestSubmitVerdictRefusesWhatCannotBeUsed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := SubmitVerdict(run, ws.cfg, tt.approved, "", []byte(tt.fixes))
+			_, err := SubmitVerdict(run, ws.cfg, 0, tt.approved, "", []byte(tt.fixes))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want %q", err, tt.want)
 			}
@@ -274,8 +274,25 @@ func TestSubmitVerdictRefusesWhatCannotBeUsed(t *testing.T) {
 
 	other, otherRun := ws.engine("name: n\nsteps:\n  - id: a\n    kind: command\n    command: echo hi\n")
 	mustRun(t, other)
-	if _, err := SubmitVerdict(otherRun, ws.cfg, true, "", nil); err == nil || !strings.Contains(err.Error(), "does not wait for a verdict") {
+	if _, err := SubmitVerdict(otherRun, ws.cfg, 0, true, "", nil); err == nil || !strings.Contains(err.Error(), "does not wait for a verdict") {
 		t.Errorf("error = %v", err)
+	}
+}
+
+func TestSubmitVerdictRefusesAVerdictForAnotherRound(t *testing.T) {
+	ws := judgeWorkspace(t, config.JudgeModeStop)
+	engine, run := ws.engine(judgeSheet)
+	mustRun(t, engine)
+	for _, round := range []int{2, -1} {
+		if _, err := SubmitVerdict(run, ws.cfg, round, true, "", nil); err == nil || !strings.Contains(err.Error(), "waits for the verdict of judge round 1") {
+			t.Errorf("round %d: error = %v", round, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(run.Path("judge", "round-1"), "verdict.md")); err == nil {
+		t.Error("a verdict for another round was written")
+	}
+	if _, err := SubmitVerdict(run, ws.cfg, 1, true, "", nil); err != nil {
+		t.Errorf("the verdict of the right round: %v", err)
 	}
 }
 

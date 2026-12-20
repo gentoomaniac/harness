@@ -68,7 +68,7 @@ func TestSubmitVerdictIsRefusedAfterTheRunMovedOn(t *testing.T) {
 	if outcome, err := ws.engineOn(run, judgeBlock).Resume(context.Background()); err != nil || outcome.Reason != "fixes_not_applied" {
 		t.Fatalf("outcome = %+v, %v", outcome, err)
 	}
-	if _, err := SubmitVerdict(run, ws.cfg, true, "", nil); err == nil || !strings.Contains(err.Error(), "does not wait") {
+	if _, err := SubmitVerdict(run, ws.cfg, 0, true, "", nil); err == nil || !strings.Contains(err.Error(), "does not wait") {
 		t.Errorf("error = %v: a verdict is accepted only for a round that waits", err)
 	}
 }

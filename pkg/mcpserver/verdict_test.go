@@ -54,7 +54,7 @@ func TestSubmitVerdictApprovesAWaitingRunAndResumesIt(t *testing.T) {
 		t.Fatalf("the run does not wait for a verdict: %v", status)
 	}
 
-	answer, errText := call(t, session, "submit_verdict", map[string]any{"run_id": id, "verdict": "APPROVED", "reasons": "looks fine\x1b[2J"})
+	answer, errText := call(t, session, "submit_verdict", map[string]any{"run_id": id, "round": 1, "verdict": "APPROVED", "reasons": "looks fine\x1b[2J"})
 	if errText != "" {
 		t.Fatal(errText)
 	}
@@ -68,7 +68,7 @@ func TestSubmitVerdictApprovesAWaitingRunAndResumesIt(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(written), "APPROVED\n") || strings.ContainsRune(string(written), 0x1b) {
 		t.Errorf("verdict.md = %q, %v", written, err)
 	}
-	if _, errText := call(t, session, "submit_verdict", map[string]any{"run_id": id, "verdict": "APPROVED"}); !strings.Contains(errText, "does not wait") {
+	if _, errText := call(t, session, "submit_verdict", map[string]any{"run_id": id, "round": 1, "verdict": "APPROVED"}); !strings.Contains(errText, "does not wait") {
 		t.Errorf("a verdict for a finished run: %q", errText)
 	}
 }
@@ -80,7 +80,7 @@ func TestSubmitVerdictWithFixesIsHandedToTheRun(t *testing.T) {
 	id := started["run_id"].(string)
 	waitForStatus(t, session, id, "escalated")
 
-	if _, errText := call(t, session, "submit_verdict", map[string]any{"run_id": id, "verdict": "CHANGES REQUIRED", "fixes": validFixes}); errText != "" {
+	if _, errText := call(t, session, "submit_verdict", map[string]any{"run_id": id, "round": 1, "verdict": "CHANGES REQUIRED", "fixes": validFixes}); errText != "" {
 		t.Fatal(errText)
 	}
 
@@ -115,16 +115,18 @@ func TestSubmitVerdictRefusesBadInput(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"a verdict that is no verdict", map[string]any{"run_id": id, "verdict": "approved"}, "exactly"},
+		{"a verdict for another round", map[string]any{"run_id": id, "round": 2, "verdict": "APPROVED"}, "waits for the verdict of judge round 1, not round 2"},
+		{"a verdict without a round number", map[string]any{"run_id": id, "round": 0, "verdict": "APPROVED"}, "round: required"},
+		{"a verdict that is no verdict", map[string]any{"run_id": id, "round": 1, "verdict": "approved"}, "exactly"},
 		{"no verdict", map[string]any{"run_id": id}, "verdict"},
-		{"no run", map[string]any{"verdict": "APPROVED"}, "run_id"},
-		{"a run id that climbs", map[string]any{"run_id": "../..", "verdict": "APPROVED"}, "invalid run id"},
-		{"a run that does not wait", map[string]any{"run_id": helloID, "verdict": "APPROVED"}, "does not wait"},
-		{"fixes with an approval", map[string]any{"run_id": id, "verdict": "APPROVED", "fixes": validFixes}, "approved verdict takes no fix list"},
-		{"fixes that are no JSON", map[string]any{"run_id": id, "verdict": "CHANGES REQUIRED", "fixes": "not json"}, "fix list"},
-		{"fixes of the wrong shape", map[string]any{"run_id": id, "verdict": "CHANGES REQUIRED", "fixes": `{"steps": [{"id": "x", "kind": "command", "command": "rm -rf /"}]}`}, "fix list"},
-		{"oversized fixes", map[string]any{"run_id": id, "verdict": "CHANGES REQUIRED", "fixes": strings.Repeat(" ", 2049)}, "fix_bytes"},
-		{"oversized reasons", map[string]any{"run_id": id, "verdict": "CHANGES REQUIRED", "reasons": strings.Repeat("x", maxReasonBytes+1)}, "reasons"},
+		{"no run", map[string]any{"round": 1, "verdict": "APPROVED"}, "run_id"},
+		{"a run id that climbs", map[string]any{"run_id": "../..", "round": 1, "verdict": "APPROVED"}, "invalid run id"},
+		{"a run that does not wait", map[string]any{"run_id": helloID, "round": 1, "verdict": "APPROVED"}, "does not wait"},
+		{"fixes with an approval", map[string]any{"run_id": id, "round": 1, "verdict": "APPROVED", "fixes": validFixes}, "approved verdict takes no fix list"},
+		{"fixes that are no JSON", map[string]any{"run_id": id, "round": 1, "verdict": "CHANGES REQUIRED", "fixes": "not json"}, "fix list"},
+		{"fixes of the wrong shape", map[string]any{"run_id": id, "round": 1, "verdict": "CHANGES REQUIRED", "fixes": `{"steps": [{"id": "x", "kind": "command", "command": "rm -rf /"}]}`}, "fix list"},
+		{"oversized fixes", map[string]any{"run_id": id, "round": 1, "verdict": "CHANGES REQUIRED", "fixes": strings.Repeat(" ", 2049)}, "fix_bytes"},
+		{"oversized reasons", map[string]any{"run_id": id, "round": 1, "verdict": "CHANGES REQUIRED", "reasons": strings.Repeat("x", maxReasonBytes+1)}, "reasons"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

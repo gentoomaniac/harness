@@ -17,9 +17,12 @@ import (
 // into the verdict folder of the round (judge.verdict_dir), and returns the folder. It does not
 // resume the run. The fix list is checked first, so a bad one is refused now, not when the run
 // reads it. The run must not be driven by a process: the run lock is taken, like by a resume.
+// round is the judge round the verdict is for (the number status and request.md show); it is
+// compared under the lock with the round the run waits for, so a verdict made for an earlier
+// round cannot answer a later one. Zero means the round is not checked (the owner's CLI).
 //
 // fixes.json goes in first and verdict.md last, so whoever sees a verdict sees its fix list.
-func SubmitVerdict(run *rundir.Run, cfg *config.Config, approved bool, reasons string, fixes []byte) (dir string, err error) {
+func SubmitVerdict(run *rundir.Run, cfg *config.Config, round int, approved bool, reasons string, fixes []byte) (dir string, err error) {
 	if err := run.Lock(); err != nil {
 		return "", err
 	}
@@ -31,6 +34,9 @@ func SubmitVerdict(run *rundir.Run, cfg *config.Config, approved bool, reasons s
 	wait := state.JudgeWait
 	if wait == nil {
 		return "", fmt.Errorf("run %s does not wait for a verdict", run.ID)
+	}
+	if round != 0 && round != wait.Round {
+		return "", fmt.Errorf("run %s waits for the verdict of judge round %d, not round %d; read the request.md of round %d", run.ID, wait.Round, round, wait.Round)
 	}
 	limits := cfg.Limits
 	if approved && len(fixes) > 0 {

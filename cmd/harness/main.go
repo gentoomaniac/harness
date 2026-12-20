@@ -92,13 +92,14 @@ func (c *resumeCmd) Run(ctx *kong.Context, a *app) error {
 type verdictCmd struct {
 	RunID  string `arg:"" name:"run-id" help:"Run id of the run that waits for a verdict."`
 	Result string `arg:"" enum:"pass,fail" help:"pass (APPROVED) or fail (CHANGES REQUIRED)."`
+	Round  int    `help:"The judge round this verdict is for (status shows it); refused if the run waits for another. Default: not checked."`
 	Fixes  string `help:"fixes.json for a fail, or - for standard input; format: docs/runsheet.md." type:"path" placeholder:"FILE"`
 	Reason string `help:"Why, written under the verdict word in verdict.md."`
 	Config string `help:"Config file; default: harness.toml in the current directory or in --workspace." type:"path"`
 }
 
 func (c *verdictCmd) Run(a *app) error {
-	return a.env().Verdict(gocli.VerdictArgs{RunID: c.RunID, Approved: c.Result == "pass", Fixes: c.Fixes, Reason: c.Reason, Config: c.Config})
+	return a.env().Verdict(gocli.VerdictArgs{RunID: c.RunID, Round: c.Round, Approved: c.Result == "pass", Fixes: c.Fixes, Reason: c.Reason, Config: c.Config})
 }
 
 type statusCmd struct {

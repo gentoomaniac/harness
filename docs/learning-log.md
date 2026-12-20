@@ -634,3 +634,8 @@ file is the mistake of round 2 again.
   `user:password@` part (as the model clients do) was not enough; the MCP client now replaces the
   whole URL and its query by the server's name in every error text, and the test dials a closed
   port with a secret in the query to see that none of it comes out.
+- **A verdict needs to say which question it answers.** A run that goes through several judge
+  rounds waits for a verdict again after each `CHANGES REQUIRED`. A coordinator that repeated a
+  call, or answered an older `request.md`, would have approved a round it never read. The round
+  number is now part of the call (required over MCP, optional with `harness verdict --round`)
+  and is compared with the waiting round under the same lock that writes the verdict.

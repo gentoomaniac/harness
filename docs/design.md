@@ -1017,7 +1017,11 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   - `report(run_id?)`: the full `report.md` (planned) does not exist yet, so the answer is the
     run's summary from its state and events (the status screen and the last 15 events,
     capped at 16 KB), and says so.
-  - `submit_verdict(run_id, verdict, reasons?, fixes?)`: `verdict` is exactly `APPROVED` or
+  - `submit_verdict(run_id, round, verdict, reasons?, fixes?)`: `round` is the number of the
+    judge round the verdict answers (`status` `judge_wait.round`, named in `request.md`); under
+    the run lock `engine.SubmitVerdict` compares it with the round the run waits for and refuses
+    a mismatch, so a verdict made for an earlier round, or a repeated call, cannot answer a later
+    round. `harness verdict --round N` has the same check (optional there). `verdict` is exactly `APPROVED` or
     `CHANGES REQUIRED`; `reasons` at most 4 KB (control characters escaped); `fixes` is the
     text of a `fixes.json`, at most `limits.fix_bytes`, only with `CHANGES REQUIRED`. It calls
     `engine.SubmitVerdict`, the code of `harness verdict`: the fix list is parsed and checked,
