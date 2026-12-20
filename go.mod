@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/alecthomas/kong v1.10.0
+	github.com/alecthomas/kong v1.17.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/rs/zerolog v1.34.0
 	golang.org/x/sys v0.41.0
