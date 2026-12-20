@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/gentoomaniac/harness/pkg/rundir"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
@@ -116,6 +117,14 @@ func (e *Engine) applyFixList(ctx context.Context, step runsheet.Step, attempt i
 				files = append(files, rel)
 			}
 		}
+	}
+
+	staged, err := e.stagedFixFiles(ctx, files)
+	if err != nil {
+		return failed(description, ReasonEditFailed, "nothing was applied: "+err.Error()), nil
+	}
+	if len(staged) > 0 {
+		return failed(description, ReasonEditFailed, "nothing was applied: files the fixes touch already have staged changes (unstage them or commit them first): "+strings.Join(staged, ", ")), nil
 	}
 
 	txn := &fixTxn{

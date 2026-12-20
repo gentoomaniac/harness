@@ -304,3 +304,23 @@ func TestFixTransactionFoldersAreSyncedBeforeTheFirstWrite(t *testing.T) {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 }
+
+// The index is the person's too: a target somebody staged a change for is refused before
+// anything is written, so the commit and the recovery never touch staged work that is not theirs.
+func TestApplyFixesRefusesATargetWithStagedChanges(t *testing.T) {
+	ws := fooRepo(t)
+	ws.write("a.txt", "foo\nstaged by a person\n")
+	ws.git("add", "a.txt")
+	ws.write("a.txt", "foo\n")
+	engine, run := ws.engine(applyFixesSheet(fooSheetExtra))
+	outcome := mustRun(t, engine)
+	if outcome.Reason != ReasonEditFailed || !strings.Contains(readFile(t, outcome.Incident), "staged changes") {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if ws.read("a.txt") != "foo\n" || ws.git("diff", "--cached", "--name-only") != "a.txt" {
+		t.Error("the file or the person's staged change was touched")
+	}
+	if _, err := os.Stat(run.Path("fixes", "round-0")); err == nil {
+		t.Error("a transaction was started")
+	}
+}

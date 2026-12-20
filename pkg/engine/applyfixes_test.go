@@ -242,15 +242,26 @@ func TestApplyFixesPutsTheFilesBackWhenAVerifyFails(t *testing.T) {
 func TestApplyFixesPutsTheFilesBackWhenTheCommitFails(t *testing.T) {
 	ws := fourFilesRepo(t)
 	ws.write("fixes.json", fourEdits)
-	ws.write("a.txt", "state: broken\nstaged by someone else\n")
-	ws.git("add", "a.txt") // the commit step refuses a named file that has staged changes
+	ws.hook("pre-commit", "exit 1")
 	engine, _ := ws.engine(applyFixesSheet("    commit_message: fixes\n"))
 	outcome := mustRun(t, engine)
 	if outcome.Reason != "commit_failed" {
 		t.Fatalf("outcome = %+v", outcome)
 	}
-	if got := ws.read("a.txt") + ws.read("b.txt"); got != "state: broken\nstaged by someone else\nstate: broken\n" {
+	if got := ws.read("a.txt") + ws.read("b.txt"); got != "state: broken\nstate: broken\n" {
 		t.Errorf("a.txt and b.txt = %q, the commit failed so the edits must be undone", got)
+	}
+}
+
+// hook installs a git hook of the workspace's repository.
+func (w *workspace) hook(name, script string) {
+	w.t.Helper()
+	path := filepath.Join(w.root, ".git", "hooks", name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		w.t.Fatal(err)
 	}
 }
 

@@ -552,4 +552,6 @@ cleared before the thing it protects is safe, what is decided from HEAD alone. A
 whose name came from a capture was not on the protected list, so a fix list could rewrite the
 sheet that runs next; it is protected when the step runs, before any fix is planned. The backup folder was created and its files fsynced, but not the names of the
 folders around it, so after a crash the files could be written while their backups were not
-found; the folders are fsynced before the first target is written.
+found; the folders are fsynced before the first target is written. The recovery unstaged every file of the transaction, including staged work of the
+person's own; targets with staged changes are refused up front now, and only the files the commit
+staged (recorded before it starts) are unstaged.

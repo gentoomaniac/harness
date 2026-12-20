@@ -557,7 +557,8 @@ or wrongly typed required field is invalid.
   not be applied twice), reads each back to check content and mode, and runs the step from
   the start. In `committing` it first looks at HEAD: moved, and the message of HEAD has this
   transaction's trailer line, then the commit was made and the phase becomes `committed`; else
-  it drops what the interrupted commit left in the index (`git reset`) and restores like
+  it drops what the interrupted commit left in the index (`git reset` of exactly the net-changed
+  files, which `txn.json` recorded before the commit started) and restores like
   above. `committed` means the step is done: the resume only clears `pending_fixes` and moves
   on. `rolled_back` and a transaction of another step start afresh (the folder is replaced).
   Tests crash the engine at every stage with `testHooks.afterFixStage`.
@@ -570,7 +571,10 @@ or wrongly typed required field is invalid.
   unreadable `txn.json` is `recovery_required` too.
 - **What the fix list may do, in short:** change existing, regular, non-linked files inside the
   workspace that are not denied, not under `.git`, not on the protected list; nothing else. It
-  can run no command except the `verify` commands the allowlist permits. Known limit: if a
+  can run no command except the `verify` commands the allowlist permits. **The index is not
+  the transaction's:** before the backups are made, a target with staged changes fails the step
+  (`edit_failed`, nothing applied; the rule of the `commit` kind), so what the commit stages
+  and a recovery unstages is the transaction's own and nothing else. Known limit: if a
   target file had uncommitted changes of its own before the fix, the commit holds them too (the
   original is that file as it was).
 - **Follow-up runs (`then`).** After the transaction is `committed`, a step with `then: <sheet>`

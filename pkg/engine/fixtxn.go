@@ -66,7 +66,8 @@ type fixTxn struct {
 	// Head is HEAD before the commit; Commit is HEAD after it.
 	Head   string `json:"head,omitempty"`
 	Commit string `json:"commit,omitempty"`
-	// Changed are the files whose content differs from the original: exactly those are committed.
+	// Changed are the files whose content differs from the original: exactly those are staged
+	// and committed. It is saved before the commit starts, so a recovery knows what to unstage.
 	Changed []string `json:"changed,omitempty"`
 }
 
@@ -241,12 +242,31 @@ func (e *Engine) headHasTrailer(ctx context.Context, trailer string) (bool, erro
 	return false, nil
 }
 
-// unstageFixFiles drops what an interrupted or failed commit left in the index for the files of
-// the transaction.
+// stagedFixFiles returns the files of rels (relative to the workspace root) that have staged
+// changes. The index is shared with the person using the repository: the transaction takes
+// only files nobody staged anything for, so what it stages later is all its own.
+func (e *Engine) stagedFixFiles(ctx context.Context, rels []string) ([]string, error) {
+	argv := []string{"git", "diff", "--cached", "--name-only", "--no-renames", "-z", "--"}
+	for _, rel := range rels {
+		argv = append(argv, filepath.Join(e.opts.Config.Workspace.Root, rel))
+	}
+	run, err := e.runArgv(ctx, argv, gitQueryTimeout, nil, e.gitEnv())
+	if err != nil {
+		return nil, err
+	}
+	if run.TimedOut || run.ExitCode != 0 {
+		return nil, fmt.Errorf("git diff --cached exited with code %d", run.ExitCode)
+	}
+	return stagedNames(run.Output), nil
+}
+
+// unstageFixFiles drops what an interrupted commit left in the index. The commit stages exactly
+// txn.Changed, which is saved before the commit starts, and the transaction only took files
+// without staged changes: those paths are its own to unstage, and no others.
 func (e *Engine) unstageFixFiles(ctx context.Context, txn *fixTxn) error {
 	argv := []string{"git", "reset", "-q", "--"}
-	for _, file := range txn.Files {
-		argv = append(argv, filepath.Join(e.opts.Config.Workspace.Root, file.Path))
+	for _, rel := range txn.Changed {
+		argv = append(argv, filepath.Join(e.opts.Config.Workspace.Root, rel))
 	}
 	run, err := e.runArgv(ctx, argv, gitQueryTimeout, nil, e.gitEnv())
 	if err != nil {
