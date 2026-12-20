@@ -31,12 +31,11 @@ func (e *Engine) runApplyFixesStep(ctx context.Context, step runsheet.Step, atte
 	if path == "" {
 		path = e.state.PendingFixes
 	}
-	if path == "" {
-		return stepResult{Command: "apply_fixes: no fix list to apply"}, nil
-	}
 	description := "apply_fixes " + path
 	dir := e.fixDir(e.state.JudgeRound)
 
+	// A transaction of this step is finished before anything else is asked, also when no fix
+	// list is pending any more: after the commit the follow-up may still have to be started.
 	txn, err := e.loadFixTxn(dir)
 	if err != nil {
 		return failed(description, ReasonRecoveryRequired,
@@ -51,6 +50,9 @@ func (e *Engine) runApplyFixesStep(ctx context.Context, step runsheet.Step, atte
 		if txn.Phase == fixCommitted {
 			return e.finishFixes(ctx, step, attempt, txn, description)
 		}
+	}
+	if path == "" {
+		return stepResult{Command: "apply_fixes: no fix list to apply"}, nil
 	}
 	return e.applyFixList(ctx, step, attempt, path, dir, description)
 }
@@ -331,9 +333,10 @@ func (e *Engine) recoverFixes(ctx context.Context, dir string, txn *fixTxn) (ste
 	return stepResult{}, nil
 }
 
-// finishFixes is the end of a committed transaction: the fix list counts as applied, so the
-// run's pending fixes are cleared when this step took them from there, and the follow-up run,
-// if the step has one, is started.
+// finishFixes is the end of a committed transaction: the follow-up run, if the step has one, is
+// started, and then the fix list counts as applied, so the run's pending fixes are cleared when
+// this step took them from there. The order matters: the pending fixes are what brings a resume
+// back here, so they are not cleared before the follow-up's id is saved in this run's state.
 func (e *Engine) finishFixes(ctx context.Context, step runsheet.Step, attempt int, txn *fixTxn, description string) (stepResult, error) {
 	err := e.event(rundir.EventFixesApplied, step.ID, attempt, map[string]any{
 		"edits": txn.Steps, "files": txn.Changed, "commit": txn.Commit,
@@ -341,13 +344,17 @@ func (e *Engine) finishFixes(ctx context.Context, step runsheet.Step, attempt in
 	if err != nil {
 		return stepResult{}, err
 	}
+	if step.Then != "" {
+		cause, err := e.startFollowup(ctx, step, attempt)
+		if err != nil {
+			return stepResult{}, err
+		}
+		if cause != nil {
+			return failed(description, ReasonRefused, "start the follow-up run: "+cause.Error()), nil
+		}
+	}
 	if step.Fixes == "" {
 		e.state.PendingFixes = ""
-	}
-	if step.Then != "" {
-		if err := e.startFollowup(ctx, step, attempt); err != nil {
-			return failed(description, ReasonRefused, "start the follow-up run: "+err.Error()), nil
-		}
 	}
 	return stepResult{Command: description}, nil
 }

@@ -597,7 +597,12 @@ or wrongly typed required field is invalid.
   `Options.StartFollowup` is called (the CLI starts a detached `harness run <sheet> --run-id
   <id> --parent <this run>`, the machinery of `--detach`). A crash in between is repaired on
   resume: the id is there, the folder has no state yet, the follow-up is started, never a
-  second folder. The child's engine writes `parent` into its state and takes the **judge round
+  second folder. The step's pending fix list is cleared only **after** the follow-up is started
+  (its id is saved in `state.json` first), and a resume looks at the step's transaction
+  **before** it asks whether any fix list is pending: a crash at any point between the commit
+  and the follow-up start (`committed`, `followup recorded`, `followup started` in the test
+  hook) ends in one follow-up, not in an `apply_fixes` step that passes with "no fix list to
+  apply" and skips it. The child's engine writes `parent` into its state and takes the **judge round
   counter** from its parent's state, so `limits.judge_rounds` holds for the whole chain. The
   parent ends `done` with `Outcome.Followup`, which the result line shows
   (`follow-up run <id>`), and `harness status` shows `parent` and `followup`. A `STALE` status

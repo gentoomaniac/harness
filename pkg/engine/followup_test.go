@@ -131,3 +131,47 @@ func TestThenNeedsAWayToStartTheFollowUp(t *testing.T) {
 		t.Errorf("New() error = %v", err)
 	}
 }
+
+// judgeThenSheet is the judge sheet with a follow-up run after its apply_fixes step, which takes
+// the fix list of the verdict (no `fixes:`), so the run's pending fixes are what it applies.
+var judgeThenSheet = strings.Replace(judgeSheet, "  - id: after\n    kind: command\n    command: echo after\n", "", 1) + "    then: next.yaml\n"
+
+// A crash at any point between the commit and the start of the follow-up must not lose the
+// follow-up: the resume finishes the committed transaction before it asks whether any fixes are
+// pending, and starts the follow-up once, with the id saved in the parent.
+func TestApplyFixesFollowUpSurvivesACrashAtEveryPoint(t *testing.T) {
+	for _, stage := range []string{"committed", "followup recorded", "followup started"} {
+		t.Run(stage, func(t *testing.T) {
+			ws := judgeWorkspace(t, "stop")
+			ws.write("next.yaml", nextSheet)
+			engine, run := ws.engine(judgeThenSheet, func(o *Options) { o.StartFollowup = (&followupRecorder{}).start })
+			mustRun(t, engine)
+			ws.submit(run, false, pageFixes)
+			before := ws.head()
+
+			crashing := ws.engineOn(run, judgeThenSheet, func(o *Options) { o.StartFollowup = (&followupRecorder{}).start })
+			crashing.hooks.afterFixStage = func(got string) error {
+				if got == stage {
+					return errCrash
+				}
+				return nil
+			}
+			if _, err := crashing.Resume(context.Background()); !errors.Is(err, errCrash) {
+				t.Fatalf("no crash at %q: %v", stage, err)
+			}
+
+			recorder := &followupRecorder{}
+			outcome, err := ws.engineOn(run, judgeThenSheet, func(o *Options) { o.StartFollowup = recorder.start }).Resume(context.Background())
+			if err != nil || outcome.Status != rundir.StatusDone {
+				t.Fatalf("outcome = %+v, %v", outcome, err)
+			}
+			state := loadState(t, run)
+			if len(recorder.started) != 1 || state.Followup == "" || recorder.started[0].Run.ID != state.Followup || outcome.Followup != state.Followup {
+				t.Errorf("follow-ups started by the resume: %d, state %q, outcome %q", len(recorder.started), state.Followup, outcome.Followup)
+			}
+			if state.PendingFixes != "" || ws.git("rev-list", "--count", before+"..HEAD") != "1" {
+				t.Errorf("pending %q, %s commits", state.PendingFixes, ws.git("rev-list", "--count", before+"..HEAD"))
+			}
+		})
+	}
+}

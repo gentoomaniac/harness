@@ -558,4 +558,8 @@ staged (recorded before it starts) are unstaged. Recovery asked "is HEAD our com
 top; it now looks for the trailer in the history since the recorded HEAD, and a moved HEAD
 without our commit is `recovery_required` instead of a guess, because the wrong guess (restore
 files under a commit that holds the fix) loses committed work. A `git commit` that fails after
-it updated HEAD (a slow hook) gets the same check before any file is put back.
+it updated HEAD (a slow hook) gets the same check before any file is put back. The step cleared `pending_fixes` in memory before the follow-up was started, and the
+save that recorded the follow-up's id carried the cleared value; a crash right after it made the
+resume see "nothing pending", pass the step and never start the follow-up, which is a skipped
+step, the worst kind of bug. The step now finishes a recorded transaction before it looks at
+pending fixes, and clears them last.

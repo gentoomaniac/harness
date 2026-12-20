@@ -160,9 +160,9 @@ type testHooks struct {
 	// beforeAbortSignal is called after an abort verdict is saved and before the wrapper is
 	// signalled.
 	beforeAbortSignal func() error
-	// afterFixStage is called after each stage of an apply_fixes transaction: the phases of
-	// fixtxn.go ("applying", "applied", ...) and "wrote <file>" after each file of the exact
-	// edits. Its error ends the run there, as a crash would.
+	// afterFixStage is called after each stage of an apply_fixes step: the phases of
+	// fixtxn.go ("applying", "applied", ...), "wrote <file>" after each file of the exact
+	// edits, and "followup recorded" and "followup started" around the start of the follow-up. Its error ends the run there, as a crash would.
 	afterFixStage func(stage string) error
 	// afterDirSync is called with each folder startFixTxn fsynced.
 	afterDirSync func(folder string)
