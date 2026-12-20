@@ -98,16 +98,23 @@ What happens when a run escalates.
 | `judge.command` | none | required for mode `call`; split into arguments like every command (no shell), then `{packet}` (the step's `packet_path`, required), `{round}` (the number of the judge round), `{run}` (the run id) and `{verdict_dir}` (the folder below) are replaced inside the arguments, so a path with spaces stays one argument. The command must match the `commands.allow` list like any other. It writes `verdict.md` and optionally `fixes.json` into `{verdict_dir}` |
 | `judge.verdict_dir` | the round folder, `judge/round-<n>` of the run | the folder the judge writes `verdict.md` and `fixes.json` into and the harness reads them back from; `harness verdict` writes there too. `{packet}`, `{round}` and `{run}` are replaced (a relative path is relative to the working directory); a project whose judge answers inside the packet can say `{packet}`. It must lie in the workspace and is made if it does not exist. Both files are read without following links and must be regular files with one name; they are protected from edits by fix lists and the model |
 
-## `[[mcp.servers]]`
+## `[mcp]` and `[[mcp.servers]]`
 
-MCP servers whose tools a model may be offered (planned). One table per server.
+MCP servers whose tools a model may be offered. A server is connected at the first step that
+is allowed one of its tools (`model_tools` in the run sheet, `docs/runsheet.md`), never before,
+and stopped when the run ends. One table per server.
 
 | Key | Default | Meaning |
 |---|---|---|
+| `mcp.call_timeout` | `1m` | the longest connecting to a server, listing its tools, and each tool call may take; a call that takes longer is a tool error for the model |
 | `mcp.servers.name` | required | unique name; tools are called `<name>.<tool>` |
-| `mcp.servers.command` | none | program to start for a stdio server |
+| `mcp.servers.command` | none | program to start for a stdio server: no shell, in the workspace's working directory, in its own process group, which is killed at the end of the run |
 | `mcp.servers.args` | none | arguments of `command` |
 | `mcp.servers.env` | none | environment of `command`, a table of strings |
-| `mcp.servers.url` | none | address of an HTTP server |
+| `mcp.servers.url` | none | address of a server that speaks streamable HTTP |
 
 Exactly one of `command` and `url` is required.
+
+A server comes from this file, which its owner wrote, so it is trusted to run: a stdio server is
+**not** held to `commands.allow`, which binds what a run sheet and a model may start. What the
+server answers is untrusted text and treated like command output (`docs/design.md` section 8).

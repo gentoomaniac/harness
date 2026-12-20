@@ -569,3 +569,22 @@ to the next one (an `APPROVED` nobody gave this time), so old answers are moved 
 request is published and a verdict has to be at least as new as its request. The check is on
 the modification time of the file that is read, because a check on a path and a read of another
 file is the mistake of round 2 again.
+
+## Task 5: MCP in both directions (client)
+
+- **Official SDK, not a hand-rolled protocol.** The Go SDK of the protocol (v1.9.1, the newest
+  stable tag when this was built) gives the client, the server, the in-memory transport the
+  tests use and the JSON Schema validation (`jsonschema-go`). Adding it also raised
+  `golang.org/x/sys` to the version the SDK needs.
+- **The SDK starts child processes, but not the way `execx` does.** Its `CommandTransport` kills
+  only the leader, and a server that starts helpers would leave them behind. `execx.StartService`
+  starts the server in its own process group with the leader-not-reaped rule of `execx.Run`, and
+  the SDK's `IOTransport` talks over its pipes. The test has the server start a `sleep` and
+  checks that it is dead after `Close`.
+- **A failing server must not fail a run.** The model's call is the unit that degrades: a server
+  that does not start leaves its tools out of that call (with a warning), and every failure of
+  a call (schema mismatch, timeout, `isError`, a server that exits) is an "error: ..." answer
+  the model can react to. The test server's `die` tool calls `os.Exit` in the middle of a call.
+- **Stdio servers are not under `commands.allow`.** The allowlist binds what a sheet or a model
+  makes the harness start; an MCP server is started from the owner's config. Said in the docs so
+  nobody reads the allowlist as a guarantee about MCP servers.

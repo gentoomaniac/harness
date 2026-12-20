@@ -936,9 +936,28 @@ answers with it). Without a model nothing changes: a failed step goes straight t
 
 ## 8. MCP (R16)
 
-- **Client:** `[[mcp.servers]]` in `harness.toml` (`name`, `command` + `args` for stdio, or
-  `url` for streamable HTTP). Tools are named `<server>.<tool>` for the model and offered only
-  when the step's `model_tools` lists them. Results are capped like any output.
+- **Client (`pkg/mcpclient`, as built):** `[[mcp.servers]]` in `harness.toml` (`name`, `command` +
+  `args` + `env` for stdio, or `url` for streamable HTTP), `mcp.call_timeout` (default 1 min).
+  Built on the official Go SDK (`github.com/modelcontextprotocol/go-sdk`). A `Manager` per
+  engine connects **lazily**: nothing starts until a model call of a step whose `model_tools`
+  names a tool of that server. Tools are named `<server>.<tool>` exactly (no wildcards; the
+  longest configured server name that fits is the server), and the model is offered only the ones
+  named. `Check` refuses a name whose server is not configured; `Tools` leaves out a name whose
+  server cannot be started or does not have the tool and says why, so the call goes on without it.
+  - Arguments are validated against the tool's input schema (JSON Schema, 2020-12) before the
+    call; a mismatch is the tool's error answer and nothing is sent. Each call has the
+    `mcp.call_timeout` deadline.
+  - The answer is untrusted text: only text content is passed on (anything else is named as
+    left out), it is cut to 64 KB, control characters are escaped like command output (`capout.Escape`)
+    and the agent caps it to `limits.output_lines`/`output_bytes` like every tool result.
+    `limits.tool_calls` and the 8 KB first message bound what a call may take in altogether.
+  - A server that fails, answers with `isError`, times out or dies is a **tool error** for the
+    model ("error: ..."), never an error of the run. A dead server is not restarted within the
+    run (its calls keep failing); the next run starts fresh.
+  - A stdio server is a child in its own process group (`execx.StartService`, the machinery of
+    `execx.Run`): at the end of the run its stdin is closed, then the group gets SIGTERM and
+    SIGKILL, so what the server started dies with it. These servers are started from the config,
+    which the owner wrote, so they are **not** subject to the step allowlist (`commands.allow`).
 - **Server:** `harness mcp` (stdio) offers `run`, `status`, `resume`, `report`,
   `submit_verdict`, `list_runs`. `run` starts the engine in a detached `harness run` process
   and returns the run id at once. `submit_verdict` writes `verdict.md` and `fixes.json` into the

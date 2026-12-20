@@ -144,7 +144,9 @@ type Commands struct {
 
 // MCP lists the MCP servers whose tools a model may be offered.
 type MCP struct {
-	Servers []MCPServer `toml:"servers"`
+	// CallTimeout bounds connecting to a server, listing its tools and each tool call.
+	CallTimeout Duration    `toml:"call_timeout"`
+	Servers     []MCPServer `toml:"servers"`
 }
 
 // MCPServer is an MCP server started over stdio (Command, Args, Env) or reached by URL.
@@ -192,6 +194,7 @@ func defaults() Config {
 			FixesPerRound: 20, FixBytes: 1 << 20,
 		},
 		Judge: Judge{Mode: JudgeModeStop},
+		MCP:   MCP{CallTimeout: Duration(time.Minute)},
 		Git:   Git{Author: "harness <harness@localhost>", DefaultAuthor: true},
 	}
 }
@@ -347,6 +350,9 @@ func checkPlaceholders(value string, known ...string) error {
 
 func (c *Config) validateMCP() []error {
 	var errs []error
+	if c.MCP.CallTimeout <= 0 {
+		errs = append(errs, errors.New("mcp.call_timeout: must be greater than 0"))
+	}
 	seen := map[string]bool{}
 	for i, server := range c.MCP.Servers {
 		bad := func(format string, args ...any) {

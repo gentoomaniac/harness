@@ -1,0 +1,254 @@
+package mcpclient
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/gentoomaniac/harness/pkg/config"
+)
+
+// serverEnv makes the test binary run as an MCP server on stdio (see TestMain).
+const serverEnv = "MCPCLIENT_TEST_SERVER"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(serverEnv) != "" {
+		if err := testServer().Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	os.Exit(m.Run())
+}
+
+type echoArgs struct {
+	Text string `json:"text" jsonschema:"the text to echo"`
+	N    int    `json:"n,omitempty"`
+}
+
+type noArgs struct{}
+
+func text(s string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
+}
+
+// testServer is the MCP server of these tests: a few tools that answer, fail, hang, flood and
+// leave a child behind.
+func testServer() *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	mcp.AddTool(server, &mcp.Tool{Name: "echo", Description: "Echo the text."}, func(_ context.Context, _ *mcp.CallToolRequest, in echoArgs) (*mcp.CallToolResult, any, error) {
+		return text("echo: " + in.Text), nil, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "fail"}, func(context.Context, *mcp.CallToolRequest, noArgs) (*mcp.CallToolResult, any, error) {
+		return nil, nil, fmt.Errorf("the disk is on fire")
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "hang"}, func(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "flood"}, func(context.Context, *mcp.CallToolRequest, noArgs) (*mcp.CallToolResult, any, error) {
+		lines := make([]string, 200)
+		for i := range lines {
+			lines[i] = fmt.Sprintf("line %03d \x1b[31mred\x1b[0m", i)
+		}
+		return text(strings.Join(lines, "\n")), nil, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "die"}, func(context.Context, *mcp.CallToolRequest, noArgs) (*mcp.CallToolResult, any, error) {
+		os.Exit(3)
+		return nil, nil, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "spawn"}, func(context.Context, *mcp.CallToolRequest, noArgs) (*mcp.CallToolResult, any, error) {
+		child := exec.Command("sleep", "60")
+		if err := child.Start(); err != nil {
+			return nil, nil, err
+		}
+		return text(strconv.Itoa(child.Process.Pid)), nil, nil
+	})
+	return server
+}
+
+// inMemoryManager serves testServer over the SDK's in-memory transport.
+func inMemoryManager(t *testing.T, timeout time.Duration) *Manager {
+	t.Helper()
+	manager := New([]config.MCPServer{{Name: "docs", Command: "unused"}}, t.TempDir(), timeout)
+	manager.dial = func(config.MCPServer, string) (mcp.Transport, func(), error) {
+		serverSide, clientSide := mcp.NewInMemoryTransports()
+		go func() { _ = testServer().Run(context.Background(), serverSide) }()
+		return clientSide, nil, nil
+	}
+	t.Cleanup(manager.Close)
+	return manager
+}
+
+// stdioManager runs testServer as a child process of the test binary.
+func stdioManager(t *testing.T, timeout time.Duration) *Manager {
+	t.Helper()
+	server := config.MCPServer{Name: "docs", Command: os.Args[0], Env: map[string]string{serverEnv: "1"}}
+	manager := New([]config.MCPServer{server}, t.TempDir(), timeout)
+	t.Cleanup(manager.Close)
+	return manager
+}
+
+func callTool(t *testing.T, manager *Manager, name, arguments string) (string, error) {
+	t.Helper()
+	offered, problems := manager.Tools(context.Background(), []string{name})
+	if len(problems) > 0 || len(offered) != 1 {
+		t.Fatalf("Tools(%s) = %d tools, problems %v", name, len(offered), problems)
+	}
+	return offered[0].Run(context.Background(), json.RawMessage(arguments))
+}
+
+func TestToolsOffersOnlyTheAllowedOnes(t *testing.T) {
+	manager := inMemoryManager(t, 5*time.Second)
+	offered, problems := manager.Tools(context.Background(), []string{"docs.echo"})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	if len(offered) != 1 || offered[0].Def.Name != "docs.echo" || !offered[0].External {
+		t.Fatalf("offered = %+v", offered)
+	}
+	if !strings.Contains(string(offered[0].Def.Parameters), `"text"`) {
+		t.Errorf("the schema of the tool is not passed on: %s", offered[0].Def.Parameters)
+	}
+	if offered, _ := manager.Tools(context.Background(), nil); len(offered) != 0 {
+		t.Errorf("a step without model_tools was offered %d tools", len(offered))
+	}
+}
+
+func TestToolsTellsWhatIsMissingInsteadOfFailing(t *testing.T) {
+	manager := inMemoryManager(t, 5*time.Second)
+	offered, problems := manager.Tools(context.Background(), []string{"docs.nothing", "other.echo", "docs.echo"})
+	if len(offered) != 1 || offered[0].Def.Name != "docs.echo" {
+		t.Errorf("offered = %+v", offered)
+	}
+	if len(problems) != 2 || !strings.Contains(problems[0], "no such tool") || !strings.Contains(problems[1], "no such MCP server") {
+		t.Errorf("problems = %q", problems)
+	}
+}
+
+func TestToolsReportsAServerThatDoesNotStart(t *testing.T) {
+	manager := New([]config.MCPServer{{Name: "docs", Command: "/nonexistent/server"}}, t.TempDir(), time.Second)
+	offered, problems := manager.Tools(context.Background(), []string{"docs.echo"})
+	if len(offered) != 0 || len(problems) != 1 || !strings.Contains(problems[0], "cannot be started") {
+		t.Errorf("offered %v, problems %q", offered, problems)
+	}
+}
+
+func TestCheckRefusesAnUnknownServer(t *testing.T) {
+	manager := New([]config.MCPServer{{Name: "docs", Command: "x"}, {Name: "a.b", Command: "x"}}, "", time.Second)
+	if err := manager.Check([]string{"docs.search", "a.b.tool"}); err != nil {
+		t.Errorf("Check: %v", err)
+	}
+	if err := manager.Check([]string{"docs.search", "web.fetch"}); err == nil || !strings.Contains(err.Error(), "web.fetch") {
+		t.Errorf("Check = %v, want an error naming web.fetch", err)
+	}
+	if err := manager.Check([]string{"docs"}); err == nil {
+		t.Error("a name without a tool part was accepted")
+	}
+}
+
+func TestCallRunsTheToolAndValidatesArguments(t *testing.T) {
+	manager := inMemoryManager(t, 5*time.Second)
+	got, err := callTool(t, manager, "docs.echo", `{"text":"hi"}`)
+	if err != nil || got != "echo: hi" {
+		t.Fatalf("call = %q, %v", got, err)
+	}
+	for _, bad := range []string{`{}`, `{"text":5}`, `{"text":"x","extra":1}`, `[1]`, `"x"`} {
+		if _, err := callTool(t, manager, "docs.echo", bad); err == nil {
+			t.Errorf("arguments %s were not refused", bad)
+		}
+	}
+}
+
+func TestCallTurnsServerFailuresIntoToolErrors(t *testing.T) {
+	manager := inMemoryManager(t, 5*time.Second)
+	if _, err := callTool(t, manager, "docs.fail", `{}`); err == nil || !strings.Contains(err.Error(), "the disk is on fire") {
+		t.Errorf("a failing tool gave %v", err)
+	}
+}
+
+func TestCallTimesOut(t *testing.T) {
+	manager := inMemoryManager(t, 200*time.Millisecond)
+	start := time.Now()
+	_, err := callTool(t, manager, "docs.hang", `{}`)
+	if err == nil || !strings.Contains(err.Error(), "did not answer within") {
+		t.Errorf("a hanging tool gave %v", err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Errorf("the call took %s", time.Since(start))
+	}
+}
+
+func TestResultIsEscaped(t *testing.T) {
+	manager := inMemoryManager(t, 5*time.Second)
+	got, err := callTool(t, manager, "docs.flood", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsRune(got, 0x1b) || !strings.Contains(got, `\u001b[31mred`) {
+		t.Errorf("control characters were not escaped: %q", got[:80])
+	}
+}
+
+func TestStdioServerEndToEnd(t *testing.T) {
+	manager := stdioManager(t, 10*time.Second)
+	got, err := callTool(t, manager, "docs.echo", `{"text":"over stdio"}`)
+	if err != nil || got != "echo: over stdio" {
+		t.Fatalf("call = %q, %v", got, err)
+	}
+}
+
+func TestServerThatDiesIsAToolError(t *testing.T) {
+	manager := stdioManager(t, 10*time.Second)
+	if _, err := callTool(t, manager, "docs.die", `{}`); err == nil {
+		t.Error("a server that exited mid-call gave no error")
+	}
+}
+
+func TestCloseKillsWhatTheServerLeftBehind(t *testing.T) {
+	manager := stdioManager(t, 10*time.Second)
+	got, err := callTool(t, manager, "docs.spawn", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if syscall.Kill(pid, 0) != nil {
+		t.Fatalf("the server's child %d is not running", pid)
+	}
+
+	manager.Close()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if syscall.Kill(pid, 0) == nil {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Fatal("the server's child outlived Close")
+	}
+}
+
+func TestStreamableHTTPServer(t *testing.T) {
+	httpServer := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return testServer() }, nil))
+	defer httpServer.Close()
+	manager := New([]config.MCPServer{{Name: "docs", URL: httpServer.URL}}, t.TempDir(), 5*time.Second)
+	defer manager.Close()
+	got, err := callTool(t, manager, "docs.echo", `{"text":"over http"}`)
+	if err != nil || got != "echo: over http" {
+		t.Fatalf("call = %q, %v", got, err)
+	}
+}

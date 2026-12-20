@@ -22,6 +22,9 @@ import (
 type Tool struct {
 	Def model.ToolDef
 	Run func(ctx context.Context, arguments json.RawMessage) (string, error)
+	// External is true for a tool that runs outside the harness (an MCP tool); its calls are
+	// events of their own.
+	External bool
 }
 
 // Files is what the file tools may touch: the files a step names. Make it with NewFiles; the
