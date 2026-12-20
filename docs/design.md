@@ -940,9 +940,13 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   `args` + `env` for stdio, or `url` for streamable HTTP), `mcp.call_timeout` (default 1 min).
   Built on the official Go SDK (`github.com/modelcontextprotocol/go-sdk`). A `Manager` per
   engine connects **lazily**: nothing starts until a model call of a step whose `model_tools`
-  names a tool of that server. Tools are named `<server>.<tool>` exactly (no wildcards; the
-  longest configured server name that fits is the server), and the model is offered only the ones
-  named. `Check` refuses a name whose server is not configured; `Tools` leaves out a name whose
+  names a tool of that server. Tools are named `<server>.<tool>` in the sheet exactly (no
+  wildcards; the longest configured server name that fits is the server), and the model is offered
+  only the ones named, as `<server>__<tool>` (OpenAI-compatible APIs take only `[A-Za-z0-9_-]{1,64}`
+  as a function name; every other character becomes `_`). The `Check` at engine creation refuses
+  two names of a step that end up the same for the model, and a name over 64 characters; calls
+  map back through the tool each offered name was made for, so the dotted name never has to be
+  parsed again. `Check` refuses a name whose server is not configured; `Tools` leaves out a name whose
   server cannot be started or does not have the tool and says why, so the call goes on without it.
   - **The catalog is budgeted too:** a server's tool list is read in at most 16 pages and at most
     256 tools are kept; a tool whose name is over 128 bytes, whose input schema is over 16 KiB

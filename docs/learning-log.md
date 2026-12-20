@@ -585,10 +585,13 @@ file is the mistake of round 2 again.
   that does not start leaves its tools out of that call (with a warning), and every failure of
   a call (schema mismatch, timeout, `isError`, a server that exits) is an "error: ..." answer
   the model can react to. The test server's `die` tool calls `os.Exit` in the middle of a call.
-- **The model sees the tool names with a dot.** `<server>.<tool>` is what the design says and
-  what the sheet writes, and the replay test passes it through. Some OpenAI-compatible servers
-  restrict function names to `[A-Za-z0-9_-]`; if a live model refuses the names, the fix is
-  to map them in `pkg/model`, not to rename them in sheets.
+- **The model sees the tool names with `__`, the sheet with a dot.** The first version offered
+  `<server>.<tool>`, which the replay test passed through, and noted that OpenAI-compatible
+  servers restrict function names to `[A-Za-z0-9_-]{1,64}`. A real model API would have
+  refused every request with an MCP tool in it, so the name is now made for the model
+  (`<server>__<tool>`, other characters `_`) while sheets keep the dotted form that names a
+  server unambiguously. Sanitising can make two names equal, which is refused when the engine is
+  made, not discovered by the model API in the middle of a run.
 - **The server starts runs the way the CLI does, not a second way.** `run` and `resume` call
   `cli.Env.Launch`/`LaunchResume`, which `run --detach` and `resume --detach` use too, so a run
   started by a coordinator has the same log, session and lock behaviour as one started by a

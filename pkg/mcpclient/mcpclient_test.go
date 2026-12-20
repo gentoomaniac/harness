@@ -121,7 +121,7 @@ func TestToolsOffersOnlyTheAllowedOnes(t *testing.T) {
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
-	if len(offered) != 1 || offered[0].Def.Name != "docs.echo" || !offered[0].External {
+	if len(offered) != 1 || offered[0].Def.Name != "docs__echo" || !offered[0].External {
 		t.Fatalf("offered = %+v", offered)
 	}
 	if !strings.Contains(string(offered[0].Def.Parameters), `"text"`) {
@@ -135,7 +135,7 @@ func TestToolsOffersOnlyTheAllowedOnes(t *testing.T) {
 func TestToolsTellsWhatIsMissingInsteadOfFailing(t *testing.T) {
 	manager := inMemoryManager(t, 5*time.Second)
 	offered, problems := manager.Tools(context.Background(), []string{"docs.nothing", "other.echo", "docs.echo"})
-	if len(offered) != 1 || offered[0].Def.Name != "docs.echo" {
+	if len(offered) != 1 || offered[0].Def.Name != "docs__echo" {
 		t.Errorf("offered = %+v", offered)
 	}
 	if len(problems) != 2 || !strings.Contains(problems[0], "no such tool") || !strings.Contains(problems[1], "no such MCP server") {
@@ -357,5 +357,33 @@ func TestErrorTextFromAServerIsEscapedAndCapped(t *testing.T) {
 	got := say(fmt.Errorf("bad \x1b[31m%s", strings.Repeat("x", 5000)))
 	if strings.ContainsRune(got, 0x1b) || len([]rune(got)) > maxErrorRunes {
 		t.Errorf("error text = %q", got)
+	}
+}
+
+func TestModelNamesFitWhatTheAPIsAccept(t *testing.T) {
+	for server, want := range map[string]string{
+		"docs.echo":                        "docs__echo",
+		"my.server.get page":               "my__server_get_page",
+		"docs.sch\u00e4rf\u202e":           "docs__sch_rf_",
+		"docs." + strings.Repeat("x", 100): "docs__" + strings.Repeat("x", 100),
+	} {
+		name, tool, _ := strings.Cut(server, ".")
+		if got := modelName(name, tool); got != want {
+			t.Errorf("modelName(%q, %q) = %q, want %q", name, tool, got, want)
+		}
+	}
+}
+
+func TestCheckRefusesNamesThatCannotBeOfferedToTheModel(t *testing.T) {
+	servers := []config.MCPServer{{Name: "a", Command: "x"}, {Name: "a_b", Command: "x"}, {Name: "a.b", Command: "x"}, {Name: "docs", Command: "x"}}
+	manager := New(servers, t.TempDir(), time.Second)
+	if err := manager.Check([]string{"docs.get.page", "a.b.c"}); err != nil {
+		t.Errorf("fine names: %v", err)
+	}
+	if err := manager.Check([]string{"a_b.c", "a.b.c"}); err == nil || !strings.Contains(err.Error(), "both become") {
+		t.Errorf("a collision: %v", err)
+	}
+	if err := manager.Check([]string{"docs." + strings.Repeat("x", 60)}); err == nil || !strings.Contains(err.Error(), "64") {
+		t.Errorf("a name that is too long: %v", err)
 	}
 }

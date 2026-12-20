@@ -1,6 +1,9 @@
 // Package mcpclient lets a model use the tools of the MCP servers in the config (R16,
 // design.md §8). Servers are connected lazily, at the first step that is allowed one of their
-// tools; a step is offered only the tools its `model_tools` names, as "<server>.<tool>".
+// tools; a step is offered only the tools its `model_tools` names, written "<server>.<tool>".
+//
+// The model is offered a tool as "<server>__<tool>", not "<server>.<tool>" as a sheet names
+// it: OpenAI-compatible APIs allow only letters, digits, _ and - in a function name, at most 64.
 //
 // Everything a server says is untrusted text: arguments are checked against the tool's input
 // schema before a call, each call has a deadline, and the result goes back to the model with
@@ -86,13 +89,38 @@ func New(servers []config.MCPServer, dir string, callTimeout time.Duration) *Man
 	return &Manager{servers: byName, dir: dir, timeout: callTimeout, dial: dial, conns: map[string]*connection{}}
 }
 
-// Check reports allowed names that name no configured server. It connects to nothing; whether
-// a server has the tool is only known once it is asked.
+// maxModelNameBytes is the longest function name the model APIs take.
+const maxModelNameBytes = 64
+
+// modelName is the name the model sees for a server's tool: the two names joined with "__",
+// every character the APIs do not take replaced by "_".
+func modelName(server, tool string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x80 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return r
+		}
+		return '_'
+	}, server+"__"+tool)
+}
+
+// Check reports allowed names that cannot be offered: one that names no configured server, one
+// whose model name is too long, and two that end up with the same model name. It connects to
+// nothing; whether a server has the tool is only known once it is asked.
 func (m *Manager) Check(allowed []string) error {
+	seen := map[string]string{}
 	for _, name := range allowed {
-		if _, _, ok := m.split(name); !ok {
+		server, tool, ok := m.split(name)
+		if !ok {
 			return fmt.Errorf("model_tools %q: there is no [[mcp.servers]] entry for it (names are <server>.<tool>)", name)
 		}
+		offered := modelName(server, tool)
+		if len(offered) > maxModelNameBytes {
+			return fmt.Errorf("model_tools %q: the model would see it as %q, over the %d characters a function name may have; rename the server", name, offered, maxModelNameBytes)
+		}
+		if other, taken := seen[offered]; taken && other != name {
+			return fmt.Errorf("model_tools %q and %q both become %q for the model; allow only one of them", other, name, offered)
+		}
+		seen[offered] = name
 	}
 	return nil
 }
@@ -132,7 +160,7 @@ func (m *Manager) Tools(ctx context.Context, allowed []string) (offered []tools.
 			problems = append(problems, fmt.Sprintf("%s: server %q has no such tool (it offers %s)", name, serverName, capout.OneLine(strings.Join(conn.toolNames(), ", "), maxErrorRunes)))
 			continue
 		}
-		made, err := conn.makeTool(name, tool, m.timeout)
+		made, err := conn.makeTool(modelName(serverName, toolName), tool, m.timeout)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
 			continue
@@ -298,7 +326,7 @@ func (c *connection) toolNames() []string {
 	return names
 }
 
-// makeTool wraps one server tool as a model tool called name ("<server>.<tool>").
+// makeTool wraps one server tool as a model tool called name (its modelName).
 func (c *connection) makeTool(name string, tool *mcp.Tool, timeout time.Duration) (tools.Tool, error) {
 	schemaJSON, err := json.Marshal(tool.InputSchema)
 	if err != nil {

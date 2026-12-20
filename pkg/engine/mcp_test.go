@@ -58,7 +58,7 @@ func TestModelCallsAnMCPToolEndToEnd(t *testing.T) {
 	ws.cfg.Limits.Nudges, ws.cfg.Limits.ToolRounds = 2, 12
 	withDocsServer(ws, os.Args[0])
 	replay := model.NewReplay(
-		model.ToolResponse("docs.echo", `{"text":"hi"}`),
+		model.ToolResponse("docs__echo", `{"text":"hi"}`),
 		editCall(`{"file":"greeting.txt","old":"hello","new":"goodbye"}`),
 		doneCall("done"))
 	engine, run := ws.engine(mcpWordsSheet, func(o *Options) { o.Model = replay })
@@ -73,7 +73,7 @@ func TestModelCallsAnMCPToolEndToEnd(t *testing.T) {
 	for _, def := range requests[0].Tools {
 		offered = append(offered, def.Name)
 	}
-	if !strings.Contains(strings.Join(offered, ","), "docs.echo") {
+	if !strings.Contains(strings.Join(offered, ","), "docs__echo") {
 		t.Errorf("the model was offered %v", offered)
 	}
 	answer := requests[1].Messages[len(requests[1].Messages)-1]
@@ -102,7 +102,7 @@ func TestMissingMCPServerLeavesTheToolOutAndTheRunGoesOn(t *testing.T) {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 	for _, def := range replay.Requests()[0].Tools {
-		if def.Name == "docs.echo" {
+		if def.Name == "docs__echo" {
 			t.Error("a tool of a server that did not start was offered")
 		}
 	}
