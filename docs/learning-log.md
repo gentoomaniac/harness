@@ -589,6 +589,12 @@ file is the mistake of round 2 again.
   what the sheet writes, and the replay test passes it through. Some OpenAI-compatible servers
   restrict function names to `[A-Za-z0-9_-]`; if a live model refuses the names, the fix is
   to map them in `pkg/model`, not to rename them in sheets.
+- **The server starts runs the way the CLI does, not a second way.** `run` and `resume` call
+  `cli.Env.Launch`/`LaunchResume`, which `run --detach` and `resume --detach` use too, so a run
+  started by a coordinator has the same log, session and lock behaviour as one started by a
+  person. Getting there meant splitting `Env.Run` (options, engine, detach) and giving
+  `resume` a `--detach`. The server's own tests start the real binary: a mocked launcher would
+  not have caught that a detached child needs the config next to the sheet.
 - **Stdio servers are not under `commands.allow`.** The allowlist binds what a sheet or a model
   makes the harness start; an MCP server is started from the owner's config. Said in the docs so
   nobody reads the allowlist as a guarantee about MCP servers.

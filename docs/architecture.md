@@ -374,7 +374,7 @@ Known limits (design §7): an allowed project script can write anywhere; descend
 the process group via `setsid` are not tracked; the gap between a path check and its use; a
 repository's own `.git/config`; kernels without pidfds.
 
-## 7. MCP in both directions *(client built, server planned)*
+## 7. MCP in both directions
 
 ```mermaid
 flowchart LR
@@ -392,9 +392,10 @@ flowchart LR
   checked against the tool's schema, each call has a deadline, results are escaped and capped
   like any output, and a failing server is a tool error. A stdio server is a child in its own
   process group, killed at the end of the run. Each call is an `mcp_call` event.
-- **Server:** a coordinator starts runs (detached, gets the run id back), reads status, and
-  hands in a judge verdict while a run waits in judge mode `stop`. All writers take the run
-  lock.
+- **Server:** a coordinator starts runs (detached, gets the run id back), reads status and
+  the run list, resumes runs and reads their summary. Inputs are validated and paths stay inside
+  the workspace. Handing in a judge verdict while a run waits in judge mode `stop` comes next
+  to these (`submit_verdict`); all writers take the run lock.
 
 ## 8. The run folder
 

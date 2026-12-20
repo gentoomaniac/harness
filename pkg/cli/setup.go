@@ -73,6 +73,13 @@ func (e Env) loadConfig(explicit, sheetPath string) (*config.Config, error) {
 	return config.LoadWithWorkspace(path, e.Workspace)
 }
 
+// LoadConfig finds and loads the config like the commands do: the explicit path, else
+// harness.toml in the current directory or the --workspace folder.
+func (e Env) LoadConfig(explicit string) (*config.Config, error) { return e.loadConfig(explicit, "") }
+
+// OpenRun opens the run with the given id, or the latest run when id is empty.
+func (e Env) OpenRun(id string) (*rundir.Run, error) { return e.openRun(id) }
+
 // workspace returns the workspace root and deny list that the commands working on existing
 // runs need. It comes from the config; with --workspace and no config file it is that folder.
 func (e Env) workspace(explicitConfig string) (root string, deny []string, err error) {

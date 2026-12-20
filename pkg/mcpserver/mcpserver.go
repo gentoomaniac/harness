@@ -1,0 +1,264 @@
+// Package mcpserver is `harness mcp`: the harness as an MCP server, so a coordinator (Claude
+// Code, say) can start runs, follow them and hand in judge verdicts (R16, design.md §8).
+//
+// Everything a client sends is untrusted. Each argument is validated before it is used, sizes
+// are capped, a path must lie inside the workspace and pass the same guard the engine uses, and
+// nothing goes through a shell. A tool that cannot do what was asked answers with an error that
+// says what to do instead.
+package mcpserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/gentoomaniac/harness/pkg/capout"
+	"github.com/gentoomaniac/harness/pkg/cli"
+	"github.com/gentoomaniac/harness/pkg/pathguard"
+	"github.com/gentoomaniac/harness/pkg/rundir"
+)
+
+// Caps on what a client may send, and on what a tool answers with.
+const (
+	maxPathBytes   = 4096
+	maxVars        = 32
+	maxVarBytes    = 4096
+	maxSheetBytes  = 1 << 20
+	defaultRuns    = 20
+	maxRuns        = 100
+	maxReportBytes = 16 << 10
+	// reportEvents is how many of the last events the summary of a run shows.
+	reportEvents = 15
+)
+
+// Server is the harness's MCP tools over one workspace.
+type Server struct {
+	env cli.Env
+}
+
+// New makes the MCP server of the workspace env describes: its config is found like for any
+// command (`harness.toml` in the current directory or the --workspace folder, or next to a
+// sheet). A run or resume starts a detached process of env.Executable, or of this binary.
+func New(env cli.Env) *mcp.Server {
+	s := &Server{env: env}
+	server := mcp.NewServer(&mcp.Implementation{Name: "harness", Version: env.Version}, &mcp.ServerOptions{
+		Instructions: "Drive harness runs: run starts a run sheet in the background and returns its id; " +
+			"status and report show where it stands; list_runs lists runs; resume continues a run that stopped, " +
+			"escalated or was interrupted.",
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "run", Description: "Start a run sheet in the background and return the run id at once. The sheet must lie inside the workspace. Follow the run with status."}, s.run)
+	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Where a run stands: status, current step, job, counters, last incident, judge wait. Defaults to the latest run."}, s.status)
+	mcp.AddTool(server, &mcp.Tool{Name: "list_runs", Description: "The runs of the workspace, newest first."}, s.listRuns)
+	mcp.AddTool(server, &mcp.Tool{Name: "resume", Description: "Continue a stopped, escalated or interrupted run in the background. Refused for a finished run, a changed sheet or config, or a run another process drives."}, s.resume)
+	mcp.AddTool(server, &mcp.Tool{Name: "report", Description: "The report of a run (its summary from the run's state and events until the full report exists). Defaults to the latest run."}, s.report)
+	return server
+}
+
+// RunArgs are the arguments of the run tool.
+type RunArgs struct {
+	Sheet string            `json:"sheet" jsonschema:"path of the run sheet, inside the workspace (relative to its working directory, or absolute)"`
+	Vars  map[string]string `json:"vars,omitempty" jsonschema:"variables of the sheet, name to value"`
+}
+
+// Started is what run and resume answer with.
+type Started struct {
+	RunID string `json:"run_id,omitempty"`
+	// Folder is the run folder.
+	Folder string `json:"folder,omitempty"`
+	// Log is the output of the background process.
+	Log  string `json:"log"`
+	Next string `json:"next"`
+}
+
+func (s *Server) run(_ context.Context, _ *mcp.CallToolRequest, args RunArgs) (*mcp.CallToolResult, Started, error) {
+	cfg, err := s.env.LoadConfig("")
+	if err != nil {
+		return nil, Started{}, err
+	}
+	sheet, err := checkSheet(cfg.Workspace.Root, cfg.Workspace.Deny, cfg.Workspace.WorkDir(), args.Sheet)
+	if err != nil {
+		return nil, Started{}, err
+	}
+	vars, err := checkVars(args.Vars)
+	if err != nil {
+		return nil, Started{}, err
+	}
+	id, logPath, err := s.env.Launch(cli.RunArgs{Sheet: sheet, Vars: vars})
+	if err != nil {
+		return nil, Started{}, err
+	}
+	run, err := s.env.OpenRun(id)
+	if err != nil {
+		return nil, Started{}, err
+	}
+	return nil, Started{RunID: id, Folder: run.Dir, Log: logPath, Next: "follow it with the status tool, run_id " + id}, nil
+}
+
+// checkSheet returns the absolute path of the sheet, which must be a regular file of a sane
+// size inside the workspace, outside its deny list, with no symlink on the way.
+func checkSheet(root string, deny []string, workDir, sheet string) (string, error) {
+	if sheet == "" || len(sheet) > maxPathBytes || strings.ContainsRune(sheet, 0) {
+		return "", fmt.Errorf("sheet: give the path of a run sheet (at most %d bytes)", maxPathBytes)
+	}
+	guard, err := pathguard.New(root, deny)
+	if err != nil {
+		return "", err
+	}
+	defer guard.Close()
+	rel, err := guard.RelNoSymlinks(workDir, sheet)
+	if err != nil {
+		return "", fmt.Errorf("sheet %q is refused: %w; use a sheet inside the workspace %s", sheet, err, root)
+	}
+	path := filepath.Join(root, rel)
+	info, err := os.Lstat(path)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("sheet %q: %w", sheet, err)
+	case !info.Mode().IsRegular():
+		return "", fmt.Errorf("sheet %q is not a regular file", sheet)
+	case info.Size() > maxSheetBytes:
+		return "", fmt.Errorf("sheet %q is %d bytes, over the limit of %d", sheet, info.Size(), maxSheetBytes)
+	}
+	return path, nil
+}
+
+// checkVars turns the variables into --var values. The name is checked when the sheet loads
+// (runsheet); here only the sizes and the count, and that a value is text a command can take.
+func checkVars(vars map[string]string) ([]string, error) {
+	if len(vars) > maxVars {
+		return nil, fmt.Errorf("vars: at most %d variables, got %d", maxVars, len(vars))
+	}
+	pairs := make([]string, 0, len(vars))
+	for name, value := range vars {
+		if len(name) > maxVarBytes || len(value) > maxVarBytes || strings.ContainsRune(name+value, 0) || strings.Contains(name, "=") {
+			return nil, fmt.Errorf("vars: variable %q is too long (at most %d bytes), has a NUL byte, or has = in its name", capout.OneLine(name, 40), maxVarBytes)
+		}
+		pairs = append(pairs, name+"="+value)
+	}
+	return pairs, nil
+}
+
+// RunIDArgs name a run; an empty id means the latest run.
+type RunIDArgs struct {
+	RunID string `json:"run_id,omitempty" jsonschema:"run id as list_runs shows it; default: the latest run"`
+}
+
+func (s *Server) status(_ context.Context, _ *mcp.CallToolRequest, args RunIDArgs) (*mcp.CallToolResult, cli.StatusView, error) {
+	run, err := s.env.OpenRun(args.RunID)
+	if err != nil {
+		return nil, cli.StatusView{}, err
+	}
+	view, err := cli.BuildStatus(run, time.Now())
+	return nil, view, err
+}
+
+// ListArgs are the arguments of list_runs.
+type ListArgs struct {
+	Limit int `json:"limit,omitempty" jsonschema:"how many runs to list, newest first (default 20, at most 100)"`
+}
+
+// RunRow is one run of list_runs.
+type RunRow struct {
+	RunID  string `json:"run_id"`
+	Status string `json:"status"`
+	// Driven is whether a harness process drives the run now.
+	Driven         bool    `json:"driven"`
+	Sheet          string  `json:"sheet,omitempty"`
+	StartedAt      string  `json:"started_at,omitempty"`
+	ElapsedSeconds float64 `json:"elapsed_seconds,omitempty"`
+	// Problem says why the run could not be read.
+	Problem string `json:"problem,omitempty"`
+}
+
+// RunList is the answer of list_runs.
+type RunList struct {
+	Runs []RunRow `json:"runs"`
+}
+
+func (s *Server) listRuns(_ context.Context, _ *mcp.CallToolRequest, args ListArgs) (*mcp.CallToolResult, RunList, error) {
+	limit := args.Limit
+	switch {
+	case limit < 0 || limit > maxRuns:
+		return nil, RunList{}, fmt.Errorf("limit: between 1 and %d", maxRuns)
+	case limit == 0:
+		limit = defaultRuns
+	}
+	cfg, err := s.env.LoadConfig("")
+	if err != nil {
+		return nil, RunList{}, err
+	}
+	ids, err := rundir.List(cfg.Workspace.Root)
+	if err != nil {
+		return nil, RunList{}, err
+	}
+	list := RunList{Runs: []RunRow{}}
+	for i := len(ids) - 1; i >= 0 && len(list.Runs) < limit; i-- {
+		row := RunRow{RunID: ids[i]}
+		run, err := rundir.Open(cfg.Workspace.Root, cfg.Workspace.Deny, ids[i])
+		if err == nil {
+			var view cli.StatusView
+			if view, err = cli.BuildStatus(run, time.Now()); err == nil {
+				row.Status, row.Driven, row.Sheet, row.ElapsedSeconds = view.Status, view.Driven, view.Sheet, view.ElapsedSeconds
+				if view.Status != "starting" {
+					row.StartedAt = view.StartedAt.UTC().Format(time.RFC3339)
+				}
+			}
+		}
+		if err != nil {
+			row.Status, row.Problem = "unreadable", err.Error()
+		}
+		list.Runs = append(list.Runs, row)
+	}
+	return nil, list, nil
+}
+
+func (s *Server) resume(_ context.Context, _ *mcp.CallToolRequest, args RunIDArgs) (*mcp.CallToolResult, Started, error) {
+	if args.RunID == "" {
+		return nil, Started{}, errors.New("run_id: required; list_runs shows the runs")
+	}
+	run, err := s.env.OpenRun(args.RunID)
+	if err != nil {
+		return nil, Started{}, err
+	}
+	logPath, err := s.env.LaunchResume(cli.ResumeArgs{RunID: run.ID})
+	if err != nil {
+		return nil, Started{}, err
+	}
+	return nil, Started{RunID: run.ID, Folder: run.Dir, Log: logPath, Next: "follow it with the status tool, run_id " + run.ID}, nil
+}
+
+// Report is the answer of report: the summary of the run from its state and events, which is
+// all there is until the full report (planned) exists.
+type Report struct {
+	RunID  string `json:"run_id"`
+	Report string `json:"report"`
+}
+
+func (s *Server) report(_ context.Context, _ *mcp.CallToolRequest, args RunIDArgs) (*mcp.CallToolResult, Report, error) {
+	run, err := s.env.OpenRun(args.RunID)
+	if err != nil {
+		return nil, Report{}, err
+	}
+	view, err := cli.BuildStatus(run, time.Now())
+	if err != nil {
+		return nil, Report{}, err
+	}
+	var text strings.Builder
+	cli.RenderStatus(&text, view)
+	text.WriteString("\nLast events:\n")
+	events, err := run.ReadEvents()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, Report{}, err
+	}
+	for _, event := range events[max(len(events)-reportEvents, 0):] {
+		text.WriteString(cli.FormatEvent(event) + "\n")
+	}
+	text.WriteString("\nThis is the summary from the run's state and events; the full report (harness report) is planned.\n")
+	return nil, Report{RunID: run.ID, Report: capout.Escape(capout.TruncateBytes(text.String(), maxReportBytes), "\n\t")}, nil
+}

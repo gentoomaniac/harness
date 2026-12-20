@@ -46,7 +46,7 @@ on a file, not project code).
 | `pkg/mcpclient` | connect to MCP servers from the config, expose allowlisted tools to `pkg/agent` (R16) |
 | `pkg/engine` | the step engine: kinds, `on_fail`, retries, limits, escalation, resume (R1, R3, R4, R8, R9, R12) |
 | `pkg/report` | `report.md` from `events.jsonl` (R11) |
-| `pkg/mcpserver` | `harness mcp`: drive runs over MCP (R16) |
+| `pkg/mcpserver` | `harness mcp`: drive runs over MCP (R16); sits on `pkg/cli` for the detached start and the status |
 | `pkg/session` *(planned)* | interactive chat sessions: turn loop, permissions, compaction, session folder (R17) |
 | `pkg/server` *(planned)* | `harness serve`: HTTP API, SSE event streams, token auth, embedded web UI (R18, R19) |
 | `web/` *(planned)* | the web UI source (TypeScript); built into `pkg/server/dist` and embedded (R19) |
@@ -966,11 +966,27 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     `execx.Run`): at the end of the run its stdin is closed, then the group gets SIGTERM and
     SIGKILL, so what the server started dies with it. These servers are started from the config,
     which the owner wrote, so they are **not** subject to the step allowlist (`commands.allow`).
-- **Server:** `harness mcp` (stdio) offers `run`, `status`, `resume`, `report`,
-  `submit_verdict`, `list_runs`. `run` starts the engine in a detached `harness run` process
-  and returns the run id at once. `submit_verdict` writes `verdict.md` and `fixes.json` into the
-  run's judge folder and resumes a run that waits in judge mode `stop`. Both take the run lock
-  (§5), so a verdict can't race a live run.
+- **Server (`pkg/mcpserver`, as built):** `harness mcp` (stdio) offers `run`, `status`, `resume`,
+  `report`, `submit_verdict`, `list_runs`, over the workspace of `--workspace` or the config
+  found like for any command. Everything the client sends is untrusted: the SDK checks the
+  arguments against each tool's schema first, then the tool checks sizes and paths itself.
+  - `run(sheet, vars)`: the sheet must be a regular file of at most 1 MB inside the workspace,
+    outside its deny list, with no symlink on the way (`pathguard`, the engine's own guard); at
+    most 32 variables of at most 4 KB (their names are checked when the sheet loads). It starts a
+    detached `harness run` (`cli.Env.Launch`, the machinery of `run --detach`, no shell) and
+    answers with the run id, folder and log at once. The config is the project's own, never an
+    argument.
+  - `status(run_id?)` answers with the `status --json` shape (`cli.StatusView`); the default is
+    the latest run. `list_runs(limit?)` lists the newest runs (default 20, at most 100).
+  - `resume(run_id)` starts a detached `harness resume` (`cli.Env.LaunchResume`); the engine's
+    refusals (finished run, changed sheet or config, a run another process drives) come back as
+    the tool's error.
+  - `report(run_id?)`: the full `report.md` (planned) does not exist yet, so the answer is the
+    run's summary from its state and events (the status screen and the last 15 events,
+    capped at 16 KB), and says so.
+  - A tool that cannot do what was asked answers with an error text (`isError`), not a protocol
+    error; run ids go through `rundir.Open`, which refuses anything but a folder of the
+    workspace's runs.
 
 ## 9. Observability (R10, R11, R14)
 
