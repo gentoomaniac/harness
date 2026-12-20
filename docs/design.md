@@ -1747,8 +1747,10 @@ sequenceDiagram
 ### Mounts and environment
 
 - The workspace at the same path as on the host, read-write (paths in logs and edits match).
-- On top, **read-only**: `.git` (hooks and config make the harness's own git run programs on
-  the host; a `.git` file of a worktree is followed and its git dir mounted read-only too),
+- On top, **read-only**: every `.git` in the workspace, nested repositories included, and the
+  pinned repository's git dir (hooks and config make the harness's own git run programs on
+  the host; a `.git` file of a worktree is followed and its git dir and common dir mounted
+  read-only too),
   the loaded `harness.toml`, the sheets, the fix lists, the `containerfile`, every protected
   path of §7. **Identity, not only the mount:** a read-only file mount doesn't stop a
   command from renaming the folder around it and putting another file at the same path, so
@@ -1977,8 +1979,10 @@ to `off`.
   (a colon in a path would break `-v`); a path with a comma, a quote or a newline is refused
   because `--mount`'s syntax cannot carry it. The image is the id pinned at run start.
 - **Mounts** (`engine/sandbox.go`, `containerPaths`): the workspace read-write at its own path;
-  read-only over it, when they exist and lie inside it: the workspace's `.git` (a `.git` file
-  of a worktree also mounts the git dir it names and that one's common dir), the config, the
+  read-only over it, when they exist and lie inside it: every `.git` below the workspace root
+  (`sandbox.FindGitDirs`, a walk that does not follow symlinks and fails closed past 1 000 000
+  entries; a `.git` file also mounts the git dir it names and that one's common dir) and the
+  git dir and common dir of the repository pinned at the start, the config, the
   sheet, the fix lists and `then` sheets the sheet names, the `[sandbox] containerfile`, the
   files that match `[mcp] sheets` and their static folders; `[sandbox] mounts` read-only at
   their own paths; the workspace's `harness/` folder and the deny paths (globs expanded at the

@@ -164,17 +164,30 @@ func TestCheckLinks(t *testing.T) {
 	}
 }
 
-func TestGitDirs(t *testing.T) {
+func TestFindGitDirs(t *testing.T) {
 	root := t.TempDir()
-	if dirs, err := GitDirs(root); err != nil || dirs != nil {
-		t.Errorf("no git: %v, %v", dirs, err)
+	if dirs, err := FindGitDirs(root, 100); err != nil || dirs != nil {
+		t.Errorf("no repository: %v, %v", dirs, err)
 	}
 
-	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, ".git", "objects"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if dirs, _ := GitDirs(root); !slices.Equal(dirs, []string{filepath.Join(root, ".git")}) {
+	if dirs, _ := FindGitDirs(root, 100); !slices.Equal(dirs, []string{filepath.Join(root, ".git")}) {
 		t.Errorf("git dir: %v", dirs)
+	}
+
+	// A repository below the root is found too, one in a folder of a repository's .git is not looked for.
+	nested := filepath.Join(root, "vendor", "lib", ".git")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dirs, err := FindGitDirs(root, 100)
+	if err != nil || !slices.Equal(dirs, []string{filepath.Join(root, ".git"), nested}) {
+		t.Errorf("nested: %v, %v", dirs, err)
+	}
+	if _, err := FindGitDirs(root, 3); err == nil || !strings.Contains(err.Error(), "too many") {
+		t.Errorf("past the limit: %v", err)
 	}
 
 	// A worktree: .git is a file naming a git dir below the main repository's .git.
@@ -190,8 +203,14 @@ func TestGitDirs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tree, ".git"), []byte("gitdir: "+gitDir+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dirs, err := GitDirs(tree)
+	dirs, err = FindGitDirs(tree, 100)
 	if err != nil || !slices.Equal(dirs, []string{filepath.Join(tree, ".git"), gitDir, main}) {
 		t.Errorf("worktree: %v, %v", dirs, err)
+	}
+	if got := (Repository{GitDir: gitDir, WorkTree: tree}).Dirs(); !slices.Equal(got, []string{gitDir, main}) {
+		t.Errorf("Repository.Dirs = %v", got)
+	}
+	if got := (Repository{}).Dirs(); got != nil {
+		t.Errorf("no repository: %v", got)
 	}
 }

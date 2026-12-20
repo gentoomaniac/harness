@@ -81,3 +81,24 @@ steps:
 		}
 	}
 }
+
+// A repository below the workspace root is as dangerous as the root's: a command that writes its
+// config could name a program the harness's own git would run on the host.
+func TestSandboxProtectsANestedRepository(t *testing.T) {
+	ws := sandboxWorkspace(t)
+	if err := os.MkdirAll(filepath.Join(ws.root, "vendor", "lib", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws.write("vendor/lib/.git/config", "[core]\n")
+	ws.script(`if echo x >> vendor/lib/.git/config 2>/dev/null; then echo nested=WROTE; else echo nested=blocked; fi`)
+	engine, run := ws.boxed(boxedSheet)
+	if outcome := mustRun(t, engine); outcome.Status != rundir.StatusDone {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if log := readFile(t, run.OutputPath("run", 1, ".log")); !strings.Contains(log, "nested=blocked") {
+		t.Errorf("the nested repository's config was writable:\n%s", log)
+	}
+	if got := readFile(t, filepath.Join(ws.root, "vendor", "lib", ".git", "config")); got != "[core]\n" {
+		t.Errorf("the config changed: %q", got)
+	}
+}

@@ -909,3 +909,8 @@ machine, 2026-12-20):
   discarded without evidence although the process may have been made; and an inspect that
   failed for the start time gave the command a full new timeout. Each now needs the
   runtime's confirmed state, and the fallbacks lean towards the earlier time and the kept record.
+- **Protect every repository of the workspace, not the one at the root.** Pinning the harness's
+  git to the repository found at the start does not help when that repository, or any other,
+  lies below the root and stays writable in the container: its `.git/config` can name a program
+  that host git runs. The mounts now cover every `.git` found by a bounded walk of the workspace
+  plus the pinned repository's dirs.

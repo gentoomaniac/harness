@@ -191,7 +191,7 @@ type containerPaths struct {
 }
 
 // containerPaths works out the read-only and hidden paths of the workspace (design.md §14,
-// mounts): .git and a worktree's git dir, the config, the sheets, the fix lists, the
+// mounts): every .git of the workspace with a worktree's git dir, the pinned repository's, the config, the sheets, the fix lists, the
 // containerfile and the [mcp] sheets, those that exist; `harness/` and the deny paths hidden.
 // A path of them that is a symlink or lies behind one is refused, so is a protected or hidden
 // file, or one below a protected or hidden folder, with more than one hard link.
@@ -202,11 +202,12 @@ func (e *Engine) containerPaths() (containerPaths, error) {
 		return containerPaths{}, err
 	}
 	var readOnly []string
-	gitDirs, err := sandbox.GitDirs(root)
+	gitDirs, err := sandbox.FindGitDirs(root, sandbox.MaxGitWalk)
 	if err != nil {
 		return containerPaths{}, err
 	}
 	readOnly = append(readOnly, gitDirs...)
+	readOnly = append(readOnly, e.state.Sandbox.Repository.Dirs()...)
 	readOnly = append(readOnly, e.opts.ConfigPath, e.opts.SheetPath, e.opts.Config.Sandbox.Containerfile)
 	for _, step := range e.opts.Sheet.Steps {
 		if step.Kind != runsheet.KindApplyFixes {

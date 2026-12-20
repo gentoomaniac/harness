@@ -236,32 +236,70 @@ func CheckLinksBelow(folders []string, limit int) error {
 	return nil
 }
 
-// GitDirs returns the folders `.git` of a workspace needs read-only: `.git` itself, and for a
-// `.git` file (a worktree or submodule) the git dir it names and that one's common dir.
-func GitDirs(workspace string) ([]string, error) {
-	dotGit := filepath.Join(workspace, ".git")
-	info, err := os.Lstat(dotGit)
-	switch {
-	case os.IsNotExist(err):
-		return nil, nil
-	case err != nil:
-		return nil, err
-	case info.IsDir():
-		return []string{dotGit}, nil
-	}
-	gitDir, err := readGitFile(dotGit)
-	if err != nil {
-		return nil, err
-	}
-	dirs := []string{dotGit, gitDir}
-	if common, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
-		commonDir := strings.TrimSpace(string(common))
-		if !filepath.IsAbs(commonDir) {
-			commonDir = filepath.Join(gitDir, commonDir)
+// MaxGitWalk is how many entries FindGitDirs looks at before it gives up.
+const MaxGitWalk = 1_000_000
+
+// FindGitDirs returns the git folders that must be read-only in the container: every `.git` in
+// the workspace, nested repositories included, and for a `.git` file (a worktree or submodule)
+// the git dir it names and that one's common dir. The walk does not follow symlinks (a `.git`
+// that is one is returned as it is, for the caller to refuse) and fails past limit entries: a
+// tree too big to search is not one to trust.
+func FindGitDirs(workspace string, limit int) ([]string, error) {
+	var dirs []string
+	seen := 0
+	err := filepath.WalkDir(workspace, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		dirs = append(dirs, filepath.Clean(commonDir))
+		if seen++; seen > limit {
+			return fmt.Errorf("%s has more than %d entries, too many to search for repositories; move what does not belong in the workspace", workspace, limit)
+		}
+		if entry.Name() != ".git" {
+			return nil
+		}
+		dirs = append(dirs, path)
+		if entry.Type().IsRegular() {
+			gitDir, err := readGitFile(path)
+			if err != nil {
+				return err
+			}
+			dirs = append(dirs, gitDir)
+			if commonDir := commonDirOf(gitDir); commonDir != "" {
+				dirs = append(dirs, commonDir)
+			}
+		}
+		if entry.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return dirs, err
+}
+
+// commonDirOf returns the common dir a worktree's git dir names, "" when it has none.
+func commonDirOf(gitDir string) string {
+	content, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if err != nil {
+		return ""
 	}
-	return dirs, nil
+	commonDir := strings.TrimSpace(string(content))
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(gitDir, commonDir)
+	}
+	return filepath.Clean(commonDir)
+}
+
+// Dirs returns the repository's git dir and its common dir: what a command must not write,
+// wherever the repository lies.
+func (r Repository) Dirs() []string {
+	if r.GitDir == "" {
+		return nil
+	}
+	dirs := []string{r.GitDir}
+	if commonDir := commonDirOf(r.GitDir); commonDir != "" {
+		dirs = append(dirs, commonDir)
+	}
+	return dirs
 }
 
 // readGitFile returns the git dir a `.git` file (a worktree or submodule) names.
