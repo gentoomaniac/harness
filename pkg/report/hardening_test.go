@@ -124,6 +124,40 @@ func TestJournalCapsKeepMemoryAndOutputBounded(t *testing.T) {
 	}
 }
 
+func TestJobTimeCountsLongJobsOfStepsBeyondTheRowCap(t *testing.T) {
+	run := journalRun(t, rundir.State{Status: rundir.StatusRunning}, "0s run_start -")
+	var events []map[string]any
+	for i := range maxSteps + 2 {
+		events = append(events, map[string]any{"type": "step_start", "step": fmt.Sprintf("s%d", i), "kind": "long_command"})
+	}
+	// Two jobs of steps with no row: one ended, one still running when the report is built.
+	events = append(events,
+		map[string]any{"type": "job_start", "step": fmt.Sprintf("s%d", maxSteps)},
+		map[string]any{"type": "job_end", "step": fmt.Sprintf("s%d", maxSteps)},
+		map[string]any{"type": "job_start", "step": fmt.Sprintf("s%d", maxSteps+1)},
+	)
+	writeEvents(t, run, events)
+	// Events are one second apart: the finished job took 1s; the other ran from the next second
+	// to "now", 100 s after the last event.
+	now := start.Add(time.Duration(len(events)-1+100) * time.Second)
+	rep, err := Build(context.Background(), run, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Time.JobSeconds != 101 {
+		t.Errorf("job time %v s, want 101", rep.Time.JobSeconds)
+	}
+
+	for i := range maxSteps + 1 {
+		events = append(events, map[string]any{"type": "job_start", "step": fmt.Sprintf("j%d", i)})
+	}
+	writeEvents(t, run, events)
+	rep, err = Build(context.Background(), run, nil, now)
+	if err != nil || !strings.Contains(rep.Incomplete, "long jobs were running at once") {
+		t.Errorf("incomplete %q, err %v", rep.Incomplete, err)
+	}
+}
+
 func TestBuildStopsWhenTheContextEnds(t *testing.T) {
 	run := journalRun(t, rundir.State{Status: rundir.StatusDone}, "0s run_start -")
 	ctx, cancel := context.WithCancel(context.Background())

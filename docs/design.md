@@ -1139,7 +1139,9 @@ JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rule
   belong to the reason of the step's last failed attempt; `escalation` and the `run_end` of a
   stopped run name their incident, counted once per file.
 - Job time is the sum of `command_end` durations plus `job_start` to `job_end` of long jobs
-  (a job still running counts up to now); model time the sum of `model_ms`.
+  (a job still running counts up to now); model time the sum of `model_ms`. Running jobs are
+  tracked by step id apart from the step rows, so the jobs of steps beyond the 500 rows count
+  too; more than 500 jobs running at once make the report incomplete.
 - A `step_start` that repeats the attempt number of the step's running attempt is a resume that
   re-attached to its job, not a new attempt: it is not counted and the step keeps its first
   start time; likewise a second `job_start` of a running job.

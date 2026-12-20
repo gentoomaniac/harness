@@ -181,6 +181,8 @@ func Build(ctx context.Context, run *rundir.Run, failureNames map[string]string,
 		rep.Incomplete = "the journal is longer than the report reads"
 	case rep.SkippedLines > 0:
 		rep.Incomplete = fmt.Sprintf("%d journal lines could not be read", rep.SkippedLines)
+	case counting.jobsLost:
+		rep.Incomplete = fmt.Sprintf("more than %d long jobs were running at once", maxSteps)
 	case counting.events == 0:
 		rep.Incomplete = "the journal is missing or empty"
 	case state.EndedAt != nil && !counting.sawRunEnd:
@@ -291,9 +293,7 @@ type stepState struct {
 	lastAttempt int
 	running     bool      // an attempt started and has not ended
 	startedAt   time.Time // of the running attempt: the first start if it was started again
-	jobRunning  bool
-	jobStarted  time.Time
-	lastReason  string // failure type of the last failed attempt
+	lastReason  string    // failure type of the last failed attempt
 }
 
 // counting folds the events of one run into a Report. Its memory is bounded by the caps, not by
@@ -304,6 +304,11 @@ type counting struct {
 	steps        map[string]*stepState
 	stepOrder    []string  // step ids in the order they first showed up
 	overflowStep stepState // takes the events of steps beyond maxSteps; never shown
+	// jobStarts holds the start of every long job that has not ended, by step id, so that the
+	// job time counts the jobs of steps beyond maxSteps too. A journal that has more than
+	// maxSteps jobs running at once is incomplete, not unbounded.
+	jobStarts    map[string]time.Time
+	jobsLost     bool
 	failures     map[string]*FailedRow
 	overflowFail FailedRow                  // takes the counts of failure types beyond maxFailureTypes; never shown
 	incidents    map[string]map[string]bool // failure type -> incident paths
@@ -314,7 +319,7 @@ type counting struct {
 
 func newCounting(rep *Report, failureNames map[string]string) *counting {
 	return &counting{
-		rep: rep, failureNames: failureNames, steps: map[string]*stepState{}, failures: map[string]*FailedRow{},
+		rep: rep, failureNames: failureNames, steps: map[string]*stepState{}, failures: map[string]*FailedRow{}, jobStarts: map[string]time.Time{},
 		incidents: map[string]map[string]bool{},
 	}
 }
@@ -415,13 +420,18 @@ func (c *counting) add(event map[string]any) {
 	case rundir.EventCommandEnd:
 		rep.Time.JobSeconds += float64(number(event, "duration_ms")) / 1000
 	case rundir.EventJobStart:
-		if step := c.step(stepID); !step.jobRunning { // a re-attach keeps the first start
-			step.jobRunning, step.jobStarted = true, at
+		_, running := c.jobStarts[stepID]
+		switch {
+		case running: // a re-attach keeps the first start
+		case len(c.jobStarts) >= maxSteps:
+			c.jobsLost = true
+		default:
+			c.jobStarts[stepID] = at
 		}
 	case rundir.EventJobEnd:
-		if step := c.step(stepID); step.jobRunning {
-			rep.Time.JobSeconds += at.Sub(step.jobStarted).Seconds()
-			step.jobRunning = false
+		if started, running := c.jobStarts[stepID]; running {
+			rep.Time.JobSeconds += at.Sub(started).Seconds()
+			delete(c.jobStarts, stepID)
 		}
 	case rundir.EventJudgeRound:
 		rep.Judge.Rounds++
@@ -468,10 +478,8 @@ func (c *counting) finish(now time.Time) {
 	}
 	rep.Time.WallSeconds = end.Sub(rep.StartedAt).Seconds()
 	// A job still running (or one the run died in) counts up to the end of the wall time.
-	for _, step := range c.steps {
-		if step.jobRunning {
-			rep.Time.JobSeconds += end.Sub(step.jobStarted).Seconds()
-		}
+	for _, started := range c.jobStarts {
+		rep.Time.JobSeconds += end.Sub(started).Seconds()
 	}
 	for _, id := range c.stepOrder {
 		rep.Steps = append(rep.Steps, c.steps[id].row)
