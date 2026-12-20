@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -201,6 +202,35 @@ func CheckLinks(files []string) error {
 		}
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Nlink > 1 {
 			return fmt.Errorf("%s has %d hard links; a link elsewhere in the workspace would stay writable inside the container. Remove the extra links", path, stat.Nlink)
+		}
+	}
+	return nil
+}
+
+// MaxLinkWalk is how many entries CheckLinksBelow looks at before it gives up.
+const MaxLinkWalk = 200_000
+
+// CheckLinksBelow is CheckLinks for every regular file below the folders, which are protected or
+// hidden: a hard link to one of their files, made earlier in the writable part of the workspace,
+// would be a writable alias of it. The walk does not follow symlinks and stops with an error
+// past limit entries: a tree too big to check is not one to trust.
+func CheckLinksBelow(folders []string, limit int) error {
+	seen := 0
+	for _, folder := range folders {
+		err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if seen++; seen > limit {
+				return fmt.Errorf("%s has more than %d entries below the protected and hidden folders, too many to check for hard links; hide or move what does not need protecting", folder, limit)
+			}
+			if entry.Type().IsRegular() {
+				return CheckLinks([]string{path})
+			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 	}
 	return nil

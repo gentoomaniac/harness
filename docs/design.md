@@ -1769,7 +1769,10 @@ sequenceDiagram
   folders steps write, and otherwise the name is checked after every attempt, and a file
   created there stops the run as a protected-path violation. `harness/` is **hidden** under an empty read-only tmpfs, so no command reads
   another run's state, outputs or model records. A protected file with more than one hard
-  link is refused at run start (a link elsewhere in the workspace would be a writable alias);
+  link is refused at run start (a link elsewhere in the workspace would be a writable alias), and
+  so is any file below a protected or hidden folder (`.git`, `harness/`, the deny folders, the
+  sheet folders): the harness walks them (never following symlinks) and fails closed past
+  200 000 entries;
   new hard links across mounts fail with `EXDEV`.
 - The harness's own git calls on the host also run with `core.hooksPath=/dev/null`,
   `core.fsmonitor=false` and without the system and global config (§7), as a second line.
@@ -1964,7 +1967,9 @@ to `off`.
   behind one, or reaches the workspace through one, stops the run with `sandbox_unavailable`,
   and the resolved path is both source and destination (a workspace configured through a link
   is mounted at its real path; deny entries are resolved the same way). A protected or hidden
-  file with more than one hard link stops the run at its start. Not built yet: the identity file and `harness/violation`, protected paths that do
+  file with more than one hard link stops the run at its start; so does a file with one below
+  a protected or hidden folder (`CheckLinksBelow`, bounded at 200 000 entries, past which the
+  run is refused). Not built yet: the identity file and `harness/violation`, protected paths that do
   not exist yet, the socket walk; a repository whose top lies above `workspace.root` is not
   visible in the container at all.
 - **The engine's git** (`engine/sandbox.go`, `gitPin`): see §14 mounts; every host process the

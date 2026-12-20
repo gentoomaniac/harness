@@ -194,7 +194,7 @@ type containerPaths struct {
 // mounts): .git and a worktree's git dir, the config, the sheets, the fix lists, the
 // containerfile and the [mcp] sheets, those that exist; `harness/` and the deny paths hidden.
 // A path of them that is a symlink or lies behind one is refused, so is a protected or hidden
-// file with more than one hard link.
+// file, or one below a protected or hidden folder, with more than one hard link.
 func (e *Engine) containerPaths() (containerPaths, error) {
 	root := e.opts.Config.Workspace.Root
 	tree, err := sandbox.NewTree(root)
@@ -229,8 +229,7 @@ func (e *Engine) containerPaths() (containerPaths, error) {
 		readOnly = append(readOnly, filepath.Join(root, folder))
 	}
 
-	var present []string
-	var files []string
+	var present, files, folders []string
 	for _, path := range readOnly {
 		if path == "" {
 			continue
@@ -246,7 +245,9 @@ func (e *Engine) containerPaths() (containerPaths, error) {
 			continue
 		}
 		present = append(present, resolved)
-		if info, err := os.Stat(resolved); err == nil && info.Mode().IsRegular() {
+		if info, err := os.Stat(resolved); err == nil && info.IsDir() {
+			folders = append(folders, resolved)
+		} else if err == nil && info.Mode().IsRegular() {
 			files = append(files, resolved)
 		}
 	}
@@ -265,6 +266,9 @@ func (e *Engine) containerPaths() (containerPaths, error) {
 		hiddenDirs = append(hiddenDirs, harness)
 	}
 	if err := sandbox.CheckLinks(append(files, hiddenFiles...)); err != nil {
+		return containerPaths{}, err
+	}
+	if err := sandbox.CheckLinksBelow(slices.Concat(folders, hiddenDirs), sandbox.MaxLinkWalk); err != nil {
 		return containerPaths{}, err
 	}
 	workDir, _, err := tree.Resolve(e.workDir)

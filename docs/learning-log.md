@@ -866,3 +866,10 @@ machine, 2026-12-20):
   with `ENTRYPOINT ["/bin/false"]` failed the step until `--entrypoint ''`). And podman copies
   the host's `http_proxy`, `https_proxy` and `no_proxy` into the container; a proxy URL may carry
   a password, and a `network: none` container has no use for it. `--http-proxy=false` always.
+- **The hard-link check looked at the listed files, not at what is below a folder.** A link
+  to `.git/config` or to a file of a hidden folder, made before the run anywhere in the
+  writable workspace, is a writable alias that no mount covers (a mount protects a name, not an
+  inode). The check now walks the protected and hidden folders. It cannot tell a link inside the
+  workspace from one outside it, so a repository cloned from a local path (git hard-links the
+  objects) is refused too; `git repack -a -d`, or a fresh `cp -r`, makes it single-linked. The
+  walk is capped, because a refused run is better than an unchecked one.
