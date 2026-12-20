@@ -24,6 +24,9 @@ type Env struct {
 	Version string
 	Stdout  io.Writer
 	Stderr  io.Writer
+	// Config is the config file of every command that is not given another with --config.
+	// `harness mcp` sets it once at its start, so the tools check and launch with one config.
+	Config string
 	// Executable is the binary that detached runs start; empty means this process's binary.
 	// Only tests set it.
 	Executable string
@@ -73,9 +76,12 @@ func ParseCallerVars(sheetPath string, pairs []string) (map[string]string, error
 // errNoConfig means no harness.toml was found in any of the places looked at.
 var errNoConfig = errors.New("no harness.toml found")
 
-// findConfig returns the config file: the explicit one, else the first harness.toml in the
+// findConfig returns the config file: the explicit one, else Env.Config, else the first harness.toml in the
 // current directory, next to the run sheet (if there is one) and in the --workspace folder.
 func (e Env) findConfig(explicit, sheetPath string) (string, error) {
+	if explicit == "" {
+		explicit = e.Config
+	}
 	if explicit != "" {
 		return explicit, nil
 	}
@@ -92,6 +98,17 @@ func (e Env) findConfig(explicit, sheetPath string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%w (looked at %s); pass --config", errNoConfig, strings.Join(candidates, ", "))
+}
+
+// FindConfig returns the absolute path of the config file the commands would use without
+// --config and without a sheet: harness.toml in the current directory or the --workspace
+// folder.
+func (e Env) FindConfig() (string, error) {
+	path, err := e.findConfig("", "")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(path)
 }
 
 // loadConfig finds and loads the config, with --workspace applied.

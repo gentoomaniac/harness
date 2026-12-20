@@ -160,6 +160,21 @@ func TestRunStatusListRunsAndReport(t *testing.T) {
 	}
 }
 
+// A sheet's own harness.toml next to it must not replace the config the server checked it against.
+func TestRunUsesTheConfigTheServerStartedWith(t *testing.T) {
+	w := newWorkspace(t)
+	w.write("sub/hello.yaml", helloSheet)
+	w.write("sub/harness.toml", "[workspace]\nroot = \".\"\n") // allows no command
+	w.write("harness.toml", configFile+"")                     // replaced below with the sheet listed
+	w.write("harness.toml", strings.Replace(configFile, `sheets = [`, `sheets = ["sub/hello.yaml", `, 1))
+	session := w.connect()
+	started, errText := call(t, session, "run", map[string]any{"sheet": "sub/hello.yaml"})
+	if errText != "" {
+		t.Fatal(errText)
+	}
+	waitForStatus(t, session, started["run_id"].(string), "done")
+}
+
 func TestResumeContinuesAStoppedRun(t *testing.T) {
 	w := newWorkspace(t)
 	session := w.connect()

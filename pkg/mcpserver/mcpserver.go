@@ -49,8 +49,13 @@ type Server struct {
 
 // New makes the MCP server of the workspace env describes: its config is found like for any
 // command (`harness.toml` in the current directory or the --workspace folder, or next to a
-// sheet). A run or resume starts a detached process of env.Executable, or of this binary.
+// sheet). The config is resolved once, here, and every tool uses that file: a sheet's own
+// adjacent harness.toml must not replace the config the sheet was checked against. A run or
+// resume starts a detached process of env.Executable, or of this binary.
 func New(env cli.Env) *mcp.Server {
+	if path, err := env.FindConfig(); err == nil {
+		env.Config = path
+	}
 	s := &Server{env: env}
 	server := mcp.NewServer(&mcp.Implementation{Name: "harness", Version: env.Version}, &mcp.ServerOptions{
 		Instructions: "Drive harness runs: run starts a run sheet in the background and returns its id; " +

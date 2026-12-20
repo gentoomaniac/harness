@@ -996,7 +996,10 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     those are (`literal_vars`) so a resume quotes them too. It starts a
     detached `harness run` (`cli.Env.Launch`, the machinery of `run --detach`, no shell) and
     answers with the run id, folder and log at once. The config is the project's own, never an
-    argument.
+    argument, and it is found **once**, when `harness mcp` starts (`cli.Env.Config`, the
+    absolute path of the `harness.toml` of the current directory or `--workspace`): every tool
+    validates, launches (`--config`) and resumes with that file, because a sheet's own adjacent
+    `harness.toml` would otherwise replace it in the child that runs the sheet.
   - `status(run_id?)` answers with the `status --json` shape (`cli.StatusView`); the default is
     the latest run. `list_runs(limit?)` lists the newest runs (default 20, at most 100).
   - `resume(run_id)` starts a detached `harness resume` (`cli.Env.LaunchResume`); the engine's
