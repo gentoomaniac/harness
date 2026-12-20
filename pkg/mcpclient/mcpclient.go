@@ -26,7 +26,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gentoomaniac/harness/pkg/capout"
@@ -233,10 +232,10 @@ func (c *connection) readCatalog(ctx context.Context, server string) (notes []st
 		}
 		for _, tool := range result.Tools {
 			if len(c.tools) == maxToolsPerServer {
-				return append(notes, fmt.Sprintf("server %q lists more than %d tools; the rest is left out", server, maxToolsPerServer)), nil
+				return append(notes, c.say(fmt.Errorf("server %q lists more than %d tools; the rest is left out", server, maxToolsPerServer))), nil
 			}
 			if reason := catalogProblem(tool); reason != "" {
-				notes = append(notes, fmt.Sprintf("server %q tool %q is left out: %s", server, capout.OneLine(tool.Name, 64), reason))
+				notes = append(notes, c.say(fmt.Errorf("server %q tool %q is left out: %s", server, tool.Name, reason)))
 				continue
 			}
 			c.tools[tool.Name] = tool
@@ -245,28 +244,33 @@ func (c *connection) readCatalog(ctx context.Context, server string) (notes []st
 			return notes, nil
 		}
 		if page == maxToolPages {
-			return append(notes, fmt.Sprintf("server %q lists more than %d pages of tools; the rest is left out", server, maxToolPages)), nil
+			return append(notes, c.say(fmt.Errorf("server %q lists more than %d pages of tools; the rest is left out", server, maxToolPages))), nil
 		}
 		cursor = result.NextCursor
 	}
 }
 
-// catalogProblem says why a listed tool is too big to be offered, or "" if it is not.
+// catalogProblem says why a listed tool cannot be offered, or "" if it can.
 func catalogProblem(tool *mcp.Tool) string {
-	schema, err := json.Marshal(tool.InputSchema)
-	var unsafe string
-	if err == nil {
-		unsafe = unsafeSchema(schema)
-	}
-	switch {
-	case len(tool.Name) > maxToolNameBytes:
+	if len(tool.Name) > maxToolNameBytes {
 		return fmt.Sprintf("its name is over %d bytes", maxToolNameBytes)
-	case err != nil:
+	}
+	schema, err := json.Marshal(tool.InputSchema)
+	if err != nil {
 		return "its input schema cannot be read"
-	case len(schema) > maxSchemaBytes:
+	}
+	if len(schema) > maxSchemaBytes {
 		return fmt.Sprintf("its input schema is %d bytes, over %d", len(schema), maxSchemaBytes)
-	case unsafe != "":
-		return unsafe
+	}
+	if tool.InputSchema == nil {
+		return ""
+	}
+	var root map[string]any
+	if err := json.Unmarshal(schema, &root); err != nil {
+		return "its input schema is not a JSON object"
+	}
+	if kind, ok := root["type"]; ok && kind != "object" {
+		return "its input schema does not describe an object"
 	}
 	return ""
 }
@@ -367,19 +371,15 @@ func (c *connection) makeTool(name string, tool *mcp.Tool, timeout time.Duration
 	if tool.InputSchema == nil {
 		schemaJSON = []byte(`{"type":"object"}`)
 	}
-	var schema jsonschema.Schema
+	schema := map[string]any{}
 	if err := json.Unmarshal(schemaJSON, &schema); err != nil {
-		return tools.Tool{}, fmt.Errorf("its input schema is not JSON Schema: %s", c.say(err))
-	}
-	resolved, err := schema.Resolve(nil)
-	if err != nil {
-		return tools.Tool{}, fmt.Errorf("its input schema cannot be used: %s", c.say(err))
+		return tools.Tool{}, fmt.Errorf("its input schema is not a JSON object: %s", c.say(err))
 	}
 	description := capout.OneLine(tool.Description, maxDescription)
 	made := tools.Tool{
 		Def: model.ToolDef{Name: name, Description: description, Parameters: schemaJSON},
 		Run: func(ctx context.Context, arguments json.RawMessage) (string, error) {
-			return c.call(ctx, tool.Name, resolved, arguments, timeout)
+			return c.call(ctx, tool.Name, schema, arguments, timeout)
 		},
 		External: true,
 	}
@@ -389,14 +389,14 @@ func (c *connection) makeTool(name string, tool *mcp.Tool, timeout time.Duration
 
 // call checks the arguments against the schema, calls the tool within the timeout and turns the
 // answer into text for the model.
-func (c *connection) call(ctx context.Context, tool string, schema *jsonschema.Resolved, arguments json.RawMessage, timeout time.Duration) (string, error) {
+func (c *connection) call(ctx context.Context, tool string, schema map[string]any, arguments json.RawMessage, timeout time.Duration) (string, error) {
 	args := map[string]any{}
 	if len(arguments) > 0 && string(arguments) != "null" {
 		if err := json.Unmarshal(arguments, &args); err != nil {
 			return "", errors.New("the arguments must be a JSON object")
 		}
 	}
-	if err := schema.Validate(args); err != nil {
+	if err := checkArguments(schema, args); err != nil {
 		return "", fmt.Errorf("the arguments do not fit the tool's input schema: %s", c.say(err))
 	}
 	if c.dead.Load() {

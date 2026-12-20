@@ -289,7 +289,12 @@ func TestCallToAServerThatStoppedReadingDoesNotBlockForever(t *testing.T) {
 // pageSize tools per page, and one tool of each kind that is too big.
 func catalogManager(t *testing.T, count, pageSize int, extra ...*mcp.Tool) *Manager {
 	t.Helper()
-	manager := New([]config.MCPServer{{Name: "docs", Command: "unused"}}, t.TempDir(), 5*time.Second)
+	return catalogManagerFor(t, config.MCPServer{Name: "docs", Command: "unused"}, count, pageSize, extra...)
+}
+
+func catalogManagerFor(t *testing.T, server config.MCPServer, count, pageSize int, extra ...*mcp.Tool) *Manager {
+	t.Helper()
+	manager := New([]config.MCPServer{server}, t.TempDir(), 5*time.Second)
 	manager.dial = func(config.MCPServer, string) (mcp.Transport, *execx.Service, error) {
 		server := mcp.NewServer(&mcp.Implementation{Name: "catalog", Version: "1"}, &mcp.ServerOptions{PageSize: pageSize})
 		handler := func(context.Context, *mcp.CallToolRequest, noArgs) (*mcp.CallToolResult, any, error) {
@@ -344,6 +349,22 @@ func TestCatalogLimitsCountPagesAndSizes(t *testing.T) {
 			t.Errorf("description is %d characters and ends %q", len([]rune(description)), description[len(description)-5:])
 		}
 	})
+}
+
+func TestCatalogWarningsDoNotShowTheServerURL(t *testing.T) {
+	secretURL := "http://host.example/secret-path?token=hunter2"
+	// A name that is too long is a catalog warning that quotes what the server sent.
+	tool := &mcp.Tool{Name: secretURL + strings.Repeat("x", maxToolNameBytes)}
+	manager := catalogManagerFor(t, config.MCPServer{Name: "docs", URL: secretURL}, 1, 1000, tool)
+	_, problems := manager.Tools(context.Background(), []string{"docs.t000"})
+	if len(problems) != 1 || !strings.Contains(problems[0], "<url of docs>") {
+		t.Fatalf("problems = %v", problems)
+	}
+	for _, secret := range []string{"hunter2", "secret-path"} {
+		if strings.Contains(problems[0], secret) {
+			t.Errorf("the warning shows %q: %s", secret, problems[0])
+		}
+	}
 }
 
 func TestErrorsNameTheServerNotItsURL(t *testing.T) {

@@ -652,8 +652,22 @@ file is the mistake of round 2 again.
   stack, which is a crash, not an error, and happens before any timeout can apply. Catching it
   needs a static check; refusing what cannot be checked (`$id`, dynamic references) is cheaper
   than modelling it. Cost: a tool with such a schema is left out, with a warning.
+  (Superseded, see the next entry.)
 - **Redacting a URL is matching every spelling of it.** `net/url` masks a password as `xxxxx`
   and `url.Error` prints the URL it was given, so replacing the configured string found only
   one of several forms (found by a reviewer reading the Go source, not by our test, which used
   a query only). The replacer now carries all forms, longest first, and a `*url.Error` is
   unwrapped to its operation and cause so the URL need not be matched at all.
+- **Do not mirror an untrusted-input interpreter with a second static analyser.** The cycle
+  checker for tool schemas tried to predict what the JSON Schema library would do, and three
+  review rounds kept finding inputs it judged differently: keyword spellings the Go decoder
+  accepts in any case (`$REF`), a `%2F` in a reference decoded after the pointer was split, and
+  fan-out below `properties` that the count missed. Each fix was another piece of the library's
+  semantics copied by hand. The way out was to stop running the interpreter: the harness now
+  checks arguments with a validator of its own for six keywords, on plain maps, with exact keys,
+  a depth of 32 and 10 000 visits, and leaves everything else (including `$ref`) to the MCP
+  server, which has to validate its own input anyway. A bound on something we own is simple to
+  state and to test; a prediction about something we do not own never is. At the bound it fails
+  open, because the check is only a courtesy to the model and refusing large but valid calls
+  would cost more than passing a doubtful one on. Side effect: `jsonschema-go` is no direct
+  dependency any more.

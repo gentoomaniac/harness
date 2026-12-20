@@ -117,8 +117,10 @@ and stopped when the run ends. One table per server.
 Exactly one of `command` and `url` is required.
 
 A server's tool list is untrusted: at most 256 tools in 16 pages are read, and a tool whose
-input schema is over 16 KiB or whose description is over 1 KiB is left out with a warning in
-the run's events.
+input schema is over 16 KiB or does not describe an object is left out with a warning in the
+run's events; a description over 1 KiB is cut. The harness checks a call's arguments only against
+the basics of the tool's schema (types, required properties, enum, nested objects and arrays);
+the server does the full validation.
 
 A server comes from this file, which its owner wrote, so it is trusted to run: a stdio server is
 **not** held to `commands.allow`, which binds what a run sheet and a model may start. What the

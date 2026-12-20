@@ -955,18 +955,22 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     256 tools are kept; a tool whose name is over 128 bytes or whose input schema is over 16 KiB
     serialized is left out, not cut. A description over 1 KiB is cut (escaped, ending in `...`):
     the server is the owner's choice, and a long description is no reason to lose the tool. Each omission
-    is a `warning` event ("MCP tool left out: ..."), told once, when the server is connected.
-  - **A schema must be safe to validate with** (`pkg/mcpclient/schemacheck.go`): the validator
-    has no recursion or step limit, and a schema of a few bytes can send it round a `$ref`
-    cycle that consumes no input (`{"$ref":"#"}`, or definitions that refer to each other
-    through `allOf`/`anyOf`/...) or fan out to billions of checks. At catalog time the schema is
-    walked: a cycle through keywords that apply to the same value, a value checked against
-    more than 4096 subschemas, `$dynamicRef`, `$id` and references other than `#/...` into the
-    schema itself leave the tool out. A cycle through `properties`/`items` is fine: it ends
-    with the arguments, which are small.
-  - Arguments are validated against the tool's input schema (JSON Schema, 2020-12) before the
-    call; a mismatch is the tool's error answer and nothing is sent. Each call has the
-    `mcp.call_timeout` deadline.
+    is a `warning` event ("MCP tool left out: ..."), told once, when the server is connected; the
+    text goes through the same redaction, escaping and cap as every server error (below).
+  - **Arguments are checked with a small validator of our own** (`pkg/mcpclient/argcheck.go`),
+    not with a JSON Schema library: the tool's input schema comes from the server, and a
+    full validator follows `$ref` and the combinators with no depth or step limit, so a few bytes
+    of schema can crash it or keep it busy. The check knows `type` (a name or a list),
+    `properties`, `required`, `items` (one schema), `enum` and `additionalProperties: false`,
+    matches keys exactly (`$REF` is just an unknown key) and ignores the rest, `$ref` included:
+    the server validates its own input, ours only gives the model a clear error early
+    ("arguments.count must be integer, not number"), and a mismatch is the tool's error answer
+    with nothing sent. The walk is bounded: depth 32 and 10 000 visited pairs of a schema node
+    and a value. **At a bound it fails open**: the arguments go to the server, which says itself
+    if it cannot take them; failing closed would refuse a legitimate call because its arguments
+    are big. At the catalog the schema must be at most 16 KiB and a JSON object whose `type`, if
+    present, is `object`; otherwise the tool is left out.
+  - Each call has the `mcp.call_timeout` deadline.
   - The answer is untrusted text: only text content is passed on (anything else is named as
     left out), it is cut to 64 KB, control characters are escaped like command output (`capout.Escape`)
     and the agent caps it to `limits.output_lines`/`output_bytes` like every tool result.
