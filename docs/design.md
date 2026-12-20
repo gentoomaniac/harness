@@ -1162,9 +1162,11 @@ JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rule
   readable in a terminal, and the rule is one function. JSON output escapes every non-ASCII
   character that is not printable (format and bidi controls, separators) as `\uXXXX`
   (`cli.writeJSON`).
-- **Saving:** `harness report` writes `report.md` only when it can take the run's lock
-  without waiting; if a live run holds it, the report is printed marked "live, not saved" (and
-  a line on stderr). The engine's write at the end of a run is under its own lock.
+- **Saving:** `harness report` takes the run's lock first, without waiting, and builds and
+  writes `report.md` under it, so a run that ends meanwhile cannot be overwritten by an older
+  report; if a live run holds the lock, the report is built, printed marked "live, not saved"
+  (and a line on stderr) and not written. The engine's write at the end of a run is under its
+  own lock.
 - `report.Summarizer` is the seam for the optional model-written summary (R2): an interface
   nothing implements and nothing calls yet.
 

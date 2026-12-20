@@ -50,6 +50,16 @@ func TestReportJSONEscapesBidiAndNonPrintableCharacters(t *testing.T) {
 	}
 }
 
+func TestReportReleasesTheLockItTookToSave(t *testing.T) {
+	env, run, _, _ := reportEnv(t, "expect_failed")
+	if err := env.Report("", false); err != nil {
+		t.Fatal(err)
+	}
+	if run.Locked() {
+		t.Error("the run is still locked after harness report")
+	}
+}
+
 func TestReportDoesNotWriteOverARunThatIsLive(t *testing.T) {
 	env, run, stdout, stderr := reportEnv(t, "expect_failed")
 	if err := run.Lock(); err != nil {

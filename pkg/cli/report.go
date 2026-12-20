@@ -23,19 +23,22 @@ func (e Env) Report(id string, asJSON bool) error {
 	if err != nil {
 		return err
 	}
+	// The lock comes first: a run that ends while the report is built would write its own
+	// report.md, and this one, older, must not replace it.
+	saved := run.Lock() == nil
+	if saved {
+		defer run.Unlock()
+	} else if !run.Locked() {
+		return fmt.Errorf("run %s: cannot take its lock", run.ID)
+	}
 	rep, err := report.BuildForRun(context.Background(), run, time.Now())
 	if err != nil {
 		return err
 	}
-	saved := false
-	if run.Lock() == nil {
-		defer run.Unlock()
+	if saved {
 		if err := report.Write(run, rep); err != nil {
 			return err
 		}
-		saved = true
-	} else if !run.Locked() {
-		return fmt.Errorf("run %s: cannot take its lock", run.ID)
 	}
 	if !saved {
 		fmt.Fprintf(e.Stderr, "run %s is live: report not saved (a running harness writes report.md when the run ends)\n", run.ID)
