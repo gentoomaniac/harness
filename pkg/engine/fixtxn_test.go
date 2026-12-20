@@ -166,11 +166,11 @@ func TestApplyFixesResumeEscalatesWhenHeadMovedWithoutItsCommit(t *testing.T) {
 	}
 }
 
-// A commit can fail after it moved HEAD (here a hook that outlives the step's timeout): the
+// A commit can fail after it moved HEAD (here a git that outlives the step's timeout): the
 // step must find its commit and keep the files, not restore them under it.
 func TestApplyFixesKeepsACommitThatGitReportedAsFailed(t *testing.T) {
 	ws := fooRepo(t)
-	ws.hook("post-commit", "sleep 5")
+	ws.slowCommits()
 	before := ws.head()
 	engine, run := ws.engine(applyFixesSheet(fooSheetExtra + "    timeout: 1s\n"))
 	outcome := mustRun(t, engine)

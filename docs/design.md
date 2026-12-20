@@ -902,9 +902,11 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   - Allowlist literals for `argv[0]` match as written: `/tmp/make` is not `make`. The deny
     check uses the basename, the allowlist does not.
 - **Environment for git** (set by `execx` for every caller): `GIT_CONFIG_GLOBAL=/dev/null`,
-  `GIT_CONFIG_NOSYSTEM=1`, `GIT_NO_LAZY_FETCH=1`, `GIT_TERMINAL_PROMPT=0`, `GIT_PAGER=cat`, and
-  `GIT_EXTERNAL_DIFF` removed. The repository's own `.git/config` stays in effect (a `diff`
-  driver or alias there could run a program): the project and its repository are trusted.
+  `GIT_CONFIG_NOSYSTEM=1`, `GIT_NO_LAZY_FETCH=1`, `GIT_TERMINAL_PROMPT=0`, `GIT_PAGER=cat`,
+  `core.hooksPath=/dev/null` and `core.fsmonitor=false` (through `GIT_CONFIG_COUNT`, which
+  outranks the repository's config, so no hook or monitor the repository names runs on the
+  host), and `GIT_EXTERNAL_DIFF` removed. The rest of the repository's own `.git/config` stays
+  in effect (a `diff` driver or alias there could run a program): the project and its repository are trusted.
   Deleting is never offered; the harness itself writes only in the run folder and through
   `edit`/`commit`.
 - All harness-made writes and reads (edits, excerpts, run folder) must resolve inside

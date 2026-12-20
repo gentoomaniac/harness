@@ -2,6 +2,7 @@ package engine
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -242,7 +243,7 @@ func TestApplyFixesPutsTheFilesBackWhenAVerifyFails(t *testing.T) {
 func TestApplyFixesPutsTheFilesBackWhenTheCommitFails(t *testing.T) {
 	ws := fourFilesRepo(t)
 	ws.write("fixes.json", fourEdits)
-	ws.hook("pre-commit", "exit 1")
+	ws.failCommits()
 	engine, _ := ws.engine(applyFixesSheet("    commit_message: fixes\n"))
 	outcome := mustRun(t, engine)
 	if outcome.Reason != "commit_failed" {
@@ -253,16 +254,30 @@ func TestApplyFixesPutsTheFilesBackWhenTheCommitFails(t *testing.T) {
 	}
 }
 
-// hook installs a git hook of the workspace's repository.
-func (w *workspace) hook(name, script string) {
+// failCommits makes every commit of the workspace's repository fail before it moves HEAD: it
+// must be signed, and the signing program fails. (A pre-commit hook would do it too, but the
+// harness's git ignores hooks.)
+func (w *workspace) failCommits() {
 	w.t.Helper()
-	path := filepath.Join(w.root, ".git", "hooks", name)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	w.git("config", "commit.gpgsign", "true")
+	w.git("config", "gpg.program", "false")
+}
+
+// slowCommits makes `git commit` take five seconds after it has made its commit, as a hook
+// that outlives the step's timeout would: a wrapper first in PATH runs the real git and then
+// sleeps. (The harness's git ignores hooks, so a post-commit hook no longer does it.)
+func (w *workspace) slowCommits() {
+	w.t.Helper()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
 		w.t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+	bin := w.t.TempDir()
+	wrapper := "#!/bin/sh\n'" + realGit + "' \"$@\"\nstatus=$?\n[ \"$1\" = commit ] && sleep 5\nexit $status\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o755); err != nil {
 		w.t.Fatal(err)
 	}
+	w.t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func TestApplyFixesKeepsTheModeOfARestoredFile(t *testing.T) {

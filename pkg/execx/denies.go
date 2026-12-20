@@ -63,11 +63,16 @@ var deniedGitLongOptions = []string{
 const deniedGitShortOption = "O"
 
 // gitEnv makes git ignore user and system config, never ask for credentials, never page, never
-// fetch lazily and never run an external diff. The repository's own .git/config stays in
+// fetch lazily and never run an external diff. core.hooksPath and core.fsmonitor are set
+// through GIT_CONFIG_COUNT, which outranks the repository's config, so no hook or monitor the
+// repository names runs on the host. The rest of the repository's own .git/config stays in
 // effect: the project is trusted (design.md section 7).
 var gitEnv = []string{
 	"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_NO_LAZY_FETCH=1",
 	"GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat",
+	"GIT_CONFIG_COUNT=2",
+	"GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/dev/null",
+	"GIT_CONFIG_KEY_1=core.fsmonitor", "GIT_CONFIG_VALUE_1=false",
 }
 
 // gitEnvUnset are variables removed from the inherited environment for git.
