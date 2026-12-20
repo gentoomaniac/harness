@@ -86,16 +86,23 @@ type IncidentView struct {
 // BuildStatus reads the run's state and events. A run that has no state.json yet (a detached
 // run that is still starting) has status "starting".
 func BuildStatus(run *rundir.Run, now time.Time) (StatusView, error) {
+	events, err := run.ReadEvents()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return StatusView{RunID: run.ID, Folder: run.Dir}, err
+	}
+	return BuildStatusFrom(run, now, events)
+}
+
+// BuildStatusFrom is BuildStatus for a caller that has read the events itself, or only some of
+// them, or none: what comes from the events (the number of steps, the kind of the step, the last
+// job line, the reason of the last incident) is then left empty when they do not show it.
+func BuildStatusFrom(run *rundir.Run, now time.Time, events []map[string]any) (StatusView, error) {
 	view := StatusView{RunID: run.ID, Folder: run.Dir, Status: "starting", Driven: run.Locked()}
 	state, err := run.LoadState()
 	if errors.Is(err, os.ErrNotExist) {
 		return view, nil
 	}
 	if err != nil {
-		return view, err
-	}
-	events, err := run.ReadEvents()
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return view, err
 	}
 
@@ -222,6 +229,9 @@ func RenderStatus(w io.Writer, view StatusView) {
 	row("status", "%s", status)
 	if view.Step != nil {
 		step := fmt.Sprintf("%d/%d  %s", view.Step.Index, view.Step.Total, view.Step.ID)
+		if view.Step.Total == 0 {
+			step = fmt.Sprintf("%d  %s", view.Step.Index, view.Step.ID)
+		}
 		if view.Step.Kind != "" {
 			step += "  " + view.Step.Kind
 		}

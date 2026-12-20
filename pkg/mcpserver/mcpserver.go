@@ -38,6 +38,8 @@ const (
 	maxRuns        = 100
 	maxReportBytes = 16 << 10
 	maxReasonBytes = 4 << 10
+	// maxJournalTail is how much of the end of events.jsonl report reads, whatever the journal's size.
+	maxJournalTail = 256 << 10
 	// reportEvents is how many of the last events the summary of a run shows.
 	reportEvents = 15
 )
@@ -212,7 +214,7 @@ func (s *Server) status(_ context.Context, _ *mcp.CallToolRequest, args RunIDArg
 
 // ListArgs are the arguments of list_runs.
 type ListArgs struct {
-	Limit int `json:"limit,omitempty" jsonschema:"how many runs to list, newest first (default 20, at most 100)"`
+	Limit int `json:"limit,omitempty" jsonschema:"how many runs to list, newest first (0 = default 20, at most 100)"`
 }
 
 // RunRow is one run of list_runs.
@@ -237,7 +239,7 @@ func (s *Server) listRuns(_ context.Context, _ *mcp.CallToolRequest, args ListAr
 	limit := args.Limit
 	switch {
 	case limit < 0 || limit > maxRuns:
-		return nil, RunList{}, fmt.Errorf("limit: between 1 and %d", maxRuns)
+		return nil, RunList{}, fmt.Errorf("limit: between 1 and %d, or 0 for the default %d", maxRuns, defaultRuns)
 	case limit == 0:
 		limit = defaultRuns
 	}
@@ -255,7 +257,8 @@ func (s *Server) listRuns(_ context.Context, _ *mcp.CallToolRequest, args ListAr
 		run, err := rundir.Open(cfg.Workspace.Root, cfg.Workspace.Deny, ids[i])
 		if err == nil {
 			var view cli.StatusView
-			if view, err = cli.BuildStatus(run, time.Now()); err == nil {
+			// From the state alone: a journal of a run can be any size, a listing reads many.
+			if view, err = cli.BuildStatusFrom(run, time.Now(), nil); err == nil {
 				row.Status, row.Driven, row.Sheet, row.ElapsedSeconds = view.Status, view.Driven, view.Sheet, view.ElapsedSeconds
 				if view.Status != "starting" {
 					row.StartedAt = view.StartedAt.UTC().Format(time.RFC3339)
@@ -297,17 +300,17 @@ func (s *Server) report(_ context.Context, _ *mcp.CallToolRequest, args RunIDArg
 	if err != nil {
 		return nil, Report{}, err
 	}
-	view, err := cli.BuildStatus(run, time.Now())
+	events, err := run.ReadEventsTail(maxJournalTail)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, Report{}, err
+	}
+	view, err := cli.BuildStatusFrom(run, time.Now(), events)
 	if err != nil {
 		return nil, Report{}, err
 	}
 	var text strings.Builder
 	cli.RenderStatus(&text, view)
 	text.WriteString("\nLast events:\n")
-	events, err := run.ReadEvents()
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, Report{}, err
-	}
 	for _, event := range events[max(len(events)-reportEvents, 0):] {
 		text.WriteString(cli.FormatEvent(event) + "\n")
 	}

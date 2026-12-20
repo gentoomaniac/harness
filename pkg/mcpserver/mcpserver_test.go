@@ -175,6 +175,34 @@ func TestRunUsesTheConfigTheServerStartedWith(t *testing.T) {
 	waitForStatus(t, session, started["run_id"].(string), "done")
 }
 
+func TestReportReadsOnlyTheEndOfTheJournal(t *testing.T) {
+	w := newWorkspace(t)
+	session := w.connect()
+	started, errText := call(t, session, "run", map[string]any{"sheet": "hello.yaml"})
+	if errText != "" {
+		t.Fatal(errText)
+	}
+	id := started["run_id"].(string)
+	waitForStatus(t, session, id, "done")
+	journal, err := os.OpenFile(filepath.Join(w.root, "harness", "runs", id, "events.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filler := strings.Repeat(`{"type":"warning","message":"`+strings.Repeat("f", 200)+`"}`+"\n", 3000) // 600 KB
+	if _, err := journal.WriteString(filler + `{"type":"warning","message":"the very last event"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	journal.Close()
+
+	report, errText := call(t, session, "report", map[string]any{"run_id": id})
+	if text, _ := report["report"].(string); errText != "" || !strings.Contains(text, "the very last event") {
+		t.Errorf("report = %q, %q", text, errText)
+	}
+	if list, errText := call(t, session, "list_runs", nil); errText != "" || len(list["runs"].([]any)) != 1 {
+		t.Errorf("list_runs = %v, %q", list, errText)
+	}
+}
+
 func TestResumeContinuesAStoppedRun(t *testing.T) {
 	w := newWorkspace(t)
 	session := w.connect()

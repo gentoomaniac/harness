@@ -1010,13 +1010,15 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     validates, launches (`--config`) and resumes with that file, because a sheet's own adjacent
     `harness.toml` would otherwise replace it in the child that runs the sheet.
   - `status(run_id?)` answers with the `status --json` shape (`cli.StatusView`); the default is
-    the latest run. `list_runs(limit?)` lists the newest runs (default 20, at most 100).
+    the latest run. `list_runs(limit?)` lists the newest runs (0 or none: the default 20, at most 100)
+    from each run's `state.json` alone, without reading a journal.
   - `resume(run_id)` starts a detached `harness resume` (`cli.Env.LaunchResume`); the engine's
     refusals (finished run, changed sheet or config, a run another process drives) come back as
     the tool's error.
   - `report(run_id?)`: the full `report.md` (planned) does not exist yet, so the answer is the
-    run's summary from its state and events (the status screen and the last 15 events,
-    capped at 16 KB), and says so.
+    run's summary from its state and the **last 256 KiB** of its events (`Run.ReadEventsTail`; the
+    status screen and the last 15 events, capped at 16 KB), and says so. The number of steps
+    comes from the first event, so a long journal shows a step as `3` instead of `3/7`.
   - `submit_verdict(run_id, round, verdict, reasons?, fixes?)`: `round` is the number of the
     judge round the verdict answers (`status` `judge_wait.round`, named in `request.md`); under
     the run lock `engine.SubmitVerdict` compares it with the round the run waits for and refuses

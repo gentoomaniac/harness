@@ -141,6 +141,34 @@ func (r *Run) ReadEvents() ([]map[string]any, error) {
 	return events, nil
 }
 
+// ReadEventsTail is ReadEvents for the last maxBytes of the journal only, which is all a caller
+// that asks for "the last events" needs from a journal of any size. The line the cut falls in
+// is dropped, since it is not whole.
+func (r *Run) ReadEventsTail(maxBytes int64) ([]map[string]any, error) {
+	file, err := os.Open(r.Path(eventsFile))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	start := max(info.Size()-maxBytes, 0)
+	content := make([]byte, info.Size()-start)
+	if _, err := file.ReadAt(content, start); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if start > 0 {
+		content = content[bytes.IndexByte(content, '\n')+1:]
+	}
+	events, err := ParseEvents(content)
+	if err != nil {
+		return nil, fmt.Errorf("events of run %s: %w", r.ID, err)
+	}
+	return events, nil
+}
+
 // ParseEvents parses lines of events.jsonl; text after the last newline is a torn write and is
 // skipped.
 func ParseEvents(content []byte) ([]map[string]any, error) {

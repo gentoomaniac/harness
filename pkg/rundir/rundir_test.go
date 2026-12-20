@@ -1,6 +1,7 @@
 package rundir
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,6 +108,27 @@ func TestStateRoundTripAndMissing(t *testing.T) {
 		if strings.Contains(entry.Name(), ".tmp") {
 			t.Errorf("temp file left: %s", entry.Name())
 		}
+	}
+}
+
+func TestReadEventsTailKeepsOnlyWholeLinesOfTheEnd(t *testing.T) {
+	run, _ := Create(t.TempDir(), nil)
+	for i := 0; i < 200; i++ {
+		event := Event{Time: time.Now(), Type: EventWarning, Fields: map[string]any{"message": fmt.Sprintf("event %03d", i)}}
+		if err := run.AppendEvent(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, err := run.ReadEventsTail(1000)
+	if err != nil || len(events) < 3 || len(events) > 20 {
+		t.Fatalf("got %d events, %v", len(events), err)
+	}
+	if last := events[len(events)-1]["message"]; last != "event 199" {
+		t.Errorf("last event = %v", last)
+	}
+	all, err := run.ReadEventsTail(1 << 20)
+	if err != nil || len(all) != 200 {
+		t.Errorf("a tail longer than the journal gave %d events, %v", len(all), err)
 	}
 }
 
