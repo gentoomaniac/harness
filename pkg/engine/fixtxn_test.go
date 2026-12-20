@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -280,5 +281,26 @@ func TestFixTransactionFilesAreAPrivateCopy(t *testing.T) {
 	}
 	if backup := readFile(t, run.Path("fixes", "round-0", "backup", "0")); backup != "foo\n" {
 		t.Errorf("the backup holds %q, want the original", backup)
+	}
+}
+
+// The names of the transaction folder and of its parents are fsynced before the first target is
+// written, or a crash could lose the backups that the written file depends on.
+func TestFixTransactionFoldersAreSyncedBeforeTheFirstWrite(t *testing.T) {
+	ws := fooRepo(t)
+	engine, run := ws.engine(applyFixesSheet(fooSheetExtra))
+	var synced []string
+	engine.hooks.afterDirSync = func(folder string) { synced = append(synced, folder) }
+	engine.hooks.afterFixStage = func(stage string) error {
+		if stage == "wrote a.txt" {
+			want := []string{run.Path("fixes", "round-0"), run.Path("fixes"), run.Dir}
+			if !slices.Equal(synced, want) {
+				t.Errorf("synced before the first write: %v, want %v", synced, want)
+			}
+		}
+		return nil
+	}
+	if outcome := mustRun(t, engine); outcome.Status != rundir.StatusDone {
+		t.Fatalf("outcome = %+v", outcome)
 	}
 }

@@ -542,7 +542,9 @@ or wrongly typed required field is invalid.
   and `txn.json` the phase, the file list (path, mode, SHA-256, backup name), HEAD before the
   commit, the trailer and the net-changed files. The backups are written and fsynced
   (`WriteFileAtomically`) **before** `txn.json` exists, and `txn.json` before the first file is
-  written. Phases, each written after it was reached:
+  written. The folders that hold the new names (`backup/`'s parent, `fixes/`, the run folder)
+  are fsynced too, before the first target is written: a synced file is lost after a crash if
+  the name of its folder is not on disk. Phases, each written after it was reached:
 
   ```
   applying -> applied -> verified -> committing (HEAD recorded) -> committed

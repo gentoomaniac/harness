@@ -129,8 +129,9 @@ func (e *Engine) fixStage(stage string) error {
 }
 
 // startFixTxn makes the transaction folder anew and copies the original of every file (content
-// and mode) into backup/, each fsynced. No txn.json exists before this is done, so a crash in
-// between leaves nothing to recover and the step simply starts again.
+// and mode) into backup/, each fsynced, and fsyncs the folders that hold the new names. No
+// txn.json exists before this is done, so a crash in between leaves nothing to recover and the
+// step simply starts again.
 func (e *Engine) startFixTxn(dir string, txn *fixTxn, rels []string, maxFileBytes int64) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
@@ -138,6 +139,19 @@ func (e *Engine) startFixTxn(dir string, txn *fixTxn, rels []string, maxFileByte
 	backups := filepath.Join(dir, fixBackupFolder)
 	if err := os.MkdirAll(backups, 0o700); err != nil {
 		return err
+	}
+	// The files are fsynced, but a file is only found after a crash if the names of its folders
+	// are too: from the transaction folder up to the run folder.
+	for folder := dir; ; folder = filepath.Dir(folder) {
+		if err := rundir.SyncDir(folder); err != nil {
+			return err
+		}
+		if e.hooks.afterDirSync != nil {
+			e.hooks.afterDirSync(folder)
+		}
+		if folder == e.run.Dir {
+			break
+		}
 	}
 	for i, rel := range rels {
 		content, mode, err := tools.ReadWithMode(e.guard, rel, maxFileBytes)

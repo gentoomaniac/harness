@@ -164,6 +164,8 @@ type testHooks struct {
 	// fixtxn.go ("applying", "applied", ...) and "wrote <file>" after each file of the exact
 	// edits. Its error ends the run there, as a crash would.
 	afterFixStage func(stage string) error
+	// afterDirSync is called with each folder startFixTxn fsynced.
+	afterDirSync func(folder string)
 	// failFixWrite is called after each file of the exact edits was written; its error makes
 	// the write fail like a full disk would: the step rolls back, nothing crashes.
 	failFixWrite func(rel string) error

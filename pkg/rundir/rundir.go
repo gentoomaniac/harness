@@ -417,7 +417,12 @@ func WriteFileAtomically(path string, content []byte, mode os.FileMode) error {
 	if err := os.Rename(temp.Name(), path); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
+	return SyncDir(filepath.Dir(path))
+}
+
+// SyncDir fsyncs a folder, so the names made in it (files, subfolders) survive a crash.
+func SyncDir(path string) error {
+	dir, err := os.Open(path)
 	if err != nil {
 		return err
 	}

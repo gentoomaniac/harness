@@ -550,4 +550,6 @@ What was found, and what it taught:
 Round 3 is about the seams: what is protected only because the name was known early, what is
 cleared before the thing it protects is safe, what is decided from HEAD alone. A follow-up sheet
 whose name came from a capture was not on the protected list, so a fix list could rewrite the
-sheet that runs next; it is protected when the step runs, before any fix is planned.
+sheet that runs next; it is protected when the step runs, before any fix is planned. The backup folder was created and its files fsynced, but not the names of the
+folders around it, so after a crash the files could be written while their backups were not
+found; the folders are fsynced before the first target is written.
