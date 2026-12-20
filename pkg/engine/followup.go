@@ -56,7 +56,7 @@ func (e *Engine) startFollowup(ctx context.Context, step runsheet.Step, attempt 
 	e.releaseWorkspace()
 	if err := e.opts.StartFollowup(ctx, Followup{Sheet: sheet, Run: child, Parent: e.run.ID}); err != nil {
 		if lockErr := e.retakeWorkspace(); lockErr != nil {
-			return nil, lockErr
+			return nil, fmt.Errorf("the follow-up run %s could not be started (%v), and another run took the workspace in the gap before this run could take it back: %w", child.ID, err, lockErr)
 		}
 		return fmt.Errorf("run %s: %w", child.ID, err), nil
 	}

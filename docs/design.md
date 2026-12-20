@@ -2029,7 +2029,7 @@ to `off`.
   of another run: gone or stopped entries are dropped, a running one refuses the start, and
   an inspect that fails refuses it too (fail closed). `apply_fixes` `then` lets go of the lock
   before it starts the follow-up run, which takes it for itself (the starter waits for the
-  follow-up's `state.json`), and takes it again if the start failed. `harness sandbox clean`
+  follow-up's `state.json`), and takes it again if the start failed (if another run took the workspace in the gap, the error says so and this run stops). `harness sandbox clean`
   takes the lock and clears the entries it removes.
 - **Resume** of a plain attempt: `Resume` first reconciles, before it checks the sheet, the
   config or anything that could refuse: it stops and removes the container the state records

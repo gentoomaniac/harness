@@ -175,3 +175,26 @@ func TestApplyFixesFollowUpSurvivesACrashAtEveryPoint(t *testing.T) {
 		})
 	}
 }
+
+// The follow-up run takes the workspace while this run has let go of it. When it fails to start
+// and another run got the workspace in that gap, the error says so.
+func TestFollowUpThatFailsToStartNamesALockTakenInTheGap(t *testing.T) {
+	ws := sandboxWorkspace(t)
+	ws.write("a.txt", "foo\n")
+	ws.write("fixes.json", fixList("foo", "foo bar"))
+	ws.write("next.yaml", nextSheet)
+	ws.git("add", "a.txt")
+	ws.git("commit", "-q", "-m", "foo")
+	takeover := func(context.Context, Followup) error {
+		lock, err := rundir.LockWorkspace(ws.root, 0)
+		if err != nil {
+			t.Error(err)
+		}
+		t.Cleanup(lock.Unlock)
+		return errors.New("no capacity")
+	}
+	engine, _ := ws.boxed(applyFixesSheet(fooSheetExtra+"    then: next.yaml\n"), func(o *Options) { o.StartFollowup = takeover })
+	if _, err := engine.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "another run took the workspace in the gap") || !strings.Contains(err.Error(), "no capacity") {
+		t.Errorf("Run = %v", err)
+	}
+}
