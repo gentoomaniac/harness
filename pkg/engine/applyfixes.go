@@ -62,9 +62,15 @@ func (e *Engine) applyFixList(ctx context.Context, step runsheet.Step, attempt i
 		return stepResult{}, err
 	}
 	if step.Then != "" {
-		// Before any file changes: a follow-up that cannot start must not be found out after the commit.
-		if _, err := e.loadFollowupSheet(step); err != nil {
+		// Before any file changes: a follow-up that cannot start must not be found out after
+		// the commit. Its name may come from a capture, which protectOwnFiles could not know,
+		// so it is protected here, before any fix is planned.
+		followup, err := e.loadFollowupSheet(step)
+		if err != nil {
 			return failed(description, ReasonRefused, "then: "+err.Error()), nil
+		}
+		if err := e.protect(followup); err != nil {
+			return stepResult{}, err
 		}
 	}
 	data, err := tools.ReadFile(e.guard, e.workDir, path, maxFileBytes)

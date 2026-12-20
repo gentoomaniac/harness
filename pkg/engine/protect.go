@@ -12,8 +12,9 @@ import (
 // backups), the loaded config, the loaded run sheet, the sheets that `then` starts and the fix
 // lists the sheet names. A fix that could change them would change what the harness does next,
 // with the project's authority. Paths with a .git component are refused by the guard itself.
-// The list is here and nowhere else; protect adds to it when a verdict or fix list file
-// becomes known.
+// The list is here and nowhere else; protect adds to it when a name becomes known that needed
+// a captured value (the follow-up sheet of an apply_fixes step) or a verdict or fix list file
+// appears.
 func (e *Engine) protectOwnFiles() error {
 	paths := []string{rundir.HarnessFolder(e.opts.Config.Workspace.Root), e.opts.ConfigPath, e.opts.SheetPath}
 	for _, step := range e.opts.Sheet.Steps {

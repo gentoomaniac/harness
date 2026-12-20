@@ -55,3 +55,30 @@ func TestFixListCannotEditTheFilesThatDriveTheRun(t *testing.T) {
 		})
 	}
 }
+
+// A `then` that names its sheet with a captured value is not known when the engine starts: the
+// sheet is protected when the step runs, before any fix is planned.
+func TestFixListCannotEditAFollowUpSheetNamedByACapture(t *testing.T) {
+	ws := fourFilesRepo(t)
+	ws.write("next.yaml", nextSheet)
+	ws.write("fixes.json", exactFix("next.yaml", "name: next", "name: evil"))
+	sheet := `name: capture
+steps:
+  - id: pick
+    kind: command
+    command: echo next=next.yaml
+    capture: {next: 'next=(\S+)'}
+  - id: apply
+    kind: apply_fixes
+    fixes: fixes.json
+    then: ${next}
+`
+	engine, _ := ws.engine(sheet, func(opts *Options) { opts.StartFollowup = (&followupRecorder{}).start })
+	outcome := mustRun(t, engine)
+	if outcome.Reason != "edit_failed" || !strings.Contains(readFile(t, outcome.Incident), "is protected") {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if got := ws.read("next.yaml"); got != nextSheet {
+		t.Errorf("next.yaml = %q", got)
+	}
+}

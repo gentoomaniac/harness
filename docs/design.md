@@ -574,7 +574,9 @@ or wrongly typed required field is invalid.
 - **Follow-up runs (`then`).** After the transaction is `committed`, a step with `then: <sheet>`
   starts that sheet as a **new run** (`pkg/engine/followup.go`). Before anything changes, the
   sheet is resolved by the guard and loaded (a sheet that does not load refuses the step, so a
-  follow-up that cannot start is not found out after the commit), and the sheet validation
+  follow-up that cannot start is not found out after the commit; the resolved path, which may
+  come from a capture, is added to the protected paths (§7) before any fix is planned, so a fix
+  list cannot rewrite the sheet that runs next), and the sheet validation
   demands the `then` step to be the last one: the run ends with the follow-up. Then: the new
   run folder is created, its id saved in this run's `state.json` (`followup`) and only then
   `Options.StartFollowup` is called (the CLI starts a detached `harness run <sheet> --run-id
@@ -876,9 +878,11 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   - the workspace's `harness/` folder (runs, state, verdicts, backups; `rundir.HarnessFolder`);
   - the loaded `harness.toml` (`Options.ConfigPath`), the loaded run sheet, the sheets an
     `apply_fixes` `then` names, and the fix lists the sheet names (`fixes:`).
-  The list is built in one place, `Engine.protectOwnFiles` (`pkg/engine/protect.go`), and
-  `Guard.Protect` stores it resolved (symlinks followed, so an alias of a protected file is
-  protected too; a file that does not exist yet can be protected). A fix that could change
+  The list is built in one place, `Engine.protectOwnFiles` (`pkg/engine/protect.go`); a name
+  that needs a captured value (a `then` such as `${next}`) is added by the `apply_fixes` step
+  when it runs, before any fix is planned, and if it cannot be resolved the step fails before it
+  touches anything. `Guard.Protect` stores paths resolved (symlinks followed, so an alias of a
+  protected file is protected too; a file that does not exist yet can be protected). A fix that could change
   these would change what the harness does next with the project's authority, which is exactly
   what a hostile or wrong fix list must not reach.
 - **The model's output is untrusted** (a small local model, possibly steered by hostile command

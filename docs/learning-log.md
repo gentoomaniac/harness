@@ -544,3 +544,10 @@ What was found, and what it taught:
   checks (placeholders, limits, links); the expensive one was the transaction. The first version
   was about 70 lines for `apply_fixes`; the transaction is about 250 and its tests are twice
   that. Worth it: the failure it prevents is silent corruption of a project's files.
+
+## Task 4, round 3: the gaps between the steps
+
+Round 3 is about the seams: what is protected only because the name was known early, what is
+cleared before the thing it protects is safe, what is decided from HEAD alone. A follow-up sheet
+whose name came from a capture was not on the protected list, so a fix list could rewrite the
+sheet that runs next; it is protected when the step runs, before any fix is planned.
