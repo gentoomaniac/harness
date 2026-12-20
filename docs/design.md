@@ -1045,7 +1045,7 @@ tests call it directly and the end-to-end tests run the built binary
   anything but `done` a hint to resume.
 - **`--detach`**: the parent loads and checks everything (config, sheet, `engine.New`), makes the
   run folder, and starts `harness run <sheet> --config <abs> --run-id <id> ...` of the same
-  binary in a new session (`Setsid`) with stdout and stderr in `<run>/harness.log` and stdin on
+  binary in a new session (`Setsid`) with stdout and stderr in `<run>/harness-<n>.log` (the first free n, created exclusively, so a relaunch of a run that died before it wrote its state is not refused for its log) and stdin on
   /dev/null. The child opens that folder (the hidden `--run-id`), takes the lock and drives the
   run like a foreground run; its log is what `run` would have printed. The parent waits (at most
   10 s) until the child has written `state.json`, prints `run`, `folder`, `log` and a

@@ -20,7 +20,7 @@ func TestDetachReturnsAtOnceAndTheRunFinishesInTheBackground(t *testing.T) {
 		t.Errorf("--detach took %s, the job needs 3 s", took)
 	}
 	id := runID(t, stdout)
-	wantContains(t, "stdout", stdout, "harness.log", "harness tail -f "+id)
+	wantContains(t, "stdout", stdout, "harness-1.log", "harness tail -f "+id)
 
 	status, _, _ := p.harness("status", id)
 	wantContains(t, "status", status, "run       "+id)
@@ -35,11 +35,11 @@ func TestDetachReturnsAtOnceAndTheRunFinishesInTheBackground(t *testing.T) {
 	}
 	wantContains(t, "tail -f", follower.stdout.String(), "run ended: done")
 
-	log, err := os.ReadFile(filepath.Join(p.dir, "harness", "runs", id, "harness.log"))
+	log, err := os.ReadFile(filepath.Join(p.dir, "harness", "runs", id, "harness-1.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantContains(t, "harness.log", string(log), "run "+id, "result: done, exit code 0")
+	wantContains(t, "harness-1.log", string(log), "run "+id, "result: done, exit code 0")
 	if got := p.read("greeting.txt"); got != "goodbye\n" {
 		t.Errorf("greeting.txt = %q", got)
 	}

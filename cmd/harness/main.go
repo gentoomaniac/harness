@@ -60,7 +60,7 @@ type runCmd struct {
 	Var    []string `help:"Set a run sheet variable, name=value; repeatable." placeholder:"NAME=VALUE"`
 	Model  string   `help:"Model name for this run, replacing [model] name."`
 	DryRun bool     `help:"Print what the sheet would do and run nothing; no run folder is made."`
-	Detach bool     `help:"Run in the background: print the run id and return at once; output goes to <run>/harness.log."`
+	Detach bool     `help:"Run in the background: print the run id and return at once; output goes to <run>/harness-<n>.log."`
 	RunID  string   `name:"run-id" hidden:"" help:"Internal: the run folder a --detach parent made."`
 	Parent string   `name:"parent" hidden:"" help:"Internal: the run this one is the follow-up of."`
 }

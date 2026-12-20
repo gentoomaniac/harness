@@ -109,7 +109,7 @@ For a job that takes hours, start the run in the background and look at it when 
 $ harness run sheet.yaml --detach
 run 20261219-103500
 folder /work/harness/runs/20261219-103500
-log /work/harness/runs/20261219-103500/harness.log
+log /work/harness/runs/20261219-103500/harness-1.log
 follow it with: harness tail -f 20261219-103500
 $ harness status --json
 ```
@@ -140,7 +140,7 @@ and logs to stderr.
 | `--var NAME=VALUE` | set or replace a variable of the sheet (`${name}`); repeatable |
 | `--model NAME` | model name for this run, replacing `[model] name`. A `resume` of such a run needs the same `--model`, because the harness refuses a resume with a changed config |
 | `--dry-run` | print the plan and run nothing; no run folder is made |
-| `--detach` | run in the background: print the run id and return at once; the output goes to `<run>/harness.log` |
+| `--detach` | run in the background: print the run id and return at once; the output goes to `<run>/harness-<n>.log` (one file per launch) |
 
 `--dry-run` shows each step with its commands (variables filled in, values a step captures
 shown as `${name}`), its `expect`, `timeout`, `retries`, `on_fail` and, for long jobs, `poll` and
@@ -268,7 +268,7 @@ sheet file, start time, duration.
 | `outputs/<step>-<attempt>.log` | the full output of a command, or of a job's wrapper |
 | `outputs/<step>-<attempt>.exit` | a long job's exit code and end time |
 | `incidents/<n>-<step>.md` | why a run stopped or escalated: step, command, reason, capped output |
-| `harness.log` | the output of a `--detach`ed run |
+| `harness-<n>.log` | the output of a `--detach`ed run; a run that is launched again (a follow-up that died at start) gets the next free number |
 | `lock` | held by the process that drives the run |
 | `model/<step>-<n>.json` | one model call: the tool definitions, the whole conversation (system prompt, every message and tool call), tokens and timings per answer, the model's name, digest and chat template if the server tells, nudges and the outcome. Kept as future training data |
 | `judge/round-<n>/` | one judge round: `request.md` (what the judge decides), and, unless `judge.verdict_dir` moves them, `verdict.md` and `fixes.json` |

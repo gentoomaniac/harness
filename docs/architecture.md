@@ -180,7 +180,7 @@ sequenceDiagram
 ```
 
 `harness run --detach` makes the run folder, starts a second `harness run --run-id <id>` in its
-own session with its output in `harness.log`, and returns once that process has written
+own session with its output in `harness-<n>.log`, and returns once that process has written
 `state.json`.
 
 ### A judge round

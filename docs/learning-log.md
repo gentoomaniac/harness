@@ -562,4 +562,6 @@ it updated HEAD (a slow hook) gets the same check before any file is put back. T
 save that recorded the follow-up's id carried the cleared value; a crash right after it made the
 resume see "nothing pending", pass the step and never start the follow-up, which is a skipped
 step, the worst kind of bug. The step now finishes a recorded transaction before it looks at
-pending fixes, and clears them last.
+pending fixes, and clears them last. A follow-up that died before it wrote its state is relaunched on resume, but its log was
+`harness.log`, created exclusively, so the second launch failed on the first one's file for good;
+every launch has its own `harness-<n>.log` now.
