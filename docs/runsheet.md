@@ -221,19 +221,41 @@ Builds a packet and hands it to a judge for a verdict.
 | Field | Meaning |
 |---|---|
 | `packet` | required; a `command` (that produces the packet) with its `expect` |
-| `checks` | list of file checks (`path`, `contains`, `not_contains`) on the packet |
-| `round` | which judge round this step is |
+| `packet_path` | required; the file or folder the packet command makes, the judge is handed this path |
+| `checks` | list of file checks (`path`, `contains`, `not_contains`) on the packet, for example the PASS lines of its summary |
 
 ### `apply_fixes` (planned)
 
-Applies a fix list (`fixes.json`) a judge returned: exact `edit` entries by the harness, the others
-through a model, then commits and starts a follow-up sheet.
+Applies the fix list a judge returned: exact edits, all or none, then the step's `verify`, then
+an optional commit of the changed files.
 
 | Field | Meaning |
 |---|---|
-| `fixes` | required; path to `fixes.json` |
-| `commit_message` | message of the commit that follows |
-| `then` | path of the follow-up run sheet |
+| `fixes` | path of a `fixes.json`; empty (the usual case) means the fix list of the last judge verdict, and a step with no fix list to apply passes without doing anything |
+| `verify` | a `command` with its `expect`, run after the edits; if it fails the edits are undone |
+| `commit_message` | commit exactly the changed files with this message; no message, no commit |
+| `then` | path of the follow-up run sheet (planned) |
+
+#### `fixes.json`
+
+The judge's fix list is a JSON file from outside the harness, so it is checked strictly where
+it matters and ignored where it does not: fields the harness does not know are ignored, a
+missing or wrong-typed required field rejects the whole file, and nothing is applied then.
+
+```json
+{"edits": [
+  {"file": "docs/widget.md", "old": "teh", "new": "the", "reason": "typo"},
+  {"file": "src/main.go", "old": "debug := true\n", "new": ""}
+]}
+```
+
+| Field | Meaning |
+|---|---|
+| `edits` | required; 1 to `limits.fixes_per_round` edits, applied in order |
+| `file` | required; path in the workspace, relative to the working directory; the usual path rules apply (inside the workspace root, not denied) |
+| `old` | required, not empty; must occur exactly once in the file (after the edits before it) |
+| `new` | required; may be empty to delete `old`; not equal to `old` |
+| `reason` | optional, for people |
 
 ### `report` (planned)
 

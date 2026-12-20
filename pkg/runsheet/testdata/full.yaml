@@ -86,11 +86,12 @@ steps:
       - path: out/SUMMARY.md
         contains: ['make check: PASS', 'validate: PASS']
         not_contains: 'FAIL'
-    round: 1
+    packet_path: out/packet
 
   - id: apply
     kind: apply_fixes
     fixes: out/fixes.json
+    verify: {command: make check, expect: {last_line: "^OK$"}}
     commit_message: Apply judge fixes for ${product}
     then: examples/followup.yaml
 

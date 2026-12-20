@@ -73,7 +73,7 @@ type CommandCheck struct {
 	Expect  expect.Expect `yaml:"expect,omitempty" json:"expect,omitempty"`
 }
 
-// Step is one step of a run sheet or an entry of a fix list. One flat type serves every kind;
+// Step is one step of a run sheet or of a step's known_fixes. One flat type serves every kind;
 // validation says which fields each kind needs.
 type Step struct {
 	// Fields of all kinds.
@@ -123,11 +123,13 @@ type Step struct {
 	Summary bool `yaml:"summary,omitempty" json:"summary,omitempty"`
 
 	// judge.
-	Packet *CommandCheck      `yaml:"packet,omitempty" json:"packet,omitempty"`
-	Checks []expect.FileCheck `yaml:"checks,omitempty" json:"checks,omitempty"`
-	Round  int                `yaml:"round,omitempty" json:"round,omitempty"`
+	Packet *CommandCheck `yaml:"packet,omitempty" json:"packet,omitempty"`
+	// PacketPath is the file or folder the packet command makes; the judge is handed this path.
+	PacketPath string             `yaml:"packet_path,omitempty" json:"packet_path,omitempty"`
+	Checks     []expect.FileCheck `yaml:"checks,omitempty" json:"checks,omitempty"`
 
-	// apply_fixes.
+	// apply_fixes. Fixes is the path of a fixes.json; empty means the fix list the last judge
+	// verdict brought.
 	Fixes         string `yaml:"fixes,omitempty" json:"fixes,omitempty"`
 	CommitMessage string `yaml:"commit_message,omitempty" json:"commit_message,omitempty"`
 	Then          string `yaml:"then,omitempty" json:"then,omitempty"`

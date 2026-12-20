@@ -24,7 +24,7 @@ Nothing project-specific lives in the Go code. A project brings:
 |---|---|---|
 | Steps, commands, expected output | run sheet YAML (R1) | `docs/runsheet.md`, `examples/` |
 | Allowed commands, workspace, model, limits, judge, MCP servers | `harness.toml` (R13) | `docs/config.md`, `examples/` |
-| Fix lists from a judge | `fixes.json` (R9) | `docs/runsheet.md` (planned) |
+| Fix lists from a judge | `fixes.json` (R9) | `docs/runsheet.md` |
 
 If a feature only makes sense for one project, it becomes a field in the run sheet or the
 config, not a code path (for example the packet's `SUMMARY.md` checks are `contains` patterns
@@ -98,8 +98,8 @@ Common step fields: `id`, `title`, `kind`, `on_fail` (`stop`|`retry`|`escalate`,
 | `edit_from_words` | `instruction`, `files` (readable/editable), `anchor`, `verify` | yes |
 | `commit` | `files`, `message` | no |
 | `report` | `summary: true` for a model summary | optional |
-| `judge` | `packet` (command + `expect`), `checks` (file `contains` patterns), `round` | no (cloud) |
-| `apply_fixes` | `fixes` (path to `fixes.json`), `commit_message`, `then` (follow-up sheet) | for `edit_from_words` entries |
+| `judge` | `packet` (command + `expect`), `packet_path`, `checks` (file `contains` patterns) | no (cloud) |
+| `apply_fixes` | `fixes` (path to `fixes.json`, default the last judge's), `verify`, `commit_message`, `then` (follow-up sheet) | no |
 
 `expect` (all given checks must pass): `exit_code` (default 0), `last_line` (regex),
 `output_empty`, `contains` (regex or list), `not_contains` (regex or list), and
@@ -127,8 +127,12 @@ Details fixed in `pkg/expect` and `pkg/capout`:
   is in the run folder]`. The marker is not counted against the limits.
 
 Details fixed in `pkg/runsheet`:
-- One flat `Step` type serves all kinds; `fixes.json` is `{"steps": [...], "commit_message": ""}`
-  with `edit` / `edit_from_words` steps in the same shape. Unknown fields are errors in both.
+- One flat `Step` type serves all kinds; unknown fields are errors in a sheet. `fixes.json` is
+  different, it comes from outside the harness (a judge, a person, a tool): `{"edits": [{"file",
+  "old", "new", "reason"}]}`, parsed by `ParseFixList`, which ignores unknown fields, rejects a
+  missing required field or a wrong type (and so the whole file), and caps the number of edits.
+  It holds exact edits only: a model-made edit (`edit_from_words`) is not something to take
+  from an untrusted file, and the commit message is the sheet's, not the file's.
 - `on_fail: retry` needs `retries > 0`. `capture` is allowed on `command` and `long_command`.
   `known_fixes` entries are `command` or `edit` steps and need no `id`. Step ids (1-64
   letters, digits, `_`, `-`) and the keys of `known_fixes` (`^[a-z0-9][a-z0-9_-]{0,63}$`) name
@@ -148,9 +152,7 @@ Details fixed in `pkg/runsheet`:
   including `verify`, `packet` and `checks`) they are inserted with `regexp.QuoteMeta`; in
   `command`, `file`, `old`, `new`, `message` and the like they stay plain.
 - A field set on a kind that does not use it (`command` on an `edit`, `status` on a `command`)
-  is a load error, also in `known_fixes` and `fixes.json` steps.
-- `Fixes.Resolve` resolves all steps of a fix list up front, so a bad pattern is found before
-  the first edit is applied.
+  is a load error, also in `known_fixes` steps.
 
 **Strings:** `${var}` is replaced from `vars`, `--var k=v` and values captured by earlier steps
 (`capture: {name: 'regex with one group'}` on any command step). A missing variable is a load

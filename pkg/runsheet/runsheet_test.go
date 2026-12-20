@@ -1,6 +1,7 @@
 package runsheet
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -166,7 +167,7 @@ func TestParseErrors(t *testing.T) {
 		{"edit_from_words needs fields", "name: n\nsteps: [{id: a, kind: edit_from_words}]", []string{"instruction: required", "files: required", "verify: required for kind edit_from_words"}},
 		{"commit needs fields", "name: n\nsteps: [{id: a, kind: commit}]", []string{"files: required", "message: required"}},
 		{"judge needs packet", "name: n\nsteps: [{id: a, kind: judge}]", []string{"packet: required"}},
-		{"apply_fixes needs fixes", "name: n\nsteps: [{id: a, kind: apply_fixes}]", []string{"fixes: required"}},
+		{"judge needs packet_path", "name: n\nsteps: [{id: a, kind: judge, packet: {command: c}}]", []string{"packet_path: required"}},
 		{"verify needs command", "name: n\nsteps: [{id: a, kind: edit, file: f, old: o, verify: {expect: {}}}]", []string{"verify.command: required"}},
 		{"bad regex in expect", "name: n\nsteps: [{id: a, kind: command, command: c, expect: {last_line: '('}}]", []string{`step "a": expect: last_line: invalid regex`}},
 		{"bad regex in fail", "name: n\nsteps: [{id: a, kind: long_command, command: c, status: s, done: d, fail: ['a', '[']}]", []string{"fail[1]: invalid regex"}},
@@ -265,58 +266,56 @@ func TestLoadMissingFile(t *testing.T) {
 	}
 }
 
-func TestLoadFixes(t *testing.T) {
-	fixes, err := LoadFixes("testdata/fixes.json")
+func TestParseFixList(t *testing.T) {
+	list, err := ParseFixList([]byte(`{
+		"edits": [
+			{"file": "docs/widget.md", "old": "teh", "new": "the", "reason": "typo", "confidence": 0.9},
+			{"file": "main.go", "old": "debug := true\n", "new": ""}
+		],
+		"summary": "an unknown field, ignored"
+	}`), 5)
 	if err != nil {
-		t.Fatalf("LoadFixes() = %v", err)
+		t.Fatal(err)
 	}
-	if fixes.CommitMessage != "Apply the judge's fixes" || len(fixes.Steps) != 2 {
-		t.Fatalf("fixes = %+v", fixes)
+	want := []FixEdit{
+		{File: "docs/widget.md", Old: "teh", New: "the", Reason: "typo"},
+		{File: "main.go", Old: "debug := true\n"},
 	}
-	if fixes.Steps[0].Kind != KindEdit || fixes.Steps[1].Timeout.Std() != 2*time.Minute || fixes.Steps[0].OnFail != OnFailStop {
-		t.Errorf("steps = %+v", fixes.Steps)
-	}
-	resolved, err := fixes.Resolve(nil, nil)
-	if err != nil || resolved[0].Verify == nil {
-		t.Errorf("Resolve() = %+v, %v", resolved, err)
+	if !slices.Equal(list.Edits, want) {
+		t.Errorf("edits = %+v, want %+v", list.Edits, want)
 	}
 }
 
-func TestParseFixesErrors(t *testing.T) {
+func TestParseFixListErrors(t *testing.T) {
 	tests := []struct {
 		name, json, want string
 	}{
-		{"not json", `[`, "unexpected"},
-		{"unknown field", `{"steps": [], "extra": 1}`, "unknown field"},
-		{"unknown step field", `{"steps": [{"kind": "edit", "file": "f", "old": "o", "nwe": "x"}]}`, "unknown field"},
-		{"no steps", `{}`, "steps: at least one"},
-		{"wrong field in fix step", `{"steps": [{"kind": "edit", "file": "f", "old": "o", "command": "ls"}]}`, "steps[0]: command: not used by kind edit"},
-		{"command not allowed", `{"steps": [{"kind": "command", "command": "ls"}]}`, `steps[0]: kind: "command" is not allowed`},
-		{"edit incomplete", `{"steps": [{"kind": "edit", "file": "f"}]}`, "steps[0]: old: required"},
-		{"bad duration", `{"steps": [{"kind": "edit", "file": "f", "old": "o", "timeout": 5}]}`, "duration"},
+		{"not json", `[`, "unexpected end"},
+		{"not an object", `{"edits": 3}`, "cannot unmarshal"},
+		{"no edits", `{}`, "edits: at least one"},
+		{"empty list", `{"edits": []}`, "edits: at least one"},
+		{"file missing", `{"edits": [{"old": "o", "new": "n"}]}`, "edits[0]: file: required"},
+		{"old empty", `{"edits": [{"file": "f", "old": "", "new": "n"}]}`, "edits[0]: old: required"},
+		{"new missing", `{"edits": [{"file": "f", "old": "o"}]}`, "edits[0]: new: required"},
+		{"new null", `{"edits": [{"file": "f", "old": "o", "new": null}]}`, "edits[0]: new: required"},
+		{"wrong type", `{"edits": [{"file": "f", "old": 1, "new": "n"}]}`, "cannot unmarshal"},
+		{"no change", `{"edits": [{"file": "f", "old": "o", "new": "o"}]}`, "edits[0]: old and new are the same"},
+		{"second edit named", `{"edits": [{"file": "f", "old": "o", "new": "n"}, {"file": "f", "new": "n"}]}`, "edits[1]: old: required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := ParseFixes([]byte(tt.json))
+			_, err := ParseFixList([]byte(tt.json), 10)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("ParseFixes() error = %v, want %q", err, tt.want)
+				t.Errorf("ParseFixList() error = %v, want %q", err, tt.want)
 			}
 		})
 	}
 }
 
-func TestFixesResolveReportsBadStepsBeforeAnyIsApplied(t *testing.T) {
-	fixes, err := ParseFixes([]byte(`{"steps": [
-		{"kind": "edit", "file": "f", "old": "o", "new": "${who}"},
-		{"kind": "edit", "file": "f", "old": "o", "verify": {"command": "c", "expect": {"last_line": "("}}}
-	]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = fixes.Resolve(nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "steps[0]: new: unknown variable ${who}") ||
-		!strings.Contains(err.Error(), "steps[1]: verify.expect: last_line") {
-		t.Errorf("Resolve() error = %v", err)
+func TestParseFixListCapsTheNumberOfEdits(t *testing.T) {
+	_, err := ParseFixList([]byte(`{"edits": [{"file":"a","old":"o","new":"n"},{"file":"b","old":"o","new":"n"}]}`), 1)
+	if err == nil || !strings.Contains(err.Error(), "2 edits are more than the limit of 1") {
+		t.Errorf("error = %v", err)
 	}
 }
 

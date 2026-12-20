@@ -98,66 +98,65 @@ func (s *Sheet) validate() error {
 	return joinProblems(problems)
 }
 
-// Fixes is a fix list: the steps a judge asks for and an optional commit message. The
-// apply_fixes step's own commit_message wins over this one.
-type Fixes struct {
-	Steps         []Step `json:"steps"`
-	CommitMessage string `json:"commit_message,omitempty"`
+// FixList is a fixes.json: the exact edits a judge asks for. The file comes from outside the
+// harness (a person, a model, a tool), so ParseFixList checks everything and ignores fields it
+// does not know.
+type FixList struct {
+	Edits []FixEdit
 }
 
-// LoadFixes reads and validates a fixes.json file.
-func LoadFixes(path string) (*Fixes, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	fixes, err := ParseFixes(data)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return fixes, nil
+// FixEdit replaces the one occurrence of Old in File by New. Reason says why, for the people
+// who read the fix list; the harness does not use it.
+type FixEdit struct {
+	File, Old, New, Reason string
 }
 
-// ParseFixes is LoadFixes for JSON already in memory. It checks the structure; patterns and
-// variables are checked by Resolve, which the engine calls for all steps before it applies the
-// first one.
-func ParseFixes(data []byte) (*Fixes, error) {
-	var fixes Fixes
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&fixes); err != nil {
+// ParseFixList reads a fixes.json: {"edits": [{"file": "", "old": "", "new": "", "reason": ""}]}
+// with 1 to maxEdits edits. `file`, `old` and `new` are required (`new` may be empty, which
+// deletes the text; `old` may not, nor may it equal `new`); `reason` is optional. Every problem
+// found is reported, each naming the edit.
+func ParseFixList(data []byte, maxEdits int) (*FixList, error) {
+	var raw struct {
+		Edits []struct {
+			File   *string `json:"file"`
+			Old    *string `json:"old"`
+			New    *string `json:"new"`
+			Reason string  `json:"reason"`
+		} `json:"edits"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err
 	}
-
 	var problems []string
-	if len(fixes.Steps) == 0 {
-		problems = append(problems, "steps: at least one step is required")
+	switch {
+	case len(raw.Edits) == 0:
+		problems = append(problems, "edits: at least one edit is required")
+	case len(raw.Edits) > maxEdits:
+		problems = append(problems, fmt.Sprintf("edits: %d edits are more than the limit of %d", len(raw.Edits), maxEdits))
 	}
-	for i := range fixes.Steps {
-		fixes.Steps[i].applyDefaults()
-		where := fmt.Sprintf("steps[%d]", i)
-		problems = append(problems, validateStep(where, fixes.Steps[i], fixListStepRules)...)
+	var list FixList
+	for i, edit := range raw.Edits {
+		where := fmt.Sprintf("edits[%d]", i)
+		known := len(problems)
+		if edit.File == nil || *edit.File == "" {
+			problems = append(problems, where+": file: required")
+		}
+		if edit.Old == nil || *edit.Old == "" {
+			problems = append(problems, where+": old: required, not empty")
+		}
+		if edit.New == nil {
+			problems = append(problems, where+": new: required (an empty string deletes the text)")
+		}
+		if len(problems) > known {
+			continue
+		}
+		if *edit.Old == *edit.New {
+			problems = append(problems, where+": old and new are the same: nothing would change")
+		}
+		list.Edits = append(list.Edits, FixEdit{File: *edit.File, Old: *edit.Old, New: *edit.New, Reason: edit.Reason})
 	}
 	if err := joinProblems(problems); err != nil {
 		return nil, err
 	}
-	return &fixes, nil
-}
-
-// Resolve resolves every step of the list (see Step.Resolve), so a bad variable or pattern is
-// found before the first edit is applied.
-func (f *Fixes) Resolve(vars, captured map[string]string) ([]Step, error) {
-	var errs []error
-	resolved := make([]Step, 0, len(f.Steps))
-	for i, step := range f.Steps {
-		r, err := step.Resolve(vars, captured)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("steps[%d]: %w", i, err))
-		}
-		resolved = append(resolved, r)
-	}
-	if err := errors.Join(errs...); err != nil {
-		return nil, err
-	}
-	return resolved, nil
+	return &list, nil
 }

@@ -24,8 +24,7 @@ var allKinds = []Kind{
 	KindCommit, KindReport, KindJudge, KindApplyFixes,
 }
 
-// stepRules differ by where a step stands: in a run sheet, in a step's known_fixes, or in a
-// fix list from a judge.
+// stepRules differ by where a step stands: in a run sheet or in a step's known_fixes.
 type stepRules struct {
 	kinds  []Kind
 	needID bool
@@ -34,7 +33,6 @@ type stepRules struct {
 var (
 	sheetStepRules    = stepRules{kinds: allKinds, needID: true}
 	knownFixStepRules = stepRules{kinds: []Kind{KindCommand, KindEdit}}
-	fixListStepRules  = stepRules{kinds: []Kind{KindEdit, KindEditFromWords}}
 )
 
 // applyDefaults fills the fields a sheet may leave out, also in the steps of known_fixes.
@@ -129,8 +127,8 @@ var kindFields = map[Kind][]string{
 	KindEditFromWords: {"instruction", "files", "anchor", "verify"},
 	KindCommit:        {"files", "message"},
 	KindReport:        {"summary"},
-	KindJudge:         {"packet", "checks", "round"},
-	KindApplyFixes:    {"fixes", "commit_message", "then"},
+	KindJudge:         {"packet", "packet_path", "checks"},
+	KindApplyFixes:    {"fixes", "commit_message", "verify", "then"},
 }
 
 // validateFieldsBelongToKind reports every field that is set but not used by the step's kind.
@@ -182,15 +180,12 @@ func validateKindFields(where string, s Step) []string {
 		need("message", s.Message != "")
 	case KindJudge:
 		need("packet", s.Packet != nil && s.Packet.Command != "")
+		need("packet_path", s.PacketPath != "")
 	case KindApplyFixes:
-		need("fixes", s.Fixes != "")
 	case KindReport:
 	}
 	if s.Verify != nil && s.Verify.Command == "" {
 		problems = append(problems, fmt.Sprintf("%s: verify.command: required", where))
-	}
-	if s.Round < 0 {
-		problems = append(problems, fmt.Sprintf("%s: round: must not be negative", where))
 	}
 	return problems
 }
