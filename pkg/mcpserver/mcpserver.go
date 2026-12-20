@@ -63,6 +63,14 @@ func New(env cli.Env) *mcp.Server {
 	return server
 }
 
+// Serve is `harness mcp`: it serves the tools to the MCP client on this process's standard
+// input and output until the client hangs up or ctx ends. Standard output belongs to the
+// protocol, so what the harness would print there goes to standard error.
+func Serve(ctx context.Context, env cli.Env) error {
+	env.Stdout = os.Stderr
+	return New(env).Run(ctx, &mcp.StdioTransport{})
+}
+
 // RunArgs are the arguments of the run tool.
 type RunArgs struct {
 	Sheet string            `json:"sheet" jsonschema:"path of the run sheet, inside the workspace (relative to its working directory, or absolute)"`

@@ -602,6 +602,10 @@ file is the mistake of round 2 again.
   escaped reasons. The verdict is written *before* the resume starts, so a failing resume leaves
   a valid verdict and an error that names the `resume` tool; the opposite order would resume a
   run that finds no verdict.
+- **Standard output is the protocol.** `harness mcp` shares the code of the other commands,
+  which print their result lines to `cli.Env.Stdout`; one stray line there would corrupt the
+  stream. `Serve` points that writer at standard error, and the stdio test (the built binary,
+  driven by the SDK's own client) is what would show a regression.
 - **Stdio servers are not under `commands.allow`.** The allowlist binds what a sheet or a model
   makes the harness start; an MCP server is started from the owner's config. Said in the docs so
   nobody reads the allowlist as a guarantee about MCP servers.

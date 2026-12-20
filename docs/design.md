@@ -994,6 +994,10 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     `verdict.md`. Then it starts a detached `harness resume` and answers with the folder and
     log. If only that second step fails, the error says the verdict is written and that the
     `resume` tool continues the run.
+  - `harness mcp` (`mcpserver.Serve`, stdio) takes standard output for the protocol, so the
+    `cli.Env` it hands the tools prints to standard error; logs already go there. SIGINT and
+    SIGTERM end it; so does the client closing stdin. The tests run the built binary through the
+    SDK's command transport.
   - A tool that cannot do what was asked answers with an error text (`isError`), not a protocol
     error; run ids go through `rundir.Open`, which refuses anything but a folder of the
     workspace's runs.

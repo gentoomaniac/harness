@@ -4,12 +4,15 @@ package main
 import (
 	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/alecthomas/kong"
 
 	gocli "github.com/gentoomaniac/harness/pkg/cli"
 	"github.com/gentoomaniac/harness/pkg/execx"
 	"github.com/gentoomaniac/harness/pkg/logging"
+	"github.com/gentoomaniac/harness/pkg/mcpserver"
 )
 
 var (
@@ -33,6 +36,7 @@ type app struct {
 	Status  statusCmd  `cmd:"" help:"Show where a run stands, on one screen."`
 	Tail    tailCmd    `cmd:"" help:"Print the events of a run as readable lines."`
 	Runs    runsCmd    `cmd:"" help:"List the runs of the workspace, newest first."`
+	MCP     mcpCmd     `cmd:"" name:"mcp" help:"Serve the harness to an MCP client over stdin and stdout."`
 
 	// Job is the wrapper that execx.StartJob runs around a detached command; not for people.
 	Job jobCmd `cmd:"" name:"_job" hidden:"" help:"Internal: run a detached job and record its exit code."`
@@ -115,6 +119,15 @@ func (c *tailCmd) Run(a *app) error {
 type runsCmd struct{}
 
 func (c *runsCmd) Run(a *app) error { return a.env().Runs() }
+
+type mcpCmd struct{}
+
+// Run serves until the client closes stdin or the process gets SIGINT or SIGTERM.
+func (c *mcpCmd) Run(a *app) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return mcpserver.Serve(ctx, a.env())
+}
 
 type jobCmd struct {
 	Args []string `arg:"" passthrough:"" help:"--exit-file <path> -- <command> [args...]"`

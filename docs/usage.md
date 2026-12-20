@@ -9,7 +9,7 @@ fails. This page is the quickstart and the reference of the commands. The format
 Sheets with `command`, `long_command`, `edit`, `edit_from_words`, `commit`, `judge` and `apply_fixes` steps run today.
 The model (a local one, by default Ollama) is asked in two places: what to do after a step
 failed (retry, apply a known fix, or escalate), and for `edit_from_words` steps. It never decides
-that a step passed. `report` is not built yet.
+that a step passed. A step's `model_tools` let those calls use MCP tools (`[[mcp.servers]]` in `docs/config.md`), and `harness mcp` lets a coordinator drive the harness. `report` is not built yet.
 
 The harness does not connect to the model when a run starts. A run whose model is down fails at
 the first model call, with the server's address in the message: the step escalates (or, for
@@ -260,6 +260,41 @@ $ harness resume 20261220-101500
 
 One line per run, newest first: id, status (`running (no process)` marks one nobody drives),
 sheet file, start time, duration.
+
+### `harness mcp`
+
+Serves the harness to an MCP client over standard input and output (a "stdio" server), so a
+coordinator can start runs, follow them and hand in judge verdicts. It works in the workspace
+of `--workspace`, or of the `harness.toml` in the current directory, and ends when the client
+closes its end. Standard output is the protocol; logs and warnings go to standard error.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `run` | `sheet` (path inside the workspace), `vars` (name to value, at most 32) | starts the sheet in a background process (like `run --detach`) and answers at once with `run_id`, `folder` and `log` |
+| `status` | `run_id` (default: the latest run) | the fields of `status --json` (listed under `harness status`) |
+| `list_runs` | `limit` (default 20, at most 100) | the newest runs: id, status, whether a process drives it, sheet, start, age |
+| `resume` | `run_id` | continues a stopped, escalated or interrupted run in the background (like `resume --detach`); the refusals of `resume` come back as the error |
+| `report` | `run_id` (default: the latest run) | the run's summary from its state and events; the full `report.md` is planned |
+| `submit_verdict` | `run_id`, `verdict` (`APPROVED` or `CHANGES REQUIRED`), optional `reasons`, optional `fixes` (the text of a `fixes.json`, only with `CHANGES REQUIRED`) | hands in the verdict for the judge round a run waits for (`status` shows `judge_wait`; judge mode `stop`), like `harness verdict`, then continues the run in the background |
+
+A tool that cannot do what was asked answers with an error that says what to do. Sheets must
+lie inside the workspace and outside its deny list; the config is the project's own and cannot
+be chosen by the client.
+
+Register it with an MCP client by giving it the command. For Claude Code:
+
+```bash
+claude mcp add harness -- harness mcp --workspace /path/to/workspace
+```
+
+Any other client takes the same command in its server list, for example (a JSON config of the
+common `mcpServers` form):
+
+```json
+{"mcpServers": {"harness": {"command": "harness", "args": ["--workspace", "/path/to/workspace", "mcp"]}}}
+```
+
+Global flags such as `--workspace` may stand before or after `mcp`.
 
 ## The run folder
 
