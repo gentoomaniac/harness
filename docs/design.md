@@ -1,7 +1,7 @@
 # Design
 
 How the harness is built and why. The requirements are in
-[requirements.md](requirements.md) (R1-R23, acceptance tests §6);
+[requirements.md](requirements.md) (R1-R24, acceptance tests §6);
 this file is the inside. The same in diagrams: [architecture.md](architecture.md). Living
 document: update it in the same commit as the change it describes. Decisions and what we
 learned go into [learning-log.md](learning-log.md).
@@ -642,6 +642,27 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   call (24), and a deadline per call (5 min; an `edit_from_words` step's `timeout` when it has
   one). The deadline and a cancel are checked before every tool runs.
 - Every tool result is capped like command output.
+- **Limits come from the profile (R24, task 3b).** The per-call keys of `[limits]` (R13:
+  `nudges`, `tool_rounds`, `output_lines`, `output_bytes`, `tool_calls_per_response`,
+  `tool_calls`, `model_call_timeout`) become the defaults of every model profile, and a
+  profile overrides them: `[models.<name>]` names a preset (`small`, `medium`, `large`) and
+  sets any of these keys, plus `prompt_bytes` and `max_tools`, in that order of precedence
+  (profile key, preset, `[limits]`, built-in default). The run-wide keys (`triage`,
+  `judge_rounds`, `fixes_per_round`, `fix_bytes`) stay in `[limits]` only. `prompt_bytes`
+  defaults to 8192; `"auto"` (used by `medium` and `large`) is the profile's `context` in
+  tokens taken as bytes, about a quarter of the window at four bytes a token. A budget at or
+  above `context × 4` bytes is refused when the config loads. A step picks a profile with
+  `model: <profile>` (it replaces the role's profile for that step's calls); `--profile
+  <role>=<profile>` does the same for a run. Roles map to profiles only in `[roles]`. The
+  resolved limits go into each `model/*.json`. With `max_tools` set and more tools offered,
+  the call is routed: a first call with no tools picks a group, a second gets that group's
+  tools only.
+- **Planner (R24, task 3b).** A role, off unless `[roles] planner` names a profile. After a
+  `CHANGES REQUIRED` verdict without a `fixes.json`, the planner gets the verdict, the packet
+  summary and the step list, and drafts a `fixes.json` (R9) through one `finish_step` with the
+  draft as an argument. The draft is written to `judge/round-<n>/proposed-fixes.json` and is
+  never applied by itself: the user (or the judge) accepts it with `harness verdict <run> fail
+  --fixes <that file>` and resumes, and it goes through the same checks as any fix list.
 - `read_excerpt` only reads files the step names (resolved inside the workspace, no symlink on
   the way, opened race-free, §7); at most 200 lines. `edit` needs the old text exactly once,
   and `old` and `new` must differ.
@@ -1294,6 +1315,11 @@ api = "ollama"
 endpoint = "http://127.0.0.1:11434"
 name = "gpt-oss:20b"
 context = 32768
+preset = "medium"                   # R24: small | medium | large; keys below override it
+max_tools = 6                       # more tools offered -> the call is routed (pick a group first)
+# prompt_bytes = "auto"             # context tokens taken as bytes; or a number (default 8192)
+# Any per-call [limits] key overrides too: nudges, tool_rounds, output_lines, output_bytes,
+# tool_calls_per_response, tool_calls, model_call_timeout
 
 [models.claude-fast]
 api = "anthropic"                   # Messages API with tool use

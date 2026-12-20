@@ -4,6 +4,22 @@ Decisions, experiments and lessons while building the harness, newest first. Eac
 what, why, and (for experiments) what we saw. Claims are *checked* (seen, with how) or
 *expected* (not yet seen).
 
+## 2026-12-20: local means any size (R24)
+
+- **Why** (marco): the plans read as if the harness were only for 3B-7B models, because the live
+  smoke tests used qwen2.5:7b for speed. The default is gpt-oss:20b, qwen2.5:14b runs here too,
+  and the harness is meant for much larger local models where a machine can run them.
+- **What changed:** the limits tuned in tasks 3a-5 (8 KB prompt, 8 / 24 tool calls, 12 rounds)
+  become the defaults of a model profile; the user adjusts every profile in `harness.toml`, from
+  presets (`small`, `medium`, `large`) overridden key by key, per run with `--profile` and per
+  step. Large local profiles may fill the `judge` and a new `planner` role, so a run can stay
+  local end to end. A tool router (pick a group, then that group's tools) is only for profiles
+  that set `max_tools`.
+- **What stays:** the engine owns the process at every size. That was never only about weak
+  models: deterministic steps are cheaper, repeatable and survive a crash.
+- **Expected, not yet seen:** a local coordinator over `harness mcp` only works with large
+  models; with a 20B model it should stay a person or Claude.
+
 ## 2026-12-20: a sandbox from kernel features
 
 - **Why** (marco): instead of more path checks, give commands a semi-containerised work

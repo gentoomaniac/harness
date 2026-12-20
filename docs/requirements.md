@@ -1,13 +1,14 @@
 # Requirements
 
 What the harness must do (the "what"); [design.md](design.md) and
-[architecture.md](architecture.md) describe how. Requirement numbers (R1-R23) and acceptance
-tests (AT 1-17) are referenced throughout the docs and the code.
+[architecture.md](architecture.md) describe how. Requirement numbers (R1-R24) and acceptance
+tests (AT 1-18) are referenced throughout the docs and the code.
 
 ## 1. Goal
 
-Get the most out of a small local model (gpt-oss:20b today) as the **executor** in a split of
-roles:
+Get the most out of a local model as the **executor** in a split of roles. Local means any size
+the machine can run: a 7B model on a laptop, gpt-oss:20b on a 16 GB GPU today, a 70B or larger
+model where the hardware allows. How much the model is trusted with grows with its size (R24):
 - **The executor** (local model) runs a project's scripted steps, applies small fixes and hands
   results on.
 - **The judge** (a stronger cloud model or a person) reviews and decides.
@@ -24,7 +25,7 @@ caught by the harness rather than by a human.
 | Part | Value |
 |---|---|
 | Model server | Ollama in a container on the host, `http://127.0.0.1:11434` (native `/api/chat` with tools, and OpenAI-compatible `/v1`), 32k context |
-| Models | `gpt-oss:20b` (fits a 16 GB GPU); others for comparison (`qwen2.5:14b`, `qwen2.5:7b-instruct`, `llama3.1`) |
+| Models | `gpt-oss:20b` (fits a 16 GB GPU), the default and the target of live tests; `qwen2.5:14b`, `llama3.1` (8B) and `qwen2.5:7b-instruct` for comparison and quick smoke tests; larger local models where a machine can run them (R24) |
 | Baseline agent | a general coding agent (opencode) run one-shot, the comparison point for R11 |
 | Project runner | a project script with stages, a `status` command and a packet command; a full run takes 20 minutes to 2 hours and is started detached |
 
@@ -89,7 +90,8 @@ regex), `output_empty: true`, `contains` (a regex anywhere in the output).
 ### R2. Where the model is used, and how
 The model is called only for **triage** after a failed step (retry, a known fix, or escalate,
 from the capped output), for **`edit_from_words`** (a fix described in words with an anchor),
-and for an **optional summary** in `report`. Each call is a fresh `/api/chat` conversation with
+for an **optional summary** in `report`, and, when a profile is mapped to it, as the
+**`planner`** (R24), whose drafts the user approves before anything applies them. Each call is a fresh `/api/chat` conversation with
 native tool calling, holding a short role prompt, the step (id, title, instruction), the previous
 step's result line and the capped output (R5). No whole run sheet, no history. A call ends when
 the model calls `finish_step` (R7). Order and skipping are decided by the harness, never by the
@@ -250,7 +252,8 @@ stronger external model while the routine work stays local:
 | `chat` (R17) | local | external for a hard session |
 | `compaction` (R17) | local | Claude (a small, fast model): a bad summary derails everything after it |
 | `summary` (report) | local | — |
-| `judge` (R8) | the judge command | Claude or another cloud model through the API |
+| `judge` (R8) | the judge command | Claude or another cloud model through the API; a large local profile (R24) |
+| `planner` (R24) | off | a large local profile or Claude: drafts fix lists and sheet changes for the user to approve |
 
 - A role names a **model profile**: the local Ollama model, Claude through the Anthropic API,
   or any OpenAI-compatible endpoint.
@@ -325,12 +328,43 @@ network namespace without interfaces unless the step allows the network.
   works on the machine.
 - **Optional layers:** Landlock and seccomp filters where the kernel has them active.
 
+### R24. Model size sets the limits (added 2026-12-20)
+The harness serves local models of any size, so what a model may do comes from its **model
+profile** (R21), not from constants tuned for one size:
+- **Limits per profile:** prompt budget, output lines and bytes shown, tool calls per answer
+  and per call, tool rounds, nudges and the call timeout. A profile that sets nothing keeps
+  today's values (8 KB prompt, 40 lines / 4 KB, 8 / 24 tool calls, 12 rounds, 2 nudges, 5 min),
+  which `[limits]` (R13) keeps setting for every profile; a profile or its preset overrides
+  them. Run-wide counts (triage calls, judge rounds, fix list size) stay in `[limits]` only.
+  `prompt_bytes = "auto"` takes a share of the profile's context size instead of the 8 KB; the
+  `medium` and `large` presets use it.
+- **The user adjusts the profiles** (marco, 2026-12-20): every limit of a profile is a key in
+  `harness.toml`; built-in presets (`small`, `medium`, `large`) are only starting
+  points a profile can name and override key by key. A run can pick another profile for a role
+  (`--profile <role>=<profile>`), a step can name one, and a chat session can switch with
+  `/model` (R17). Limits are validated (a budget larger than the model's context is refused)
+  and the limits in effect are recorded with every call, so a report shows which settings a
+  result came from.
+- **Roles:** `[roles]` (R21) stays the one place that maps a role to a profile; profiles carry
+  no role list. Mapped to a large local profile, the `judge` or the new `planner` (drafts fix
+  lists and run sheet changes for the user to approve) keeps a run local end to end. A local model as the coordinator of other runs
+  (through `harness mcp`, R16) is a supported setup, not the default; it is only expected to
+  work with large models.
+- **Router for small profiles:** a step that offers more tools than its profile's
+  `max_tools` allows is split into two calls: one that only picks a tool group (no tools, one
+  enum answer), then one with only that group's tools. Off for profiles that set no limit.
+- **The engine still owns the process** at every size (R2): ordering, waiting, checks, edits
+  and limits stay deterministic, because that is cheaper, repeatable and resumable, not only
+  because small models are weak.
+
 ## 5. Non-functional
 
 - **Language and size:** Go; one small, readable binary `harness` that runs on the host and
   installs nothing.
 - **Tests:** unit tests for the step engine, `expect`, output capping, nudges, limits and the
-  exact edit; replay tests with a fake model that plays back recorded answers.
+  exact edit; replay tests with a fake model that plays back recorded answers. Live checks,
+  when a task calls for them, use the default model (gpt-oss:20b); a 7B model only for quick
+  smoke tests.
 - **Generic:** projects keep their own run sheets and configs; nothing project-specific lives in
   this repo.
 
@@ -379,6 +413,15 @@ network namespace without interfaces unless the step allows the network.
     across a harness restart and is killed completely when its step times out; a missing
     feature stops the step with `sandbox_unavailable`, and `mode = "off"` runs it and is
     reported.
+
+### Model profiles (R24)
+
+18. **Limits per profile:** the same failed step, triaged with a replay model under two
+    profiles (a small one with an 8 KB budget and `max_tools = 3`, a large one with a 32 KB
+    budget and no tool limit), gets a prompt within each profile's budget; the small profile's
+    call goes through the router (a group pick, then only that group's tools), the large one's
+    does not; a profile that overrides one preset key keeps the preset's other values, and the
+    record of each call names the limits it ran with.
 
 ## 7. Out of scope
 

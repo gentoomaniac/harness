@@ -1,6 +1,6 @@
 # Tasks
 
-One task at a time: worker, review, merge. **We build the tooling; projects run it** (marco, 2026-12-19): we never start a project's real jobs ourselves, we ask its session for test runs. Delivery is the binary in `~/bin/harness`. Requirements R1-R23 and acceptance tests (AT 1-17) are
+One task at a time: worker, review, merge. **We build the tooling; projects run it** (marco, 2026-12-19): we never start a project's real jobs ourselves, we ask its session for test runs. Delivery is the binary in `~/bin/harness`. Requirements R1-R24 and acceptance tests (AT 1-18) are
 from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design.md](docs/design.md).
 
 | # | Task | Covers | State |
@@ -11,7 +11,7 @@ from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design
 | 2a | Engine without model: `rundir` (state, events, lock), kinds `command`, `long_command` (fresh rule), `edit`, `commit`; `on_fail`, retries, escalation, resume | R3, R4, R10, R12; AT 1, 2, 5 | done |
 | 2b | CLI: `run`, `status`, `tail`, `resume`, `--dry-run`, `--var`, `--model`, `--detach`, `runs`; user docs `usage.md`, `runsheet.md`, `config.md`; `examples/hello` | R14 | done |
 | 3a | Model calls: `model` (Ollama, OpenAI-compatible, replay fake), `tools`, `agent` (tool loop, nudges, `finish_step`; each `model/*.json` stores the rendered request and template id, for R22); triage and `edit_from_words` in the engine | R2, R5-R7; AT 4, 6 | done |
-| 3b | Model roles: `anthropic` client (Messages API, tools, streaming, caching), role router with fallback chains, `[models]`/`[roles]`/`[external]` config, external-call events and limits, `local_only`, judge as a profile | R21; AT 14 | open |
+| 3b | Model roles: `anthropic` client (Messages API, tools, streaming, caching), role router with fallback chains, `[models]`/`[roles]`/`[external]` config, external-call events and limits, `local_only`, judge as a profile; limits per profile with presets the user overrides, `--profile`, the tool router for small profiles, the `planner` role (drafts a `fixes.json` the user accepts) | R21, R24; AT 14, 18 | open |
 | 4 | Judge and fixes: `judge` kind, file checks, `apply_fixes`, limits, judge `stop`/`call` | R8, R9; AT 3, 7 | done |
 | 4b | Sandbox: `pkg/sandbox` (`_sandbox` shim as PID 1: user/mount/PID/net/IPC/UTS namespaces, uid 0 inside then a nested namespace back to the user, recursive read-only host via `mount_setattr`, workspace bind or overlay, `harness/` read-only, fresh `/dev`, private tmp, devices, hidden deny paths and `/run/user`, `lo` up), `_job` → `_sandbox` → command, per-attempt transient systemd user scopes with `Delegate=yes` and `CLONE_INTO_CGROUP` (limits, `cgroup.kill`, re-attach on resume, `resource_limit`), `harness sandbox check`, fail closed with `mode = "off"`/`sandbox: off`, `[sandbox]` config; tests skip where user namespaces are blocked | R23; AT 17 | open |
 | 5 | MCP client and `harness mcp` server | R16 | done |
