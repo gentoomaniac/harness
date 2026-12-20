@@ -52,12 +52,12 @@ Dependencies point downwards only. The lower layers know nothing about runs or m
 
 ```mermaid
 flowchart TB
-    cmd["cmd/harness<br/>CLI (Kong) + hidden _job wrapper<br/>commands in pkg/cli (run, status, tail, resume, runs), pkg/logging"]
+    cmd["cmd/harness<br/>CLI (Kong) + hidden _job wrapper<br/>commands in pkg/cli (run, status, tail, resume, report, runs), pkg/logging"]
 
     subgraph L3["orchestration"]
         engine["engine<br/>step loop, kinds, on_fail, resume"]
         mcpserver["mcpserver *planned*<br/>harness mcp"]
-        report["report *planned*<br/>report.md"]
+        report["report<br/>report.md"]
     end
 
     subgraph L2["model side"]
@@ -412,7 +412,7 @@ Everything a run does is on disk, so it can be resumed, inspected and measured.
 ├── model/<step>-<n>.json    each model conversation
 ├── incidents/<nn>-<step>.md why a step stopped or escalated
 ├── judge/round-<n>/         request.md, verdict.md, fixes.json of each judge round
-└── report.md                metrics (planned)
+└── report.md                metrics: steps, failures caught, tokens, time (pkg/report)
 ```
 
 ## 9. People in the loop: chat, web UI, VS Code *(planned, R17-R20)*

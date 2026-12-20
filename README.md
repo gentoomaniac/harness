@@ -54,4 +54,4 @@ Sheets with `command`, `long_command`, `edit`, `edit_from_words`, `commit`, `jud
 with a local model (Ollama or an OpenAI-compatible server) for triage and `edit_from_words`; so
 do `judge` (stop or call mode) and `apply_fixes` steps. `harness mcp` serves
 them to an MCP client, and a step's `model_tools` offer MCP tools to its model; `harness report`
-is planned. See [docs/usage.md](docs/usage.md).
+writes the run report. See [docs/usage.md](docs/usage.md).

@@ -687,3 +687,9 @@ file is the mistake of round 2 again.
   open, because the check is only a courtesy to the model and refusing large but valid calls
   would cost more than passing a doubtful one on. Side effect: `jsonschema-go` is no direct
   dependency any more.
+- **The report counts from the journal, one pass, no records.** `model/*.json` holds the same
+  token counts as the `model_result` events but is a file per call, some of them large; the
+  journal is one stream with a line cap, so the report reads only that. "Unattended" had to be
+  defined by what the journal can show: no `resume` event. It also marks a resume after a
+  plain crash as attended, which is the honest reading (a person or script had to step in), at
+  the price of calling a run that merely survived a power cut not unattended.

@@ -9,7 +9,7 @@ fails. This page is the quickstart and the reference of the commands. The format
 Sheets with `command`, `long_command`, `edit`, `edit_from_words`, `commit`, `judge` and `apply_fixes` steps run today.
 The model (a local one, by default Ollama) is asked in two places: what to do after a step
 failed (retry, apply a known fix, or escalate), and for `edit_from_words` steps. It never decides
-that a step passed. A step's `model_tools` let those calls use MCP tools (`[[mcp.servers]]` in `docs/config.md`), and `harness mcp` lets a coordinator drive the harness. `report` is not built yet.
+that a step passed. A step's `model_tools` let those calls use MCP tools (`[[mcp.servers]]` in `docs/config.md`), and `harness mcp` lets a coordinator drive the harness. `harness report` writes the run report.
 
 The harness does not connect to the model when a run starts. A run whose model is down fails at
 the first model call, with the server's address in the message: the step escalates (or, for
@@ -214,6 +214,27 @@ Prints the events of a run (the latest if no id) as the same lines `run` shows. 
 following until the run ends (`run ended` line) or you press Ctrl-C (exit 0). A run that was
 interrupted has no end, so `tail -f` of it waits for Ctrl-C.
 
+### `harness report [<run-id>] [--json]`
+
+Builds the report of a run (the latest if no id) from `state.json` and `events.jsonl`, writes it
+as `report.md` in the run folder and prints it; `--json` prints the same numbers as JSON (the
+field names are stable, new ones are added). The report is the same for every sheet and model,
+so runs can be compared. It has:
+
+| Part | What the numbers mean |
+|---|---|
+| header | sheet, result (status and reason), **unattended** (yes unless the run was resumed: a resume is a person or a script stepping in, after a crash, an escalation or a judge verdict), start, wall time, the run it follows up and the follow-up it started |
+| Steps | per step (and per known-fix step): kind, outcome after the last attempt (`ok`, `failed (reason)`, `running`), attempts, retries, triage calls, nudges, tokens in/out of its model calls, time (the sum of its attempts) |
+| Failures caught | per failure type (the escalation reasons of `docs/runsheet.md`, with the sheet's own name from `report.failure_names`, e.g. `F3`): failed attempts, retries, triage calls, escalations, incident files. One failed attempt counts once, whatever came next |
+| Model and time | **calls** are conversations with the model (a triage, an `edit_from_words`), **requests** the answers inside them, **nudges** the reminders to call `finish_step`; tokens as the server counted them (prompt, completion); model time against job time, as shares of the wall time. They need not add up to it: the harness's own work and waiting are in neither |
+| Judge and fixes | judge rounds with their verdicts, fix lists applied and their edits |
+| Summary block | about ten Markdown lines, the same shape for every run, to paste into research notes |
+
+A run that has not ended is reported as it stands, with a line saying so (and the wall time up
+to now); build it again later. The engine writes `report.md` itself when a run ends (done,
+escalated or stopped), so a finished run always has one. Texts that came from commands, models
+or sheets are escaped and cut. Exit code 0, or 1 when the run cannot be found.
+
 ### `harness resume <run-id> [--config F] [--model NAME] [--detach]`
 
 Continues a run that was interrupted (exit 4), `stopped` or `escalated`: it re-attaches to the
@@ -320,4 +341,4 @@ Global flags such as `--workspace` may stand before or after `mcp`.
 | `model/<step>-<n>.json` | one model call: the tool definitions, the whole conversation (system prompt, every message and tool call), tokens and timings per answer, the model's name, digest and chat template if the server tells, nudges and the outcome. Kept as future training data |
 | `judge/round-<n>/` | one judge round: `request.md` (what the judge decides), and, unless `judge.verdict_dir` moves them, `verdict.md` and `fixes.json` |
 | `fixes/round-<n>/` | the transaction of an `apply_fixes` step: `txn.json` (how far it got) and `backup/` (the original of every file it may change; the folder to look in after a `recovery_required` escalation) |
-| `report.md` | the report (a later task) |
+| `report.md` | the report: `harness report` builds it; see `harness report` |

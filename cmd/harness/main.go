@@ -35,6 +35,7 @@ type app struct {
 	Verdict verdictCmd `cmd:"" help:"Hand in the verdict for the judge round a run waits for."`
 	Status  statusCmd  `cmd:"" help:"Show where a run stands, on one screen."`
 	Tail    tailCmd    `cmd:"" help:"Print the events of a run as readable lines."`
+	Report  reportCmd  `cmd:"" help:"Write report.md of a run (steps, failures caught, tokens, time) and print it."`
 	Runs    runsCmd    `cmd:"" help:"List the runs of the workspace, newest first."`
 	MCP     mcpCmd     `cmd:"" name:"mcp" help:"Serve the harness to an MCP client over stdin and stdout."`
 
@@ -108,6 +109,13 @@ type statusCmd struct {
 }
 
 func (c *statusCmd) Run(a *app) error { return a.env().Status(c.RunID, c.JSON) }
+
+type reportCmd struct {
+	RunID string `arg:"" optional:"" name:"run-id" help:"Run id; default: the latest run."`
+	JSON  bool   `name:"json" help:"Print the report as JSON instead of Markdown (report.md is written either way)."`
+}
+
+func (c *reportCmd) Run(a *app) error { return a.env().Report(c.RunID, c.JSON) }
 
 type tailCmd struct {
 	RunID  string `arg:"" optional:"" name:"run-id" help:"Run id; default: the latest run."`

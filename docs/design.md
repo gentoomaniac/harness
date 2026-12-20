@@ -1102,9 +1102,29 @@ answers with it). Without a model nothing changes: a failed step goes straight t
 `harness status` shows one screen: run id and state (running, waiting on a job with its PID,
 age and last status line, escalated, done), the current step, and the counters (retries,
 triage calls, nudges, judge round). `harness tail` follows the events; `harness report`
-rebuilds `report.md` (steps, nudges, triage calls, escalations per failure type, tokens, model
-time against job time, unattended yes/no, and a compact "summary block" in Markdown meant for
-pasting into a project's research notes).
+rebuilds `report.md` (below).
+
+### The report (`pkg/report`, R11)
+
+`report.Build` reads `state.json` and streams `events.jsonl` once (`Run.EachEvent`: one line in
+memory at a time, a line over 64 KiB or not JSON is skipped and counted, a torn last line is not
+read), so a journal of any size costs the same memory. It folds the events into a `Report` (the
+JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rules:
+- A step row is made by `step_start`/`step_end` (known-fix steps too, named
+  `<step>-fix-<id>-<n>`); its time is the sum of its attempts, its tokens come from the
+  `model_result` events of that step (one per model call; `model_call` events only count
+  requests). The `model/*.json` records are not read: the events carry the same token counts.
+- A failure type row counts the failed `step_end`s with that reason; `retry` and `triage` events
+  belong to the reason of the step's last failed attempt; `escalation` and the `run_end` of a
+  stopped run name their incident, counted once per file.
+- Job time is the sum of `command_end` durations plus `job_start` to `job_end` of long jobs
+  (a job still running counts up to now); model time the sum of `model_ms`.
+- Unattended means the journal has no `resume` event.
+- The sheet's `report.failure_names` come from the sheet in `state.json`; `BuildForRun` leaves
+  them out if the sheet is gone. Every text that reaches Markdown goes through
+  `capout.OneLine` (escaped, one line, 80 characters) and `|` is escaped for tables.
+- `report.Summarizer` is the seam for the optional model-written summary (R2): an interface
+  nothing implements and nothing calls yet.
 
 Details fixed in `pkg/rundir`:
 - Run id = `YYYYMMDD-HHMMSS`, with `-2`, `-3` when taken in the same second. `Create` makes

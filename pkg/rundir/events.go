@@ -1,6 +1,7 @@
 package rundir
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -167,6 +168,50 @@ func (r *Run) ReadEventsTail(maxBytes int64) ([]map[string]any, error) {
 		return nil, fmt.Errorf("events of run %s: %w", r.ID, err)
 	}
 	return events, nil
+}
+
+// maxEventLineBytes is the longest journal line EachEvent reads; the engine writes lines far
+// shorter, so a longer one is damage or tampering and is skipped.
+const maxEventLineBytes = 64 << 10
+
+// EachEvent streams the journal to fn, oldest first, holding one line at a time. Lines that are
+// longer than maxEventLineBytes or not JSON are skipped and counted; a last line without its
+// newline is a torn write and is not read. A run without a journal has no events.
+func (r *Run) EachEvent(fn func(event map[string]any)) (skipped int, err error) {
+	file, err := os.Open(r.Path(eventsFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	reader := bufio.NewReaderSize(file, maxEventLineBytes)
+	tooLong := false
+	for {
+		line, err := reader.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			tooLong = true
+			continue
+		}
+		if err != nil {
+			return skipped, ignoreEOF(err)
+		}
+		var event map[string]any
+		if tooLong || json.Unmarshal(line, &event) != nil {
+			skipped++
+		} else {
+			fn(event)
+		}
+		tooLong = false
+	}
+}
+
+func ignoreEOF(err error) error {
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
 }
 
 // ParseEvents parses lines of events.jsonl; text after the last newline is a torn write and is
