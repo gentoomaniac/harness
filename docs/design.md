@@ -2002,8 +2002,23 @@ to `off`.
   the step as `resource_limit`; a container or limit that cannot be had as `sandbox_unavailable`.
   Verify commands, packet commands and status commands still run on the host (they are not
   `command` steps).
-- **Resume** of a plain attempt: the next step start calls `Lifecycle.Abandon` on the
-  recorded container (event `container_abandoned`), then runs as a new attempt.
+- **Admission** (`engine/admission.go`, `rundir/workspace.go`): with `mode = "on"` every `run`
+  and `resume` takes `harness/workspace.lock` (an flock, released when the process ends) first
+  and holds it until it returns, so one run at a time uses containers in a workspace;
+  `harness mcp`'s launch and a detached resume probe the lock and refuse early, with the
+  reason, instead of leaving a child to fail. `harness/active.json` lists `{run, id}` of every
+  container that may still run: added (fsynced) before `podman start`, removed after the
+  outcome is saved or the container is removed. A starting run asks podman about every entry
+  of another run: gone or stopped entries are dropped, a running one refuses the start, and
+  an inspect that fails refuses it too (fail closed). `apply_fixes` `then` lets go of the lock
+  before it starts the follow-up run, which takes it for itself (the starter waits for the
+  follow-up's `state.json`), and takes it again if the start failed. `harness sandbox clean`
+  takes the lock and clears the entries it removes.
+- **Resume** of a plain attempt: `Resume` first reconciles, before it checks the sheet, the
+  config or anything that could refuse: it stops and removes the container the state records
+  and any other container the active list names for this run (event `container_abandoned`),
+  so a refused resume never leaves one running. The next step start then runs as a new attempt.
+  A step start still calls `Lifecycle.Abandon` for a leftover of its own run.
 - **CLI and image** (`pkg/cli/sandbox.go`, `images/`): `harness sandbox check` reads `podman
   info` (version, rootless, cgroup version, controllers, pasta), resolves the configured
   images and prints a per-step table; `build` writes the shipped `images/base/Containerfile`

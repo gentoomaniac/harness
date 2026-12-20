@@ -892,3 +892,13 @@ machine, 2026-12-20):
   and an image id read from podman must be 64 hex digits. The `[sandbox]` section is in the
   config hash (the config is hashed whole), so changing it makes a started run unresumable:
   that is intended, a resume must not mix two sandbox configurations.
+- **A per-run lock does not keep two runs apart, and cleanup that waits for the next boxed
+  command is too late.** The run lock only stops two processes from driving one run; a second
+  run in the same workspace, or a new run after a crash that left a container running, would
+  write beside a container of the first. Admission is now a workspace lock plus a durable list
+  of container ids that is checked against podman (an unanswered question is a refusal). The
+  follow-up run of `apply_fixes` found a deadlock in the design on paper: the starter waits
+  for the child's first state, the child waits for the lock the parent holds; the parent
+  releases it for the start. And `Resume` used to clean a leftover container only inside the
+  next boxed command, so a resume refused for a changed sheet, or one that escalated on a
+  triage, left it running; cleaning now comes first.

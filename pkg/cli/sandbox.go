@@ -209,6 +209,11 @@ func (e Env) SandboxClean(ctx context.Context, args SandboxArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	lock, err := rundir.LockWorkspace(root, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer lock.Unlock()
 	life := sandbox.Lifecycle{Client: e.sandboxClient()}
 	removed, failed := 0, 0
 	for _, id := range ids {
@@ -223,7 +228,7 @@ func (e Env) SandboxClean(ctx context.Context, args SandboxArgs) (int, error) {
 			fmt.Fprintf(e.Stdout, "run %s: in use, skipped\n", id)
 			continue
 		}
-		cleaned, err := cleanRun(ctx, life, run)
+		cleaned, err := cleanRun(ctx, life, run, root)
 		run.Unlock()
 		switch {
 		case err != nil:
@@ -243,7 +248,7 @@ func (e Env) SandboxClean(ctx context.Context, args SandboxArgs) (int, error) {
 
 // cleanRun removes the container a run's state records, if any, and clears the record. The run
 // must be locked by the caller.
-func cleanRun(ctx context.Context, life sandbox.Lifecycle, run *rundir.Run) (string, error) {
+func cleanRun(ctx context.Context, life sandbox.Lifecycle, run *rundir.Run, root string) (string, error) {
 	state, err := run.LoadState()
 	if err != nil {
 		return "", err
@@ -259,6 +264,11 @@ func cleanRun(ctx context.Context, life sandbox.Lifecycle, run *rundir.Run) (str
 	state.Sandbox.Container = nil
 	if err := run.SaveState(state); err != nil {
 		return "", err
+	}
+	if attempt.ID != "" {
+		if err := rundir.RemoveActive(root, attempt.ID); err != nil {
+			return "", err
+		}
 	}
 	return fmt.Sprintf("container %s of step %s: %s", shortID(attempt.ID), attempt.StepID, note), nil
 }

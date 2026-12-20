@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -87,6 +88,9 @@ func (e Env) Launch(args RunArgs) (runID, logPath string, err error) {
 	opts, err := e.runOptions(args)
 	if err != nil {
 		return "", "", err
+	}
+	if opts.Config.Sandbox.Enabled() && rundir.WorkspaceLocked(opts.Config.Workspace.Root) {
+		return "", "", errors.New("another harness process uses containers in this workspace (harness/workspace.lock is held); one run at a time")
 	}
 	run, _, err := e.newRunEngine(opts, args)
 	if err != nil {

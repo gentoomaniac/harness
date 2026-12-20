@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -157,6 +158,9 @@ type Engine struct {
 	previousResult string
 
 	state *rundir.State
+	// workspaceLock is the lock of the workspace's containers, held while the run is driven
+	// with the sandbox on (admission.go); nil otherwise.
+	workspaceLock *rundir.WorkspaceLock
 	// hooks lets tests stop the engine at chosen points, as a crash would.
 	hooks testHooks
 }
@@ -283,6 +287,13 @@ func (e *Engine) Run(ctx context.Context) (Outcome, error) {
 	if e.run.HasState() {
 		return Outcome{}, fmt.Errorf("run %s was already started; resume it instead", e.run.ID)
 	}
+	if err := e.takeWorkspace(); err != nil {
+		return Outcome{}, err
+	}
+	defer e.workspaceLock.Unlock()
+	if err := e.admitOtherRuns(ctx); err != nil {
+		return Outcome{}, err
+	}
 	hash, err := e.sheetHash()
 	if err != nil {
 		return Outcome{}, err
@@ -329,6 +340,25 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 	defer e.run.Unlock()
 	defer e.guard.Close() // the root fd the file tools opened
 	defer e.mcp.Close()   // the MCP servers this run started
+	if err := e.takeWorkspace(); err != nil {
+		return Outcome{}, err
+	}
+	defer e.workspaceLock.Unlock()
+	// What an earlier process of this run left running goes first, before any refusal below
+	// could end this one with a container still there.
+	if e.sandboxOn() {
+		earlier, err := e.run.LoadState()
+		if err != nil {
+			return Outcome{}, err
+		}
+		e.state = earlier
+		if err := e.reconcileOwnContainers(ctx); err != nil {
+			return Outcome{}, err
+		}
+		if err := e.admitOtherRuns(ctx); err != nil {
+			return Outcome{}, err
+		}
+	}
 	state, err := e.checkResumable()
 	if err != nil {
 		return Outcome{}, err
@@ -360,6 +390,9 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 // started with. A process that detaches a resume asks first, so it can tell the caller a refusal
 // itself. The answer is only as good as the moment: Resume checks again under the lock.
 func (e *Engine) CheckResume() error {
+	if e.sandboxOn() && rundir.WorkspaceLocked(e.opts.Config.Workspace.Root) {
+		return errors.New("another harness process uses containers in this workspace (harness/workspace.lock is held); one run at a time")
+	}
 	_, err := e.checkResumable()
 	return err
 }

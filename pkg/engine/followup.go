@@ -51,7 +51,13 @@ func (e *Engine) startFollowup(ctx context.Context, step runsheet.Step, attempt 
 	if child.HasState() {
 		return nil, nil // started before the crash
 	}
+	// The follow-up run takes the workspace lock for itself, and its starter waits for it to
+	// have started, so this run lets go of the lock first; no container of this run is running.
+	e.releaseWorkspace()
 	if err := e.opts.StartFollowup(ctx, Followup{Sheet: sheet, Run: child, Parent: e.run.ID}); err != nil {
+		if lockErr := e.retakeWorkspace(); lockErr != nil {
+			return nil, lockErr
+		}
 		return fmt.Errorf("run %s: %w", child.ID, err), nil
 	}
 	if err := e.fixStage("followup started"); err != nil {

@@ -490,11 +490,15 @@ project's image, never on the host root. When the command ends the container end
 it everything the command started. The workspace is writable, but its git metadata, the
 config, sheets and fix lists are read-only inside and `harness/` is hidden; listed host paths
 are read-only. conmon writes the log and keeps the exit code from outside. The harness only
-stops or removes containers whose id it recorded.
+stops or removes containers whose id it recorded. One run at a time uses containers in a
+workspace (a lock), and a run does not start while a container of another run may still run
+(a list of container ids, checked against podman).
 
 ```mermaid
 flowchart LR
-    Engine["engine<br/>(policy check)"] --> Sbx["pkg/sandbox<br/>(Lifecycle, Plan)"]
+    Engine["engine<br/>(policy check)"] --> Adm["admission<br/>harness/workspace.lock,<br/>harness/active.json"]
+    Engine --> Sbx["pkg/sandbox<br/>(Lifecycle, Plan)"]
+    Adm -. "ask about listed ids" .-> Pod
     Sbx -- "create, save id,<br/>init, check cgroup,<br/>start, inspect, rm" --> Pod["podman"]
     Pod --> Ctr["container per attempt<br/>harness-&lt;owner&gt;-&lt;step&gt;-&lt;n&gt;<br/>(podman-init as PID 1)"]
     Ctr -- "rw" --> WS[("workspace")]

@@ -283,8 +283,22 @@ func (e *Engine) lifecycle() sandbox.Lifecycle {
 	life := sandbox.Lifecycle{
 		Client: e.sandboxClient(),
 		Save: func(attempt sandbox.Attempt) error {
+			root := e.opts.Config.Workspace.Root
+			// The active list is written first, so a crash between the two leaves a container
+			// that the list knows about; it is cleared last, once the outcome is saved.
+			if attempt.Phase == sandbox.PhaseReleasing {
+				if err := rundir.AddActive(root, rundir.ActiveContainer{Run: e.run.ID, ID: attempt.ID}); err != nil {
+					return err
+				}
+			}
 			e.state.Sandbox.Container = &attempt
-			return e.save()
+			if err := e.save(); err != nil {
+				return err
+			}
+			if attempt.Phase == sandbox.PhaseEnded {
+				return rundir.RemoveActive(root, attempt.ID)
+			}
+			return nil
 		},
 		Hook: e.hooks.afterContainerPhase,
 	}
@@ -307,6 +321,11 @@ func (e *Engine) abandonLeftover(ctx context.Context) error {
 	e.state.Sandbox.Container = nil
 	if err := e.save(); err != nil {
 		return err
+	}
+	if leftover.ID != "" {
+		if err := rundir.RemoveActive(e.opts.Config.Workspace.Root, leftover.ID); err != nil {
+			return err
+		}
 	}
 	return e.event(rundir.EventContainerAbandoned, leftover.StepID, leftover.Attempt, map[string]any{"phase": leftover.Phase, "id": leftover.ID, "note": note})
 }
@@ -349,6 +368,11 @@ func (e *Engine) runInContainer(ctx context.Context, box *stepBox, stepID string
 		e.state.Sandbox.Container = nil
 		if saveErr := e.save(); saveErr != nil {
 			return execx.Result{}, saveErr
+		}
+		if result.Attempt.ID != "" {
+			if listErr := rundir.RemoveActive(cfg.Workspace.Root, result.Attempt.ID); listErr != nil {
+				return execx.Result{}, listErr
+			}
 		}
 	}
 	switch {
