@@ -547,6 +547,13 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   the context is checked right before the rename. (What remains is the gap between that check
   and the rename: the edit tool is not a lock.) `openat2` needs Linux 5.6; without it
   (`ENOSYS`) the file tools refuse with a message that says so.
+- `ApplyEdits` is the same write path for a **list** of edits (the `apply_fixes` step, §5):
+  all or nothing. Each file is read once (at most `limits.fix_bytes`), its edits are applied in
+  memory in order, each needing its `old` exactly once in the result of the one before; any
+  edit that does not fit ends the call before a file is touched. Then every file is written as
+  above, and a write that fails (the file changed meanwhile, the context ended) puts the files
+  already written back. The caller gets an `undo` for its own later failure (verify, commit);
+  it restores a file only while it still holds what the edits wrote.
 - **Arguments are strict about what is required, not about what is extra.** `edit` needs
   `file`, `old`, `new` present and strings (`null` or missing is an invalid call); `read_excerpt`
   needs `file`, and `start`/`lines` are integers if given. Unknown fields are ignored, in every

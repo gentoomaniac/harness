@@ -28,43 +28,72 @@ func ReplaceOnce(ctx context.Context, guard *pathguard.Guard, workDir, file, old
 	return replaceOnceAt(ctx, guard, rel, old, replacement)
 }
 
-// replaceOnceAt is ReplaceOnce for rel, a path relative to the workspace root. The file is
-// opened with openat2 below a directory fd, so a symlink swapped in after the checks cannot
-// redirect the edit. The new content is written to a temp file next to it and renamed over it,
-// so the file is whole or untouched, and keeps its mode. If the file changed since it was read,
-// the edit is dropped: it was made for content that is no longer there. A cancelled ctx drops
-// it too, up to the moment of the rename: a step that timed out must not change a file.
+// replaceOnceAt is ReplaceOnce for rel, a path relative to the workspace root.
 func replaceOnceAt(ctx context.Context, guard *pathguard.Guard, rel, old, replacement string) error {
+	return rewriteAt(ctx, guard, rel, 0, func(content []byte) ([]byte, error) {
+		return replaceExactlyOnce(content, rel, old, replacement)
+	})
+}
+
+// replaceExactlyOnce is the edit itself: old must occur once in content.
+func replaceExactlyOnce(content []byte, rel, old, replacement string) ([]byte, error) {
+	if count := bytes.Count(content, []byte(old)); count != 1 {
+		return nil, fmt.Errorf("old text occurs %d times in %s, expected exactly once", count, rel)
+	}
+	return []byte(strings.Replace(string(content), old, replacement, 1)), nil
+}
+
+// openFileBeneath opens rel, a path relative to the workspace root, with openat2 below a
+// directory fd, so a symlink swapped in after the checks cannot redirect the access. The caller
+// closes both files.
+func openFileBeneath(guard *pathguard.Guard, rel string) (dir, file *os.File, name string, err error) {
 	root, err := guard.OpenRoot()
 	if err != nil {
-		return err
+		return nil, nil, "", err
 	}
 	dirRel, name := filepath.Split(rel)
-	dir, err := pathguard.OpenBeneath(root, filepath.Clean(dirRel), os.O_RDONLY|unix.O_DIRECTORY, 0)
+	dir, err = pathguard.OpenBeneath(root, filepath.Clean(dirRel), os.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	file, err = pathguard.OpenBeneath(dir, name, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		dir.Close()
+		return nil, nil, "", err
+	}
+	return dir, file, name, nil
+}
+
+// rewriteAt replaces the content of rel (relative to the workspace root) by what change returns
+// for it. The new content is written to a temp file next to it and renamed over it, so the file
+// is whole or untouched, and keeps its mode. If the file changed since it was read, the rewrite
+// is dropped: it was made for content that is no longer there. A cancelled ctx drops it too, up
+// to the moment of the rename: a step that timed out must not change a file. A file over
+// maxBytes is refused; 0 means no limit.
+func rewriteAt(ctx context.Context, guard *pathguard.Guard, rel string, maxBytes int64, change func(content []byte) ([]byte, error)) error {
+	dir, original, name, err := openFileBeneath(guard, rel)
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-
-	original, err := pathguard.OpenBeneath(dir, name, os.O_RDONLY|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return err
-	}
 	defer original.Close()
 	before, err := regularFileState(original)
 	if err != nil {
 		return fmt.Errorf("%s: %w", rel, err)
 	}
+	if maxBytes > 0 && before.size > maxBytes {
+		return fmt.Errorf("%s: %d bytes is over the limit of %d", rel, before.size, maxBytes)
+	}
 	content, err := io.ReadAll(original)
 	if err != nil {
 		return err
 	}
-	if count := bytes.Count(content, []byte(old)); count != 1 {
-		return fmt.Errorf("old text occurs %d times in %s, expected exactly once", count, rel)
+	updated, err := change(content)
+	if err != nil {
+		return err
 	}
-	updated := strings.Replace(string(content), old, replacement, 1)
 
-	tempName, err := writeTempFile(dir, name, []byte(updated), before.mode)
+	tempName, err := writeTempFile(dir, name, updated, before.mode)
 	if err != nil {
 		return err
 	}
