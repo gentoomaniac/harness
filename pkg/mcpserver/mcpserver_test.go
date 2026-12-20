@@ -158,11 +158,11 @@ func TestRunStatusListRunsAndReport(t *testing.T) {
 
 	report, errText := call(t, session, "report", map[string]any{"run_id": id})
 	text, _ := report["report"].(string)
-	if errText != "" || !strings.Contains(text, "greet") || !strings.Contains(text, "hello mcp") && !strings.Contains(text, "run ended") {
+	if errText != "" || !strings.Contains(text, "| greet | command | ok |") {
 		t.Errorf("report = %q, %q", text, errText)
 	}
-	if !strings.Contains(text, "full report") {
-		t.Errorf("the report does not say that the full one is planned:\n%s", text)
+	if !strings.Contains(text, "# Run report "+id) || !strings.Contains(text, "## Summary block") {
+		t.Errorf("the answer is not the run report:\n%s", text)
 	}
 }
 
@@ -201,7 +201,7 @@ func TestReportReadsOnlyTheEndOfTheJournal(t *testing.T) {
 	journal.Close()
 
 	report, errText := call(t, session, "report", map[string]any{"run_id": id})
-	if text, _ := report["report"].(string); errText != "" || !strings.Contains(text, "the very last event") {
+	if text, _ := report["report"].(string); errText != "" || !strings.Contains(text, "- warnings: 3001,") {
 		t.Errorf("report = %q, %q", text, errText)
 	}
 	if status, errText := call(t, session, "status", map[string]any{"run_id": id}); errText != "" || status["status"] != "done" {

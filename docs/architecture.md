@@ -393,7 +393,7 @@ flowchart LR
   like any output, and a failing server is a tool error. A stdio server is a child in its own
   process group, killed at the end of the run. Each call is an `mcp_call` event.
 - **Server:** a coordinator starts runs (detached, gets the run id back), reads status and
-  the run list, resumes runs and reads their summary. Inputs are validated and paths stay inside
+  the run list, resumes runs and reads their report. Inputs are validated and paths stay inside
   the workspace. `submit_verdict` hands in the judge verdict of a run that waits in judge mode
   `stop` and resumes it in the background; all writers take the run lock.
 

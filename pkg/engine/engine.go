@@ -20,6 +20,7 @@ import (
 	"github.com/gentoomaniac/harness/pkg/mcpclient"
 	"github.com/gentoomaniac/harness/pkg/model"
 	"github.com/gentoomaniac/harness/pkg/pathguard"
+	"github.com/gentoomaniac/harness/pkg/report"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
@@ -464,7 +465,20 @@ func (e *Engine) finish(outcome Outcome) (Outcome, error) {
 	if err := e.event(rundir.EventRunEnd, "", 0, map[string]any{"status": outcome.Status, "reason": outcome.Reason, "incident": outcome.Incident}); err != nil {
 		return Outcome{}, err
 	}
+	e.writeReport()
 	return outcome, nil
+}
+
+// writeReport stores report.md of the ended run. The run is over whatever happens here, so a
+// failure is a warning in the journal, not an error of the run.
+func (e *Engine) writeReport() {
+	rep, err := report.Build(e.run, e.opts.Sheet.Report.FailureNames, e.clock.Now())
+	if err == nil {
+		err = report.Write(e.run, rep)
+	}
+	if err != nil {
+		_ = e.event(rundir.EventWarning, "", 0, map[string]any{"message": "report.md was not written: " + err.Error()})
+	}
 }
 
 // save writes state.json. Every caller stops the run on an error: a run that cannot record

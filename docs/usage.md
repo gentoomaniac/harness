@@ -301,7 +301,7 @@ standard error.
 | `status` | `run_id` (default: the latest run) | the fields of `status --json` (listed under `harness status`) |
 | `list_runs` | `limit` (0 or none: 20, at most 100) | the newest runs: id, status, whether a process drives it, sheet, start, age |
 | `resume` | `run_id` | continues a stopped, escalated or interrupted run in the background (like `resume --detach`); the refusals of `resume` come back as the error; it waits about a second for the process to start, and `status` confirms that it runs |
-| `report` | `run_id` (default: the latest run) | the run's summary from its state and events; the full `report.md` is planned |
+| `report` | `run_id` (default: the latest run) | the run's report (as `harness report`), capped; the summary block and the path of `report.md` if it is long |
 | `submit_verdict` | `run_id`, `round` (the judge round the verdict is for, as `status` shows it), `verdict` (`APPROVED` or `CHANGES REQUIRED`), optional `reasons`, optional `fixes` (the text of a `fixes.json`, only with `CHANGES REQUIRED`) | hands in the verdict for the judge round a run waits for (`status` shows `judge_wait`; judge mode `stop`), like `harness verdict`, then continues the run in the background (waits about a second, then `status` confirms) |
 
 A tool that cannot do what was asked answers with an error that says what to do. `run` starts

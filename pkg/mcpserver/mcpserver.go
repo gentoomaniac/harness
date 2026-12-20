@@ -25,6 +25,7 @@ import (
 	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/engine"
 	"github.com/gentoomaniac/harness/pkg/pathguard"
+	"github.com/gentoomaniac/harness/pkg/report"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 )
 
@@ -40,8 +41,6 @@ const (
 	maxReasonBytes = 4 << 10
 	// maxJournalTail is how much of the end of events.jsonl status and report read, whatever the journal's size.
 	maxJournalTail = 256 << 10
-	// reportEvents is how many of the last events the summary of a run shows.
-	reportEvents = 15
 )
 
 // Server is the harness's MCP tools over one workspace.
@@ -75,7 +74,7 @@ func New(env cli.Env) (*mcp.Server, error) {
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Where a run stands: status, current step, job, counters, last incident, judge wait. Defaults to the latest run."}, s.status)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_runs", Description: "The runs of the workspace, newest first."}, s.listRuns)
 	mcp.AddTool(server, &mcp.Tool{Name: "resume", Description: "Continue a stopped, escalated or interrupted run in the background. Refused for a finished run, a changed sheet or config, or a run another process drives. Waits about a second for the background process to start; confirm that it runs with status."}, s.resume)
-	mcp.AddTool(server, &mcp.Tool{Name: "report", Description: "The report of a run (its summary from the run's state and events until the full report exists). Defaults to the latest run."}, s.report)
+	mcp.AddTool(server, &mcp.Tool{Name: "report", Description: "The report of a run, built from its state and events: steps with outcome and attempts, failures caught per type, tokens, model time against job time, judge rounds, unattended or not, and a summary block. Capped; the complete report.md is in the run folder. Defaults to the latest run."}, s.report)
 	mcp.AddTool(server, &mcp.Tool{Name: "submit_verdict", Description: "Hand in the verdict for the judge round a run waits for (judge mode stop) and continue the run in the background; waits about a second for the background process to start, then confirm with status. Read the round's request.md (status shows judge_wait, with the round number) first. fixes, only with CHANGES REQUIRED, is the text of a fixes.json, for example: {\"steps\": [{\"id\": \"title\", \"kind\": \"edit\", \"file\": \"page.txt\", \"old\": \"draft\", \"new\": \"final\"}]}"}, s.submitVerdict)
 	return server, nil
 }
@@ -322,8 +321,7 @@ func (s *Server) resume(_ context.Context, _ *mcp.CallToolRequest, args RunIDArg
 	return nil, Started{RunID: run.ID, Folder: run.Dir, Log: logPath, Next: "follow it with the status tool, run_id " + run.ID}, nil
 }
 
-// Report is the answer of report: the summary of the run from its state and events, which is
-// all there is until the full report (planned) exists.
+// Report is the answer of report: the run's report.md, built from its journal as it stands.
 type Report struct {
 	RunID  string `json:"run_id"`
 	Report string `json:"report"`
@@ -334,22 +332,16 @@ func (s *Server) report(_ context.Context, _ *mcp.CallToolRequest, args RunIDArg
 	if err != nil {
 		return nil, Report{}, err
 	}
-	events, err := readEventsTail(run)
+	rep, err := report.BuildForRun(run, time.Now())
 	if err != nil {
 		return nil, Report{}, err
 	}
-	view, err := cli.BuildStatusFrom(run, time.Now(), events)
-	if err != nil {
-		return nil, Report{}, err
+	text := rep.Markdown()
+	if len(text) > maxReportBytes {
+		// The whole report is in the run folder; the summary block is what a coordinator needs.
+		text = "The report is longer than the tool answers with; all of it is in " + run.Path("report.md") + " (harness report writes it). Its summary block:\n\n" + rep.SummaryBlock()
 	}
-	var text strings.Builder
-	cli.RenderStatus(&text, view)
-	text.WriteString("\nLast events:\n")
-	for _, event := range events[max(len(events)-reportEvents, 0):] {
-		text.WriteString(cli.FormatEvent(event) + "\n")
-	}
-	text.WriteString("\nThis is the summary from the run's state and events; the full report (harness report) is planned.\n")
-	return nil, Report{RunID: run.ID, Report: capout.Escape(capout.TruncateBytes(text.String(), maxReportBytes), "\n\t")}, nil
+	return nil, Report{RunID: run.ID, Report: capout.Escape(capout.TruncateBytes(text, maxReportBytes), "\n\t")}, nil
 }
 
 // VerdictArgs are the arguments of submit_verdict.

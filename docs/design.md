@@ -1065,10 +1065,9 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   - `resume(run_id)` starts a detached `harness resume` (`cli.Env.LaunchResume`); the engine's
     refusals (finished run, changed sheet or config, a run another process drives) come back as
     the tool's error.
-  - `report(run_id?)`: the full `report.md` (planned) does not exist yet, so the answer is the
-    run's summary from its state and the **last 256 KiB** of its events (`Run.ReadEventsTail`; the
-    status screen and the last 15 events, capped at 16 KB), and says so. The number of steps
-    comes from `state.json`, so a long journal still shows `3/7`.
+  - `report(run_id?)`: the report of §9, built fresh from the run's state and journal (one
+    streaming pass, so a long journal costs no memory), escaped and capped at 16 KB; a longer
+    report is answered with its summary block and the path of `report.md`, which has all of it.
   - `submit_verdict(run_id, round, verdict, reasons?, fixes?)`: `round` is the number of the
     judge round the verdict answers (`status` `judge_wait.round`, named in `request.md`); under
     the run lock `engine.SubmitVerdict` compares it with the round the run waits for and refuses
@@ -1105,6 +1104,11 @@ triage calls, nudges, judge round). `harness tail` follows the events; `harness 
 rebuilds `report.md` (below).
 
 ### The report (`pkg/report`, R11)
+
+`engine.finish` writes `report.md` after the `run_end` event of every run that ends (done,
+escalated, stopped); a failure to write it is a `warning` event, never a different outcome.
+`harness report` and the MCP `report` tool build it again, so a run that is still going (or one
+that died) has a report too, marked as not ended.
 
 `report.Build` reads `state.json` and streams `events.jsonl` once (`Run.EachEvent`: one line in
 memory at a time, a line over 64 KiB or not JSON is skipped and counted, a torn last line is not
