@@ -152,18 +152,25 @@ func (e *Engine) boxFor(step runsheet.Step) (*stepBox, error) {
 	return box, nil
 }
 
-// containerPaths is what the container sees besides the workspace: the paths read-only over it,
-// the folders and files hidden, and the files whose hard links were checked.
+// containerPaths is what the container sees of the workspace: where it is mounted, the paths
+// read-only over it, the folders and files hidden. Every path is the resolved one (see
+// sandbox.Tree).
 type containerPaths struct {
+	workspace, workDir                string
 	readOnly, hiddenDirs, hiddenFiles []string
 }
 
 // containerPaths works out the read-only and hidden paths of the workspace (design.md §14,
 // mounts): .git and a worktree's git dir, the config, the sheets, the fix lists, the
 // containerfile and the [mcp] sheets, those that exist; `harness/` and the deny paths hidden.
-// A protected or hidden file with more than one hard link is refused.
+// A path of them that is a symlink or lies behind one is refused, so is a protected or hidden
+// file with more than one hard link.
 func (e *Engine) containerPaths() (containerPaths, error) {
 	root := e.opts.Config.Workspace.Root
+	tree, err := sandbox.NewTree(root)
+	if err != nil {
+		return containerPaths{}, err
+	}
 	var readOnly []string
 	gitDirs, err := sandbox.GitDirs(root)
 	if err != nil {
@@ -195,35 +202,46 @@ func (e *Engine) containerPaths() (containerPaths, error) {
 	var present []string
 	var files []string
 	for _, path := range readOnly {
-		if path == "" || !sandbox.Within(root, path) {
+		if path == "" {
 			continue
 		}
-		info, err := os.Lstat(path)
+		resolved, inside, err := tree.Resolve(path)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && !inside) {
+			continue
+		}
 		if err != nil {
+			return containerPaths{}, err
+		}
+		if slices.Contains(present, resolved) {
 			continue
 		}
-		if !slices.Contains(present, path) {
-			present = append(present, path)
-		}
-		if info.Mode().IsRegular() {
-			files = append(files, path)
+		present = append(present, resolved)
+		if info, err := os.Stat(resolved); err == nil && info.Mode().IsRegular() {
+			files = append(files, resolved)
 		}
 	}
 	sort.Strings(present)
 
-	hiddenDirs, hiddenFiles, err := sandbox.ResolveDenied(root, e.opts.Config.Workspace.Deny)
+	hiddenDirs, hiddenFiles, err := sandbox.ResolveDenied(tree, e.opts.Config.Workspace.Deny)
 	if err != nil {
 		return containerPaths{}, err
 	}
-	if harness := rundir.HarnessFolder(root); !slices.Contains(hiddenDirs, harness) {
-		if _, err := os.Stat(harness); err == nil {
-			hiddenDirs = append(hiddenDirs, harness)
-		}
+	harness, _, err := tree.Resolve(rundir.HarnessFolder(root))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return containerPaths{}, err
+	case !slices.Contains(hiddenDirs, harness):
+		hiddenDirs = append(hiddenDirs, harness)
 	}
 	if err := sandbox.CheckLinks(append(files, hiddenFiles...)); err != nil {
 		return containerPaths{}, err
 	}
-	return containerPaths{readOnly: present, hiddenDirs: hiddenDirs, hiddenFiles: hiddenFiles}, nil
+	workDir, _, err := tree.Resolve(e.workDir)
+	if err != nil {
+		return containerPaths{}, err
+	}
+	return containerPaths{workspace: tree.Real, workDir: workDir, readOnly: present, hiddenDirs: hiddenDirs, hiddenFiles: hiddenFiles}, nil
 }
 
 // lifecycle is the container lifecycle of this run: every phase goes into state.json.
@@ -279,7 +297,7 @@ func (e *Engine) runInContainer(ctx context.Context, box *stepBox, stepID string
 	name := fmt.Sprintf("harness-%s-%s-%d", owner, stepID, attempt)
 	plan := sandbox.Plan{
 		Name: name, Owner: owner, WorkspaceHash: hex.EncodeToString(workspaceSum[:8]), ExtraLabels: e.opts.SandboxLabels,
-		ImageID: box.imageID, Workspace: cfg.Workspace.Root, WorkDir: e.workDir,
+		ImageID: box.imageID, Workspace: paths.workspace, WorkDir: paths.workDir,
 		ReadOnly: paths.readOnly, HiddenDirs: paths.hiddenDirs, HiddenFiles: paths.hiddenFiles,
 		Mounts: cfg.Sandbox.Mounts, Devices: box.devices, Network: box.network,
 		Limits: box.limits, TmpMax: box.tmpMax, LogPath: logPath, Argv: argv,

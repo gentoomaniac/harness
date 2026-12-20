@@ -132,7 +132,7 @@ func TestResolveDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	outside := t.TempDir()
-	dirs, files, err := ResolveDenied(root, []string{
+	dirs, files, err := ResolveDenied(Tree{Root: root, Real: root}, []string{
 		filepath.Join(root, "keys*"), filepath.Join(root, ".env"), filepath.Join(root, "missing"), outside,
 	})
 	if err != nil {

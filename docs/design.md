@@ -1949,8 +1949,12 @@ to `off`.
   start of every attempt) hidden by an empty read-only tmpfs (folders) or `/dev/null` (files).
   The tmpfs mount says `notmpcopyup`: without it podman copies the folder's content into the
   tmpfs, which would show exactly what is meant to be hidden (found by a failing probe, see
-  the learning log). A protected or hidden file with more than one hard link stops the run at
-  its start. Not built yet: the identity file and `harness/violation`, protected paths that do
+  the learning log). Podman follows a symlink used as a bind source, so every mount path is
+  resolved (`sandbox.Tree`) against the workspace's real root: a path that is a symlink or lies
+  behind one, or reaches the workspace through one, stops the run with `sandbox_unavailable`,
+  and the resolved path is both source and destination (a workspace configured through a link
+  is mounted at its real path; deny entries are resolved the same way). A protected or hidden
+  file with more than one hard link stops the run at its start. Not built yet: the identity file and `harness/violation`, protected paths that do
   not exist yet, the socket walk; a repository whose top lies above `workspace.root` is not
   visible in the container at all.
 - **The engine** (`engine/sandbox.go`): a run with `mode = "on"` resolves every image its

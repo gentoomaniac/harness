@@ -196,6 +196,51 @@ func TestSandboxRefusesAProtectedFileWithAnotherHardLink(t *testing.T) {
 	}
 }
 
+// podman follows a symlink used as a bind source: a protected or hidden path that is a link to a
+// file outside the workspace would put that file into the container.
+func TestSandboxRefusesAProtectedOrHiddenPathThatIsASymlink(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "private")
+	if err := os.WriteFile(outside, []byte("private\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, setup := range map[string]func(ws *workspace){
+		"config": func(ws *workspace) {
+			config := filepath.Join(ws.root, "harness.toml")
+			if err := os.Remove(config); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, outside, config)
+		},
+		"deny entry": func(ws *workspace) {
+			symlink(t, outside, filepath.Join(ws.root, "key"))
+			ws.cfg.Workspace.Deny = []string{filepath.Join(ws.root, "key")}
+		},
+		"folder on the way": func(ws *workspace) {
+			symlink(t, filepath.Dir(outside), filepath.Join(ws.root, "dir"))
+			ws.cfg.Workspace.Deny = []string{filepath.Join(ws.root, "dir", "private")}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws := sandboxWorkspace(t)
+			setup(ws)
+			engine, run := ws.boxed(boxedSheet)
+			if _, err := engine.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "symlink") || !strings.Contains(err.Error(), "sandbox_unavailable") {
+				t.Errorf("Run = %v, want sandbox_unavailable for the symlink", err)
+			}
+			if run.HasState() {
+				t.Error("a refused run saved a state")
+			}
+		})
+	}
+}
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSandboxStepCanOptOut(t *testing.T) {
 	ws := sandboxWorkspace(t)
 	ws.script(`echo on-host > on-host.txt`)

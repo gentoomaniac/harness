@@ -839,3 +839,13 @@ machine, 2026-12-20):
   resource-limit stop by the log budget 0.7 s, a timeout stop with `--time 10` 1.5 s, a crash
   resume that has to stop and remove a running container about 2 s. `harness sandbox clean`
   of a workspace with no leftovers is instant.
+
+## Task 4b, part 1, fix round: what the reviews found
+
+- **A symlink is a mount source of its target.** `--mount type=bind,source=<link>` follows the
+  link, so a protected path that was a symlink to a file of the user's `~/.ssh` was mounted and
+  readable in the container (probed). The same holds for a deny entry, and for a folder on the
+  way. Every path now goes through `EvalSymlinks` against the workspace's real root and must come
+  back unchanged; the resolved path is source and destination. A deny entry that is a link, or
+  that names the workspace through a link from outside, is refused instead of skipped, because
+  skipping it is exactly how the secret stayed visible.

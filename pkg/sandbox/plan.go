@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -99,27 +100,81 @@ func (p Plan) CreateArgs() ([]string, error) {
 	return append(append(args, p.ImageID), p.Argv...), nil
 }
 
+// Tree is a workspace as the container sees it: its root as configured and the same folder with
+// every symlink resolved. Podman follows a symlink used as a bind source, so a path the
+// container writes to (the workspace is writable) must never reach a mount through one.
+type Tree struct{ Root, Real string }
+
+// NewTree resolves the symlinks of root, which must exist.
+func NewTree(root string) (Tree, error) {
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return Tree{}, fmt.Errorf("resolve the workspace %s: %w", root, err)
+	}
+	return Tree{Root: root, Real: real}, nil
+}
+
+// Resolve returns the path to mount or hide for a path of the workspace, in the form of the real
+// root. A missing path is os.ErrNotExist and a path outside the workspace is not inside (neither
+// is visible in the container). A path with a symlink in it, as one that reaches the workspace
+// through a link, is an error: the container could be made to mount what the link points to.
+func (t Tree) Resolve(path string) (resolved string, inside bool, err error) {
+	var rel string
+	for _, base := range []string{t.Root, t.Real} {
+		if Within(base, path) {
+			rel, _ = filepath.Rel(base, path)
+			inside = true
+			break
+		}
+	}
+	if !inside {
+		target, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", false, nil // not there, or not ours to look at
+		}
+		if Within(t.Real, target) {
+			return "", false, fmt.Errorf("%s reaches the workspace through a symlink (it is %s); name the real path", path, target)
+		}
+		return "", false, nil
+	}
+	resolved = filepath.Join(t.Real, rel)
+	target, err := filepath.EvalSymlinks(resolved)
+	if err != nil {
+		return "", true, err
+	}
+	if target != resolved {
+		return "", true, fmt.Errorf("%s is or lies behind a symlink (it resolves to %s); a symlink could make the container mount something else", path, target)
+	}
+	return resolved, true, nil
+}
+
 // ResolveDenied expands deny entries (globs allowed) and returns the existing matches that lie
-// inside root, split into folders and files. Paths outside the workspace are not visible in
-// the container anyway.
-func ResolveDenied(root string, deny []string) (dirs, files []string, err error) {
+// inside the workspace, split into folders and files, as Resolve names them. Paths outside the
+// workspace are not visible in the container anyway; a match behind a symlink is an error.
+func ResolveDenied(tree Tree, deny []string) (dirs, files []string, err error) {
 	for _, entry := range deny {
 		matches, err := filepath.Glob(entry)
 		if err != nil {
 			return nil, nil, fmt.Errorf("deny entry %q: %w", entry, err)
 		}
 		for _, match := range matches {
-			if !Within(root, match) {
+			resolved, inside, err := tree.Resolve(match)
+			if errors.Is(err, os.ErrNotExist) || (err == nil && !inside) {
 				continue
 			}
-			info, err := os.Stat(match)
+			if err != nil {
+				return nil, nil, fmt.Errorf("deny entry %q: %w", entry, err)
+			}
+			info, err := os.Stat(resolved)
 			if err != nil {
 				continue
 			}
-			if info.IsDir() {
-				dirs = append(dirs, match)
-			} else {
-				files = append(files, match)
+			switch {
+			case slices.Contains(dirs, resolved) || slices.Contains(files, resolved):
+			case info.IsDir():
+				dirs = append(dirs, resolved)
+			default:
+				files = append(files, resolved)
 			}
 		}
 	}
