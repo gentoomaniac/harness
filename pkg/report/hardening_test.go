@@ -263,6 +263,30 @@ func TestAJournalBeyondTheBudgetIsReadInPartAndSaysSo(t *testing.T) {
 	}
 }
 
+// A journal cut by the budget may hold a running job's end in the part not read: the job then
+// counts only up to the last event read, not to the end of the run.
+func TestAJobInACutJournalCountsOnlyUpToTheLastEventRead(t *testing.T) {
+	defer func(budget int64) { journalBudget = budget }(journalBudget)
+	journalBudget = 1500
+	end := start.Add(time.Hour)
+	lines := "0s run_start -\n1s step_start wait \"kind\":\"long_command\",\"attempt\":1\n2s job_start wait \"attempt\":1\n"
+	for range 100 {
+		lines += "3s warning -\n"
+	}
+	lines += "3590s job_end wait \"attempt\":1\n3600s run_end - \"status\":\"done\"\n"
+	run := journalRun(t, rundir.State{Status: rundir.StatusDone, EndedAt: &end}, lines)
+	rep, err := Build(context.Background(), run, nil, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rep.Incomplete, "longer than the report reads") {
+		t.Fatalf("incomplete %q: the journal was not cut", rep.Incomplete)
+	}
+	if rep.Time.JobSeconds > 1 {
+		t.Errorf("job seconds %v: a cut journal counted the job to the end of the run", rep.Time.JobSeconds)
+	}
+}
+
 func TestAReattachedJobIsNotANewAttemptAndKeepsItsFirstStart(t *testing.T) {
 	end := start.Add(time.Minute)
 	run := journalRun(t, rundir.State{Status: rundir.StatusDone, EndedAt: &end}, `

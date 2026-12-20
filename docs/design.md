@@ -1151,7 +1151,9 @@ JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rule
   is missing or empty, an ended run whose journal has no `run_end`, or a journal beyond the
   64 MiB total the report reads (`rundir.EachEvent` stops there; the rest is not read) set
   `Report.Incomplete`. Every count then prints as `≥ N`, and
-  the report and the summary block (also the MCP fallback) carry a warning line.
+  the report and the summary block (also the MCP fallback) carry a warning line. A long job
+  that has no end in the part read counts only up to the last event read, not to the end of
+  the run: its end may be in the part not read.
 - **Caps** keep memory and output bounded however long the journal is: 500 step rows, 100
   incident files, 50 verdict rows, 64 failure types. What is beyond is only counted
   (`Report.Omitted`, `+N more` in the report, counts then `≥`); the totals (tokens, calls, time,
@@ -1162,9 +1164,12 @@ JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rule
   long, has a "not listed" line with what was left out, next to the "incomplete evidence" line.
 - The sheet's `report.failure_names` come from the sheet in `state.json` (see above). Only that
   one field is decoded (a minimal YAML struct): the sheet is not validated and its variables
-  are not expanded, so a sheet that `run` would refuse still gives its names, and a sheet
-  cannot make the report allocate more than the 1 MiB read. At most 64 names, each cut to 80
-  characters; more than 64 give no names and a note.
+  are not expanded, so a sheet that `run` would refuse still gives its names. At most 64
+  names, each cut to 80 characters; more than 64 give no names and a note. **Known limit:**
+  the YAML decoder's own cost is not bounded below the 1 MiB read (a wide mapping with many
+  duplicate keys costs it quadratic time). Accepted because the sheet is owner-trusted input:
+  fix lists and model edits cannot write it (protected paths, §7), and the report reads only
+  a sheet inside the workspace.
 - **Escaping:** every text that came from a command, a model, a verdict, an MCP result or a
   sheet (the notes that name a sheet file or quote an error included) is shown in a Markdown **code span**, after `capout.OneLine` (escaped, one line, 80
   characters). In a span a `#`, a link, HTML or emphasis is plain text, so no value can make

@@ -191,7 +191,7 @@ func Build(ctx context.Context, run *rundir.Run, failureNames map[string]string,
 	if rep.Incomplete != "" && rep.Unattended == "yes" {
 		rep.Unattended = "unknown"
 	}
-	counting.finish(now)
+	counting.finish(now, truncated)
 	return rep, nil
 }
 
@@ -314,6 +314,7 @@ type counting struct {
 	incidents    map[string]map[string]bool // failure type -> incident paths
 	incidentSeen int
 	events       int
+	lastSeen     time.Time // the latest event time read; where a cut journal's knowledge ends
 	sawRunEnd    bool
 }
 
@@ -356,6 +357,9 @@ func (c *counting) add(event map[string]any) {
 	rep := c.rep
 	c.events++
 	stepID, at, attempt := text(event, "step"), eventTime(event), number(event, "attempt")
+	if at.After(c.lastSeen) {
+		c.lastSeen = at
+	}
 	switch text(event, "type") {
 	case rundir.EventStepStart:
 		step := c.step(stepID)
@@ -484,16 +488,24 @@ func (c *counting) noteIncident(reason, path string) {
 }
 
 // finish completes the totals that need the whole journal and orders the rows.
-func (c *counting) finish(now time.Time) {
+func (c *counting) finish(now time.Time, truncated bool) {
 	rep := c.rep
 	end := now
 	if rep.EndedAt != nil {
 		end = *rep.EndedAt
 	}
 	rep.Time.WallSeconds = end.Sub(rep.StartedAt).Seconds()
-	// A job still running (or one the run died in) counts up to the end of the wall time.
+	// A job still running (or one the run died in) counts up to the end of the wall time. When
+	// the journal was cut, its end may be in the part not read: the job counts only up to the
+	// last event read, the most that is known.
+	jobEnd := end
+	if truncated && !c.lastSeen.IsZero() && c.lastSeen.Before(end) {
+		jobEnd = c.lastSeen
+	}
 	for _, started := range c.jobStarts {
-		rep.Time.JobSeconds += end.Sub(started).Seconds()
+		if jobEnd.After(started) {
+			rep.Time.JobSeconds += jobEnd.Sub(started).Seconds()
+		}
 	}
 	for _, id := range c.stepOrder {
 		rep.Steps = append(rep.Steps, c.steps[id].row)
