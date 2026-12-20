@@ -7,18 +7,19 @@ import (
 	"path/filepath"
 
 	"github.com/gentoomaniac/harness/pkg/config"
+	"github.com/gentoomaniac/harness/pkg/pathguard"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 // SubmitVerdict hands in the verdict for the judge round a run waits for (judge mode stop): it
 // writes verdict.md, and fixes.json when the verdict asks for changes and brings a fix list,
-// into the round folder, and returns the folder. It does not resume the run. The fix list is
-// checked first, so a bad one is refused now, not when the run reads it. The run must not be
-// driven by a process: the run lock is taken, like by a resume.
+// into the verdict folder of the round (judge.verdict_dir), and returns the folder. It does not
+// resume the run. The fix list is checked first, so a bad one is refused now, not when the run
+// reads it. The run must not be driven by a process: the run lock is taken, like by a resume.
 //
 // fixes.json goes in first and verdict.md last, so whoever sees a verdict sees its fix list.
-func SubmitVerdict(run *rundir.Run, limits config.Limits, approved bool, reasons string, fixes []byte) (dir string, err error) {
+func SubmitVerdict(run *rundir.Run, cfg *config.Config, approved bool, reasons string, fixes []byte) (dir string, err error) {
 	if err := run.Lock(); err != nil {
 		return "", err
 	}
@@ -31,6 +32,7 @@ func SubmitVerdict(run *rundir.Run, limits config.Limits, approved bool, reasons
 	if wait == nil {
 		return "", fmt.Errorf("run %s does not wait for a verdict", run.ID)
 	}
+	limits := cfg.Limits
 	if approved && len(fixes) > 0 {
 		return "", errors.New("an approved verdict takes no fix list")
 	}
@@ -43,10 +45,15 @@ func SubmitVerdict(run *rundir.Run, limits config.Limits, approved bool, reasons
 		}
 	}
 
-	sub := filepath.Join("judge", filepath.Base(wait.Dir))
-	fixesPath, verdictPath := filepath.Join(wait.Dir, fixesFile), filepath.Join(wait.Dir, verdictFile)
+	// The folder is where the engine will read from: inside the workspace, no link on the way.
+	guard, err := pathguard.New(cfg.Workspace.Root, cfg.Workspace.Deny)
+	if err != nil {
+		return "", err
+	}
+	defer guard.Close()
+	fixesPath, verdictPath := filepath.Join(wait.VerdictDir, fixesFile), filepath.Join(wait.VerdictDir, verdictFile)
 	for _, path := range []string{fixesPath, verdictPath} {
-		if err := run.CheckIn(sub, path); err != nil {
+		if _, err := guard.RelNoSymlinks(cfg.Workspace.WorkDir(), path); err != nil {
 			return "", err
 		}
 	}
@@ -66,5 +73,5 @@ func SubmitVerdict(run *rundir.Run, limits config.Limits, approved bool, reasons
 	if reasons != "" {
 		text += "\n" + reasons + "\n"
 	}
-	return wait.Dir, rundir.WriteFileAtomically(verdictPath, []byte(text), 0o600)
+	return wait.VerdictDir, rundir.WriteFileAtomically(verdictPath, []byte(text), 0o600)
 }

@@ -199,12 +199,12 @@ flowchart TD
     Limit -- no --> Esc
     Limit -- yes --> Packet["run the packet command,<br/>check its expect and the<br/>summary's PASS lines (checks)"]
     Packet -- failed --> Esc
-    Packet -- ok --> Round["judge/round-n/request.md,<br/>judge_round = n"]
+    Packet -- ok --> Round["judge/round-n/request.md,<br/>verdict folder made,<br/>judge_round = n"]
     Round --> Mode{"judge.mode"}
     Mode -- stop --> Set["judge_wait = round n"] --> Esc
-    Mode -- call --> Call["run judge.command<br/>(no shell, {packet} {round})"]
+    Mode -- call --> Call["run judge.command<br/>(no shell, {packet} {verdict_dir})"]
     Call -- "exit != 0" --> Esc
-    Call --> Read{"verdict.md in the round<br/>folder (and fixes.json)"}
+    Call --> Read{"verdict.md in the verdict<br/>folder (and fixes.json)"}
     Read -- "missing, stop mode" --> Esc
     Read -- "missing (call) or unusable" --> Esc
     Read -- APPROVED --> Pass(["next step"])

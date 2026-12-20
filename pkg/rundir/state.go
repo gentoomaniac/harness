@@ -70,11 +70,13 @@ type JobState struct {
 }
 
 // JudgeWait is the judge round a run waits for a verdict of (judge mode stop): the step, the
-// number of the round and its folder, judge/round-<n>.
+// number of the round, its folder judge/round-<n> (with request.md) and the folder the verdict
+// is read from, which is the round folder unless judge.verdict_dir says otherwise.
 type JudgeWait struct {
-	StepID string `json:"step_id"`
-	Round  int    `json:"round"`
-	Dir    string `json:"dir"`
+	StepID     string `json:"step_id"`
+	Round      int    `json:"round"`
+	Dir        string `json:"dir"`
+	VerdictDir string `json:"verdict_dir"`
 }
 
 // State is state.json: everything needed to resume a run.

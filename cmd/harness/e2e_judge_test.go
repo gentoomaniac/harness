@@ -26,7 +26,7 @@ func TestJudgeExampleRuns(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("dry run exit %d\n%s", code, plan)
 	}
-	wantContains(t, "plan", plan, "3 steps", "packet: ./packet.sh", "judge: ./judge.sh {packet} {round}", "the last judge verdict")
+	wantContains(t, "plan", plan, "3 steps", "packet: ./packet.sh", "judge: ./judge.sh {packet} {verdict_dir}", "the last judge verdict")
 
 	stdout, stderr, code := p.harness("run", "sheet.yaml")
 	if code != 0 {
@@ -160,7 +160,7 @@ allow = [["./packet.sh"], ["./judge.sh", "*"], ["cat", "*"]]
 
 [judge]
 mode = "call"
-command = "./judge.sh {packet} {round}"
+command = "./judge.sh {packet} {verdict_dir}"
 `, 0o644)
 	p.write("sheet.yaml", e2eFourFilesJudgeSheet, 0o644)
 

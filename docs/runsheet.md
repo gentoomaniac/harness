@@ -237,17 +237,20 @@ A judge **round** is one pass through this step:
    `limits.judge_rounds`; a step that would start a round beyond it escalates as
    `judge_rounds_exhausted`.
 3. Mode `stop`: the run ends as `escalated` (exit 3, reason `awaiting_verdict`) and `harness
-   status` says `waiting for a verdict in <folder>; then harness resume <id>`. The verdict is
-   handed in with `harness verdict <id> pass|fail [--fixes F]`, or by writing the files below
-   into the folder. `harness resume <id>` then reads it; a resume without a verdict waits
+   status` says `waiting for a verdict in <folder>; then harness resume <id>`. The folder is
+   the round folder, or `judge.verdict_dir` of the config (for example `{packet}`, where the
+   judge answers next to the packet it was handed). The verdict is handed in with `harness
+   verdict <id> pass|fail [--fixes F]`, or by writing the files below into that folder. `harness resume <id>` then reads it; a resume without a verdict waits
    again, and does not build the packet a second time.
-   Mode `call`: the harness runs `judge.command` with the packet path and the round folder, and
-   reads what it wrote. A command that fails, times out or is not allowed escalates as
+   Mode `call`: the harness runs `judge.command` with the packet path, the round number, the
+   run id and the verdict folder (`{packet}`, `{round}`, `{run}`, `{verdict_dir}`), and reads
+   what it wrote. A command that fails, times out or is not allowed escalates as
    `judge_failed` (or `timeout`, `refused`), and so does one that writes no verdict.
-4. The verdict is `verdict.md` in the round folder. Its first line is `APPROVED` or `CHANGES
+4. The verdict is `verdict.md` in the verdict folder. Its first line is `APPROVED` or `CHANGES
    REQUIRED` (any case), the rest is free text for people. `fixes.json` (format below) comes
    with `CHANGES REQUIRED`; an approval ignores it. The files are read through the same path
-   guard as every file, with size caps, and an unusable one (any other first line, an invalid
+   guard as every file, but a symlink is refused, also one to a file in the workspace, and so
+   is a file with a second hard link; the read has a size cap. An unusable one (any other first line, an invalid
    fix list) is `judge_failed`; in mode `stop` the run keeps waiting, so the file can be
    corrected and the run resumed.
 

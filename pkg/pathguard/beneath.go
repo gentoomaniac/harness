@@ -31,6 +31,20 @@ func (g *Guard) Rel(base, path string) (string, error) {
 	return filepath.Rel(g.root, resolved)
 }
 
+// RelNoSymlinks is Rel for a file that must be reached without any symlink, the file itself
+// included, where Rel would follow the link to its target. A path that does not exist is fine.
+// The kernel enforces the same again when the file is opened with OpenBeneath.
+func (g *Guard) RelNoSymlinks(base, path string) (string, error) {
+	rel, err := g.Rel(base, path)
+	if err != nil {
+		return "", err
+	}
+	if err := g.CheckNoSymlinks(base, path); err != nil {
+		return "", err
+	}
+	return rel, nil
+}
+
 // OpenRoot returns the workspace root as an open directory, the start of every OpenBeneath. The
 // root is opened by path once, on the first call, and the same fd is returned from then on, so
 // a root or an ancestor swapped for a symlink or another folder later is not followed. The

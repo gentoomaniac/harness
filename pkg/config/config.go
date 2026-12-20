@@ -37,11 +37,13 @@ const (
 	minOutputBytes = 512
 )
 
-// PacketPlaceholder is replaced by the packet path in judge.command; RoundPlaceholder by the
-// folder of the judge round, where the judge writes verdict.md and fixes.json.
+// The placeholders of judge.command and judge.verdict_dir: the packet path, the number of the
+// judge round and the run id. judge.command also takes the folder the verdict goes to.
 const (
-	PacketPlaceholder = "{packet}"
-	RoundPlaceholder  = "{round}"
+	PacketPlaceholder     = "{packet}"
+	RoundPlaceholder      = "{round}"
+	RunPlaceholder        = "{run}"
+	VerdictDirPlaceholder = "{verdict_dir}"
 )
 
 // Config is the content of harness.toml, with defaults filled in and paths made absolute.
@@ -113,9 +115,15 @@ func (d Duration) Std() time.Duration { return time.Duration(d) }
 type Judge struct {
 	// Mode is JudgeModeStop (wait for a verdict handed in from outside) or JudgeModeCall.
 	Mode string `toml:"mode"`
-	// Command is run in mode call; {packet} is replaced by the packet path and {round} by the
-	// round folder. Each placeholder fills a part of one argument: the value never splits.
+	// Command is run in mode call; {packet}, {round}, {run} and {verdict_dir} are replaced by
+	// the packet path, the round number, the run id and VerdictDir (resolved). Each placeholder
+	// fills a part of one argument: the value never splits.
 	Command string `toml:"command"`
+	// VerdictDir is the folder the judge writes verdict.md and fixes.json into, and where the
+	// harness reads them back; {packet}, {round} and {run} are replaced. Empty means the
+	// round folder, judge/round-<n> in the run folder. A relative path is relative to the
+	// working directory; the folder must lie in the workspace.
+	VerdictDir string `toml:"verdict_dir"`
 }
 
 // Workspace is where commands run and what the harness may touch.
@@ -304,6 +312,12 @@ func (c *Config) validateSimple() []error {
 	default:
 		bad("judge.mode: %q is not one of %s, %s", c.Judge.Mode, JudgeModeStop, JudgeModeCall)
 	}
+	if err := checkPlaceholders(c.Judge.VerdictDir, PacketPlaceholder, RoundPlaceholder, RunPlaceholder); err != nil {
+		bad("judge.verdict_dir: %v", err)
+	}
+	if err := checkPlaceholders(c.Judge.Command, PacketPlaceholder, RoundPlaceholder, RunPlaceholder, VerdictDirPlaceholder); err != nil {
+		bad("judge.command: %v", err)
+	}
 
 	if name, _ := c.Git.Identity(); name == "" {
 		bad("git.author: %q is not of the form \"Name <email>\"", c.Git.Author)
@@ -315,6 +329,20 @@ func (c *Config) validateSimple() []error {
 		}
 	}
 	return append(errs, c.validateMCP()...)
+}
+
+// placeholderPattern finds {name} in a value that may hold placeholders.
+var placeholderPattern = regexp.MustCompile(`\{[a-z_]*\}`)
+
+// checkPlaceholders fails on a {name} that is not one of known: a typo would otherwise reach
+// the judge command as literal text.
+func checkPlaceholders(value string, known ...string) error {
+	for _, found := range placeholderPattern.FindAllString(value, -1) {
+		if !slices.Contains(known, found) {
+			return fmt.Errorf("%s is not a placeholder; known are %s", found, strings.Join(known, ", "))
+		}
+	}
+	return nil
 }
 
 func (c *Config) validateMCP() []error {

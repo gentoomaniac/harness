@@ -69,7 +69,7 @@ func judgeWorkspace(t *testing.T, mode string) *workspace {
 	}
 	ws.cfg.Commands.Allow = append(ws.cfg.Commands.Allow, []string{"./packet.sh"}, []string{"./judge.sh", "*"})
 	ws.cfg.Limits.JudgeRounds = 3
-	ws.cfg.Judge = config.Judge{Mode: mode, Command: "./judge.sh {packet} {round}"}
+	ws.cfg.Judge = config.Judge{Mode: mode, Command: "./judge.sh {packet} {verdict_dir}"}
 	return ws
 }
 
@@ -85,7 +85,7 @@ func (w *workspace) resume(run *rundir.Run) Outcome {
 
 func (w *workspace) submit(run *rundir.Run, approved bool, fixes string) {
 	w.t.Helper()
-	if _, err := SubmitVerdict(run, w.cfg.Limits, approved, "because", []byte(fixes)); err != nil {
+	if _, err := SubmitVerdict(run, w.cfg, approved, "because", []byte(fixes)); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -262,7 +262,7 @@ func TestSubmitVerdictRefusesWhatCannotBeUsed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := SubmitVerdict(run, ws.cfg.Limits, tt.approved, "", []byte(tt.fixes))
+			_, err := SubmitVerdict(run, ws.cfg, tt.approved, "", []byte(tt.fixes))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want %q", err, tt.want)
 			}
@@ -274,7 +274,7 @@ func TestSubmitVerdictRefusesWhatCannotBeUsed(t *testing.T) {
 
 	other, otherRun := ws.engine("name: n\nsteps:\n  - id: a\n    kind: command\n    command: echo hi\n")
 	mustRun(t, other)
-	if _, err := SubmitVerdict(otherRun, ws.cfg.Limits, true, "", nil); err == nil || !strings.Contains(err.Error(), "does not wait for a verdict") {
+	if _, err := SubmitVerdict(otherRun, ws.cfg, true, "", nil); err == nil || !strings.Contains(err.Error(), "does not wait for a verdict") {
 		t.Errorf("error = %v", err)
 	}
 }
@@ -419,7 +419,7 @@ func TestJudgeCallFailingCommandEscalates(t *testing.T) {
 
 func TestJudgeCallCommandMustBeAllowed(t *testing.T) {
 	ws := judgeWorkspace(t, config.JudgeModeCall)
-	ws.cfg.Judge.Command = "./other.sh {packet} {round}"
+	ws.cfg.Judge.Command = "./other.sh {packet} {verdict_dir}"
 	engine, _ := ws.engine(judgeSheet)
 	if outcome := mustRun(t, engine); outcome.Reason != "refused" || outcome.Status != rundir.StatusEscalated {
 		t.Fatalf("outcome = %+v", outcome)
@@ -451,7 +451,7 @@ func TestJudgeStepsAppearInThePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(plan[0].Actions, "\n") + "\n" + strings.Join(plan[1].Actions, "\n")
-	for _, want := range []string{"packet: ./packet.sh", "judge: ./judge.sh {packet} {round}", "the last judge verdict", "commit the changed files"} {
+	for _, want := range []string{"packet: ./packet.sh", "judge: ./judge.sh {packet} {verdict_dir}", "the last judge verdict", "commit the changed files"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("plan lacks %q:\n%s", want, joined)
 		}

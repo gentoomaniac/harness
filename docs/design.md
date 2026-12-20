@@ -470,10 +470,24 @@ or wrongly typed required field is invalid.
   one write before anything else happens. Mode `stop` then ends the step with
   `awaiting_verdict`, and the engine's usual escalation writes the incident (it holds the
   line `waiting for a verdict in <dir>; then harness resume <id>`), exit 3. Mode `call` splits
-  `judge.command` into arguments first, then replaces `{packet}` and `{round}` inside each
-  argument (one `strings.Replacer` pass, so a value is never searched again), checks the
-  result against the allowlist and runs it under the step's `timeout`; an exit code other
-  than 0 is `judge_failed`.
+  `judge.command` into arguments first, then replaces `{packet}`, `{round}` (the number),
+  `{run}` and `{verdict_dir}` inside each argument (one `strings.Replacer` pass, so a value is
+  never searched again), checks the result against the allowlist and runs it under the step's
+  `timeout`; an exit code other than 0 is `judge_failed`. The command line in events and
+  incidents shows each argument in quotes, so a path with a space is visibly one argument.
+- **Where the verdict lives (R8: "back from the packet").** `request.md` is always in the round
+  folder (`judge/round-<n>/`, the run's own). `verdict.md` and `fixes.json` are read from the
+  *verdict folder*: `judge.verdict_dir` with `{packet}`, `{round}` and `{run}` replaced, resolved
+  by the guard (inside the workspace, not denied) and made if missing; without the key it is
+  the round folder. The state's `judge_wait` holds both folders (`dir`, `verdict_dir`).
+  `harness verdict` (`SubmitVerdict`) writes into the verdict folder too. Both files are read
+  with `tools.ReadFile`: no symlink on the way (the file itself included: a link to another
+  workspace file is refused, not followed), a regular file with exactly one hard link, a
+  limit-plus-one read. Both are on the protected list (§7), so a fix list cannot rewrite the
+  judgement that asked for it.
+- **A round folder is reused after a crash.** The folder is made before the round is saved; a
+  crash in between leaves it, and the resume numbers the same round again and replaces
+  `request.md` in it.
 - **The verdict** is `verdict.md` in the round folder: first non-blank line `APPROVED` or
   `CHANGES REQUIRED` (case does not matter; R8's words), then free text. It is read, and
   `fixes.json` beside it, through `tools.ReadFile` (the guard; 64 KiB and `limits.fix_bytes`),
@@ -722,7 +736,7 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   Unknown keys are errors. `workspace.root` must exist and is stored absolute and
   symlink-free; `cwd` is relative to it (an absolute one inside it is accepted) and must stay
   inside it after symlinks; `deny` entries are made absolute against the root. `judge.command`
-  must contain `{packet}` (and may use `{round}`, §5). An MCP server has exactly one of `command` and `url`. `[git] author`
+  must contain `{packet}` (and may use `{round}`, `{run}`, `{verdict_dir}`, §5); `judge.verdict_dir` may use `{packet}`, `{round}`, `{run}` (an unknown `{name}` in either is an error). An MCP server has exactly one of `command` and `url`. `[git] author`
   (`"Name <email>"`, default `harness <harness@localhost>`) is author and committer of the
   `commit` step: the harness's git runs without the user's git config, so it needs its own.
 - **Parsing** (`execx.Split`): words split on blanks; single quotes are literal; double quotes

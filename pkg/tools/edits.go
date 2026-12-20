@@ -82,10 +82,11 @@ func ApplyEdits(ctx context.Context, guard *pathguard.Guard, workDir string, edi
 }
 
 // ReadFile returns file (relative to workDir), which must be a regular file with a single name
-// and at most maxBytes long, read through the guard like an edit is. It is for files that come
-// from outside (a verdict, a fix list): a second hard link could tie one to a file elsewhere.
+// and at most maxBytes long, read through the guard like an edit is, but without following a
+// symlink anywhere on the way, the file itself included. It is for files that come from outside
+// (a verdict, a fix list): a link or a second hard link could tie one to a file elsewhere.
 func ReadFile(guard *pathguard.Guard, workDir, file string, maxBytes int64) ([]byte, error) {
-	rel, err := guard.Rel(workDir, file)
+	rel, err := guard.RelNoSymlinks(workDir, file)
 	if err != nil {
 		return nil, err
 	}

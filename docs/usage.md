@@ -226,7 +226,8 @@ recorded, and refuses, with exit 1 and a clear message, when
 
 Hands in the verdict for the judge round a run waits for (judge mode `stop`, see
 [runsheet.md](runsheet.md), kind `judge`). `pass` writes `APPROVED`, `fail` writes `CHANGES
-REQUIRED`, into `verdict.md` of the round folder; `--reason` adds text below it. `--fixes`
+REQUIRED`, into `verdict.md` of the verdict folder (the round folder, unless `judge.verdict_dir` says
+otherwise, see [config.md](config.md)); `--reason` adds text below it. `--fixes`
 (`-` reads standard input) is the `fixes.json` that goes with a `fail`. The fix list is checked
 first, with the same rules as when the run reads it: a list that is not valid, too long or too
 big is refused with exit 1 and nothing is written. A `pass` takes no fix list. Writing the two
@@ -241,7 +242,7 @@ $ harness run sheet.yaml
 ...
 result: escalated, exit code 3, took 41ms, reason awaiting_verdict, incident /work/harness/runs/20261220-101500/incidents/01-judge-1.md
 waiting for a verdict in /work/harness/runs/20261220-101500/judge/round-1
-read request.md there, then hand in the verdict with: harness verdict 20261220-101500 pass|fail [--fixes fixes.json]
+read /work/harness/runs/20261220-101500/judge/round-1/request.md, then hand in the verdict with: harness verdict 20261220-101500 pass|fail [--fixes fixes.json]
 and continue with: harness resume 20261220-101500
 $ harness verdict 20261220-101500 fail --fixes fixes.json --reason "title"
 $ harness resume 20261220-101500
@@ -267,5 +268,5 @@ sheet file, start time, duration.
 | `harness.log` | the output of a `--detach`ed run |
 | `lock` | held by the process that drives the run |
 | `model/<step>-<n>.json` | one model call: the tool definitions, the whole conversation (system prompt, every message and tool call), tokens and timings per answer, the model's name, digest and chat template if the server tells, nudges and the outcome. Kept as future training data |
-| `judge/round-<n>/` | one judge round: `request.md` (what the judge decides), `verdict.md`, `fixes.json` |
+| `judge/round-<n>/` | one judge round: `request.md` (what the judge decides), and, unless `judge.verdict_dir` moves them, `verdict.md` and `fixes.json` |
 | `report.md` | the report (a later task) |

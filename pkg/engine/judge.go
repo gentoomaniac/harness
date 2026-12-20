@@ -19,8 +19,9 @@ import (
 	"github.com/gentoomaniac/harness/pkg/tools"
 )
 
-// The files of a judge round (judge/round-<n>/) and the words of a verdict, the first line of
-// verdict.md.
+// The files of a judge round and the words of a verdict, the first line of verdict.md. The
+// request is in the round folder (judge/round-<n>/); the verdict and the fix list are read from
+// the verdict folder, which is the same unless judge.verdict_dir says otherwise.
 const (
 	requestFile = "request.md"
 	verdictFile = "verdict.md"
@@ -52,7 +53,10 @@ type judgement struct {
 func (e *Engine) runJudgeStep(ctx context.Context, step runsheet.Step, attempt int) (stepResult, error) {
 	description := "judge " + step.ID
 	if wait := e.state.JudgeWait; wait != nil && wait.StepID == step.ID {
-		return e.collectVerdict(step, description, wait.Dir, wait.Round, false)
+		if err := e.protectVerdictFiles(wait.VerdictDir); err != nil {
+			return stepResult{}, err
+		}
+		return e.collectVerdict(step, description, wait.VerdictDir, wait.Round, false)
 	}
 	if e.state.JudgeRound >= e.opts.Config.Limits.JudgeRounds {
 		return failed(description, ReasonJudgeRoundsExhausted,
@@ -81,7 +85,17 @@ func (e *Engine) runJudgeStep(ctx context.Context, step runsheet.Step, attempt i
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return stepResult{}, err
 	}
-	request, err := e.judgeRequest(step, round, packetPath)
+	verdictDir, err := e.verdictDir(round, packetPath, dir)
+	if err != nil {
+		return failed(description, ReasonRefused, "judge.verdict_dir: "+err.Error()), nil
+	}
+	if err := os.MkdirAll(verdictDir, 0o700); err != nil {
+		return failed(description, ReasonRefused, "judge.verdict_dir: "+err.Error()), nil
+	}
+	if err := e.protectVerdictFiles(verdictDir); err != nil {
+		return stepResult{}, err
+	}
+	request, err := e.judgeRequest(step, round, packetPath, verdictDir)
 	if err != nil {
 		return failed(description, ReasonRefused, err.Error()), nil
 	}
@@ -93,7 +107,7 @@ func (e *Engine) runJudgeStep(ctx context.Context, step runsheet.Step, attempt i
 	called := e.opts.Config.Judge.Mode == config.JudgeModeCall
 	e.state.JudgeRound = round
 	if !called {
-		e.state.JudgeWait = &rundir.JudgeWait{StepID: step.ID, Round: round, Dir: dir}
+		e.state.JudgeWait = &rundir.JudgeWait{StepID: step.ID, Round: round, Dir: dir, VerdictDir: verdictDir}
 	}
 	if err := e.save(); err != nil {
 		return stepResult{}, err
@@ -102,13 +116,31 @@ func (e *Engine) runJudgeStep(ctx context.Context, step runsheet.Step, attempt i
 		return stepResult{}, err
 	}
 	if !called {
-		return awaitingVerdict(description, dir, e.run.ID), nil
+		return awaitingVerdict(description, verdictDir, e.run.ID), nil
 	}
-	result, err = e.callJudge(ctx, step, attempt, packetPath, dir)
+	result, err = e.callJudge(ctx, step, attempt, packetPath, verdictDir, round)
 	if err != nil || !result.ok() {
 		return result, err
 	}
-	return e.collectVerdict(step, description, dir, round, true)
+	return e.collectVerdict(step, description, verdictDir, round, true)
+}
+
+// verdictDir is the folder the verdict of a round is read from: judge.verdict_dir with its
+// placeholders filled in and resolved by the guard (inside the workspace, not denied), or the
+// round folder.
+func (e *Engine) verdictDir(round int, packetPath, roundDir string) (string, error) {
+	template := e.opts.Config.Judge.VerdictDir
+	if template == "" {
+		return roundDir, nil
+	}
+	fill := strings.NewReplacer(config.PacketPlaceholder, packetPath, config.RoundPlaceholder, strconv.Itoa(round), config.RunPlaceholder, e.run.ID)
+	return e.guard.ResolveFrom(e.workDir, fill.Replace(template))
+}
+
+// protectVerdictFiles keeps fix lists and the model from editing the verdict and fix list of a
+// round: a fix must not rewrite the judgement that asked for it.
+func (e *Engine) protectVerdictFiles(verdictDir string) error {
+	return e.protect(filepath.Join(verdictDir, verdictFile), filepath.Join(verdictDir, fixesFile))
 }
 
 // awaitingVerdict is the result of a round that waits for its verdict.
@@ -137,7 +169,7 @@ func (e *Engine) buildPacket(ctx context.Context, step runsheet.Step, attempt in
 
 // judgeRequest is request.md: what the judge (a person, a tool or a model) needs to decide,
 // and how to hand the decision back.
-func (e *Engine) judgeRequest(step runsheet.Step, round int, packetPath string) (string, error) {
+func (e *Engine) judgeRequest(step runsheet.Step, round int, packetPath, verdictDir string) (string, error) {
 	limits := e.opts.Config.Limits
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Judge request: round %d of run %s\n\n", round, e.run.ID)
@@ -160,15 +192,15 @@ func (e *Engine) judgeRequest(step runsheet.Step, round int, packetPath string) 
 	fmt.Fprintf(&b, `
 ## What to decide
 
-Is the packet good? Put the decision into this folder:
+Is the packet good? Put the decision into %s:
 
 - %s: its first line is %s or %s, then your reasons.
-- %s (only with %s): the exact edits that fix it, see docs/runsheet.md.
+- %s (only with %s): the fix list, steps of kind edit and edit_from_words, see docs/runsheet.md.
 
 Or hand it in with: harness verdict %s pass|fail [--fixes fixes.json]
 
 Then continue the run with: harness resume %s
-`, verdictFile, VerdictApproved, VerdictChangesRequired, fixesFile, VerdictChangesRequired, e.run.ID, e.run.ID)
+`, verdictDir, verdictFile, VerdictApproved, VerdictChangesRequired, fixesFile, VerdictChangesRequired, e.run.ID, e.run.ID)
 	return b.String(), nil
 }
 
@@ -182,16 +214,18 @@ func (e *Engine) writeRoundFile(dir, name, content string) error {
 }
 
 // callJudge runs judge.command for the round: the command line is split into arguments first,
-// then {packet} and {round} are replaced inside the arguments, so no value can add arguments.
+// then the placeholders are replaced inside the arguments, so no value can add arguments.
 // The command must be allowed like any other, and has to exit 0; what it decided is read
-// from the round folder by collectVerdict.
-func (e *Engine) callJudge(ctx context.Context, step runsheet.Step, attempt int, packetPath, dir string) (stepResult, error) {
+// from the verdict folder by collectVerdict.
+func (e *Engine) callJudge(ctx context.Context, step runsheet.Step, attempt int, packetPath, verdictDir string, round int) (stepResult, error) {
 	command := e.opts.Config.Judge.Command
 	argv, err := execx.Split(command)
 	if err != nil {
 		return failed(command, ReasonRefused, err.Error()), nil
 	}
-	fill := strings.NewReplacer(config.PacketPlaceholder, packetPath, config.RoundPlaceholder, dir)
+	fill := strings.NewReplacer(
+		config.PacketPlaceholder, packetPath, config.RoundPlaceholder, strconv.Itoa(round),
+		config.RunPlaceholder, e.run.ID, config.VerdictDirPlaceholder, verdictDir)
 	for i, arg := range argv {
 		argv[i] = fill.Replace(arg)
 	}
@@ -259,9 +293,9 @@ func (e *Engine) collectVerdict(step runsheet.Step, description, dir string, rou
 }
 
 // readVerdict reads verdict.md and, for a request for changes, validates fixes.json in the
-// round folder. Both are untrusted: read through the guard, capped, checked.
+// verdict folder. Both are untrusted: read through the guard, capped, checked.
 func (e *Engine) readVerdict(dir string) (judgement, error) {
-	text, err := e.readRoundFile(dir, verdictFile, maxVerdictBytes)
+	text, err := e.readVerdictFile(dir, verdictFile, maxVerdictBytes)
 	if err != nil {
 		return judgement{}, err
 	}
@@ -275,7 +309,7 @@ func (e *Engine) readVerdict(dir string) (judgement, error) {
 	}
 
 	limits := e.opts.Config.Limits
-	fixes, err := e.readRoundFile(dir, fixesFile, int64(limits.FixBytes))
+	fixes, err := e.readVerdictFile(dir, fixesFile, int64(limits.FixBytes))
 	if errors.Is(err, fs.ErrNotExist) {
 		return judgement{}, nil
 	}
@@ -288,14 +322,11 @@ func (e *Engine) readVerdict(dir string) (judgement, error) {
 	return judgement{fixes: filepath.Join(dir, fixesFile)}, nil
 }
 
-// readRoundFile reads a file of a round folder through the guard. A file that is not there
-// gives an error that is fs.ErrNotExist.
-func (e *Engine) readRoundFile(dir, name string, maxBytes int64) (string, error) {
-	path := filepath.Join(dir, name)
-	if _, err := os.Lstat(path); err != nil {
-		return "", err
-	}
-	data, err := tools.ReadFile(e.guard, e.workDir, path, maxBytes)
+// readVerdictFile reads a file of the verdict folder through the guard: no symlink on the way,
+// a regular file with one name, at most maxBytes. A file that is not there gives an error that
+// is fs.ErrNotExist.
+func (e *Engine) readVerdictFile(dir, name string, maxBytes int64) (string, error) {
+	data, err := tools.ReadFile(e.guard, e.workDir, filepath.Join(dir, name), maxBytes)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", name, err)
 	}

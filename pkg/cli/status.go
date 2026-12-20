@@ -125,7 +125,7 @@ func BuildStatus(run *rundir.Run, now time.Time) (StatusView, error) {
 		}
 	}
 	if wait := state.JudgeWait; wait != nil {
-		view.JudgeWait = &JudgeWaitView{Round: wait.Round, Folder: wait.Dir}
+		view.JudgeWait = &JudgeWaitView{Round: wait.Round, Folder: wait.VerdictDir}
 	}
 	view.LastIncident = lastIncident(run, events)
 	return view, nil

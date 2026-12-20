@@ -95,7 +95,8 @@ What happens when a run escalates.
 | Key | Default | Meaning |
 |---|---|---|
 | `judge.mode` | `stop` | `stop`: the run waits for a verdict handed in from outside; `call`: the harness runs `judge.command` |
-| `judge.command` | none | required for mode `call`; split into arguments like every command (no shell), then `{packet}` (the step's `packet_path`, required) and `{round}` (the folder of this judge round) are replaced inside the arguments, so a path with spaces stays one argument. The command must match the `commands.allow` list like any other. It writes `verdict.md` and optionally `fixes.json` into `{round}` |
+| `judge.command` | none | required for mode `call`; split into arguments like every command (no shell), then `{packet}` (the step's `packet_path`, required), `{round}` (the number of the judge round), `{run}` (the run id) and `{verdict_dir}` (the folder below) are replaced inside the arguments, so a path with spaces stays one argument. The command must match the `commands.allow` list like any other. It writes `verdict.md` and optionally `fixes.json` into `{verdict_dir}` |
+| `judge.verdict_dir` | the round folder, `judge/round-<n>` of the run | the folder the judge writes `verdict.md` and `fixes.json` into and the harness reads them back from; `harness verdict` writes there too. `{packet}`, `{round}` and `{run}` are replaced (a relative path is relative to the working directory); a project whose judge answers inside the packet can say `{packet}`. It must lie in the workspace and is made if it does not exist. Both files are read without following links and must be regular files with one name; they are protected from edits by fix lists and the model |
 
 ## `[[mcp.servers]]`
 

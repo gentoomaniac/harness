@@ -76,7 +76,8 @@ fix_bytes = 4096
 
 [judge]
 mode = "call"
-command = "judge --packet {packet}"
+command = "judge --packet {packet} --out {verdict_dir}"
+verdict_dir = "{packet}/verdicts/{run}-{round}"
 
 [workspace]
 root = "WORKSPACE"
@@ -114,7 +115,7 @@ url = "http://127.0.0.1:9000/mcp"
 	}) {
 		t.Errorf("limits = %+v", cfg.Limits)
 	}
-	if cfg.Judge != (Judge{Mode: JudgeModeCall, Command: "judge --packet {packet}"}) {
+	if cfg.Judge != (Judge{Mode: JudgeModeCall, Command: "judge --packet {packet} --out {verdict_dir}", VerdictDir: "{packet}/verdicts/{run}-{round}"}) {
 		t.Errorf("judge = %+v", cfg.Judge)
 	}
 	if cfg.Workspace.CWD != "sub" || cfg.Workspace.WorkDir() != filepath.Join(workspace, "sub") {
@@ -200,6 +201,8 @@ func TestLoadErrors(t *testing.T) {
 		{"unknown judge mode", workspace + "[judge]\nmode = \"ask\"\n", []string{`judge.mode: "ask"`}},
 		{"call without command", workspace + "[judge]\nmode = \"call\"\n", []string{"judge.command: required"}},
 		{"call without placeholder", workspace + "[judge]\nmode = \"call\"\ncommand = \"judge\"\n", []string{"{packet}"}},
+		{"unknown placeholder in the verdict dir", workspace + "[judge]\nverdict_dir = \"{packet}/{verdict_dir}\"\n", []string{"judge.verdict_dir: {verdict_dir} is not a placeholder"}},
+		{"unknown placeholder in the command", workspace + "[judge]\nmode = \"call\"\ncommand = \"judge {packet} {folder}\"\n", []string{"judge.command: {folder} is not a placeholder"}},
 		{"empty allow entry", workspace + "[commands]\nallow = [[]]\n", []string{"commands.allow[0]"}},
 		{"no workspace root", "", []string{"workspace.root: required"}},
 		{"missing workspace root", "[workspace]\nroot = \"WORKSPACE/nope\"\n", []string{"workspace.root", "no such file"}},

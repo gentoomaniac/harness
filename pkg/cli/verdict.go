@@ -24,7 +24,7 @@ type VerdictArgs struct {
 }
 
 // Verdict is `harness verdict`: it hands in the verdict for the judge round a run waits for,
-// the same as writing verdict.md and fixes.json into the round folder by hand, but checked
+// the same as writing verdict.md and fixes.json into the verdict folder (judge.verdict_dir) by hand, but checked
 // first. It does not resume the run.
 func (e Env) Verdict(args VerdictArgs) error {
 	cfg, err := e.loadConfig(args.Config, "")
@@ -41,7 +41,7 @@ func (e Env) Verdict(args VerdictArgs) error {
 			return err
 		}
 	}
-	dir, err := engine.SubmitVerdict(run, cfg.Limits, args.Approved, args.Reason, fixes)
+	dir, err := engine.SubmitVerdict(run, cfg, args.Approved, args.Reason, fixes)
 	if err != nil {
 		return err
 	}

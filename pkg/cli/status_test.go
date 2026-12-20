@@ -135,7 +135,7 @@ func TestStatusOfARunThatWaitsForAVerdictSaysWhereAndWhatNext(t *testing.T) {
 	}
 	dir := run.Path("judge", "round-2")
 	state.Status, state.Job, state.JudgeRound = rundir.StatusEscalated, nil, 2
-	state.JudgeWait = &rundir.JudgeWait{StepID: "full-run", Round: 2, Dir: dir}
+	state.JudgeWait = &rundir.JudgeWait{StepID: "full-run", Round: 2, Dir: dir, VerdictDir: dir}
 	if err := run.SaveState(state); err != nil {
 		t.Fatal(err)
 	}
