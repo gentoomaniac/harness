@@ -282,7 +282,7 @@ func (e *Engine) containerPaths() (containerPaths, error) {
 			objectStores = append(objectStores, store)
 		}
 	}
-	if err := sandbox.CheckLinksBelow(slices.Concat(folders, hiddenDirs), objectStores, sandbox.MaxLinkWalk); err != nil {
+	if err := sandbox.CheckLinksBelow(tree.Real, slices.Concat(folders, hiddenDirs), objectStores, sandbox.MaxLinkWalk); err != nil {
 		return containerPaths{}, err
 	}
 	workDir, _, err := tree.Resolve(e.workDir)

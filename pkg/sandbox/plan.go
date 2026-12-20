@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -233,10 +234,19 @@ const MaxLinkWalk = 200_000
 // CheckLinksBelow is CheckLinks for every regular file below the folders, which are protected or
 // hidden: a hard link to one of their files, made earlier in the writable part of the workspace,
 // would be a writable alias of it. The walk does not follow symlinks and stops with an error
-// past limit entries: a tree too big to check is not one to trust. A file without write bits
-// below one of the objectStores is let through: git stores objects read-only, and a repository
-// cloned from a local path shares them by hard link.
-func CheckLinksBelow(folders, objectStores []string, limit int) error {
+// past limit entries: a tree too big to check is not one to trust.
+//
+// A file without write bits below one of the objectStores is let through while every name of its
+// inode lies below the objectStores: git stores objects read-only and shares them between the
+// repositories of a local clone. An object with a name anywhere else is refused (the container's
+// user owns the file, so it could chmod that name and overwrite the shared inode); workspace is
+// searched for that name only to say where it is.
+func CheckLinksBelow(workspace string, folders, objectStores []string, limit int) error {
+	type object struct {
+		links uint64
+		names map[string]bool
+	}
+	objects := map[[2]uint64]*object{}
 	seen := 0
 	for _, folder := range folders {
 		err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
@@ -249,16 +259,57 @@ func CheckLinksBelow(folders, objectStores []string, limit int) error {
 			if !entry.Type().IsRegular() {
 				return nil
 			}
-			if info, err := entry.Info(); err == nil && info.Mode().Perm()&0o222 == 0 && underAny(objectStores, path) {
-				return nil
+			info, err := entry.Info()
+			if err != nil || info.Mode().Perm()&0o222 != 0 || !underAny(objectStores, path) {
+				return CheckLinks([]string{path})
 			}
-			return CheckLinks([]string{path})
+			if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Nlink > 1 {
+				id := [2]uint64{uint64(stat.Dev), stat.Ino}
+				if objects[id] == nil {
+					objects[id] = &object{links: uint64(stat.Nlink), names: map[string]bool{}}
+				}
+				objects[id].names[path] = true
+			}
+			return nil
 		})
 		if err != nil {
 			return err
 		}
 	}
+	for id, found := range objects {
+		if uint64(len(found.names)) == found.links {
+			continue
+		}
+		path := slices.Min(slices.Collect(maps.Keys(found.names)))
+		return fmt.Errorf("the object file %s has %d hard links but %d names below the repositories' objects folders; %s. A local clone shares objects by hard link: clone with `git clone --no-hardlinks` while the sandbox is on, or remove the extra link",
+			path, found.links, len(found.names), otherNameOf(workspace, id, objectStores, limit))
+	}
 	return nil
+}
+
+// otherNameOf says where the inode id has a name besides those below objectStores: a path of the
+// workspace if the search finds one, else "outside the workspace".
+func otherNameOf(workspace string, id [2]uint64, objectStores []string, limit int) string {
+	other := ""
+	seen := 0
+	_ = filepath.WalkDir(workspace, func(path string, entry fs.DirEntry, err error) error {
+		if seen++; err != nil || seen > limit || other != "" {
+			return fs.SkipAll
+		}
+		if !entry.Type().IsRegular() || underAny(objectStores, path) {
+			return nil
+		}
+		if info, err := entry.Info(); err == nil {
+			if stat, ok := info.Sys().(*syscall.Stat_t); ok && [2]uint64{uint64(stat.Dev), stat.Ino} == id {
+				other = path
+			}
+		}
+		return nil
+	})
+	if other == "" {
+		return "another name is outside the workspace"
+	}
+	return "another name is " + other
 }
 
 func underAny(folders []string, path string) bool {

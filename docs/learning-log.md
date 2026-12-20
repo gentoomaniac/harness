@@ -917,10 +917,13 @@ machine, 2026-12-20):
 - **Git objects are hard links on purpose.** The hard-link refusal below protected folders
   broke a repository that had been cloned from a local path: git hard-links the read-only object
   files between the two. Only regular files without write bits below the pinned repository's
-  `objects/` (and its common dir's) are exempt now. What remains possible: the owner can
-  `chmod` a link elsewhere and swap an object's content in both names; git notices only on
-  `git fsck`. Accepted as the price of cloning from a local path; objects hold data, not
-  programs the host runs.
+  `objects/` (and its common dir's) are exempt now. Round 3 closed the hole this left: the
+  container's user owns such a file, so a second name in the workspace (or any name it can
+  reach) could be `chmod`-ed and the shared inode overwritten. The check compares each exempt
+  object's link count with the names found below the `objects/` folders; any other name is
+  refused, which includes the original of a local clone (its objects are linked from outside the
+  workspace). Simple over clever: such a clone needs `git clone --no-hardlinks` with the
+  sandbox on.
 - **A lexical overlap check is not one.** The `[sandbox] mounts` entries were compared with the
   workspace root as strings, so a symlink outside the workspace that points into a hidden
   folder passed, and podman follows a symlink used as a bind source. Mounts take the same
