@@ -1948,7 +1948,8 @@ to `off`.
   not by whether the timer or `podman wait` was seen first; the size of the raw log is checked
   once more after the command ended (it can end between two polls), over `log_max` is
   `resource_limit`; a container is never removed without its outcome saved, and when the
-  inspect after the end fails, the container and its record stay and the run stops as
+  inspect after the end fails, the container is asked to stop (by its recorded id) all the
+  same, since it may still run, and it and its record stay; the run stops as
   `sandbox_unconfirmed` (a resume stops and removes it by id and runs the step again); a
   `podman create` that fails keeps the `launching` record until a lookup by the exact name
   finds nothing or removes an unstarted container with this run's owner label (cancellation

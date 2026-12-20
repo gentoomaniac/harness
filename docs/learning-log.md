@@ -951,3 +951,9 @@ machine, 2026-12-20):
   and ran `CheckResume` first, so a refused resume (or a refused detached one) left the
   container running. The reconcile is its own engine call now (`ReconcileContainers`, under the
   run and workspace locks) that the command line makes before it reads anything else.
+
+- **A container nobody can look at was left running.** When `podman start` timed out and both
+  inspects after it failed, the harness kept the container's record but never asked it to stop,
+  so a hung runtime could leave the command running until a resume. Not knowing the status is
+  now a reason to stop, not to wait: the container is stopped by its recorded id before the
+  outcome is given up (GPT Sol, third check).

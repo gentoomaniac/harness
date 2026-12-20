@@ -348,6 +348,15 @@ func (l Lifecycle) finish(ctx context.Context, result Result, waitErr error, tim
 
 	container, err := l.Client.Inspect(cleanup, a.ID)
 	if err != nil {
+		// Nothing is known about the container, so it may still run: ask it to stop anyway (by
+		// its recorded id, which is always ours) before giving up on the outcome. The record
+		// stays either way; a resume confirms the end and removes it.
+		// A fresh context: the failed inspect may have used up the first one.
+		stopCtx, stopCancel := cleanupContext()
+		defer stopCancel()
+		if stopErr := l.Client.Stop(stopCtx, a.ID, stopGraceSeconds); stopErr != nil && !errors.Is(stopErr, ErrNotFound) {
+			err = errors.Join(err, fmt.Errorf("stop: %w", stopErr))
+		}
 		return result, errors.Join(waitErr, fmt.Errorf("%w: %w: inspect the ended container %.12s, which is kept and may still run (`harness resume` or `harness sandbox clean` removes it): %v", ErrUnavailable, ErrUnconfirmed, a.ID, err))
 	}
 	// A failed wait or stop says nothing about the container: it may still run. Only a status

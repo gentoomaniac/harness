@@ -446,3 +446,34 @@ func TestRunTimeoutCountsFromBeforeTheStartWhenInspectFails(t *testing.T) {
 		t.Errorf("the container was stopped after %s: the timeout was granted anew", elapsed)
 	}
 }
+
+// When the ended container can't be looked at, it may still run: it is asked to stop (by its
+// recorded id) before the outcome is given up, and it is not removed.
+func TestRunStopsAContainerItCannotInspectAfterTheEnd(t *testing.T) {
+	h := newHarness(t)
+	h.spec.Timeout = 200 * time.Millisecond
+	failing := false
+	h.pod.answer = func(args []string) (Output, error) {
+		switch {
+		case args[0] == "start":
+			failing = true
+			time.Sleep(300 * time.Millisecond)
+			return Output{ExitCode: 125, Stderr: []byte("Error: timed out")}, nil
+		case failing && args[0] == "container" && args[1] == "inspect":
+			return Output{ExitCode: 125, Stderr: []byte("Error: podman is busy")}, nil
+		}
+		return h.pod.handle(args)
+	}
+	_, err := h.life.Run(context.Background(), h.spec)
+	if !errors.Is(err, ErrUnconfirmed) {
+		t.Fatalf("Run = %v, want ErrUnconfirmed", err)
+	}
+	stopped, removed := false, false
+	for _, call := range h.pod.calls {
+		stopped = stopped || (call[0] == "stop" && call[len(call)-1] == testID)
+		removed = removed || call[0] == "rm"
+	}
+	if !stopped || removed {
+		t.Errorf("podman calls = %v, want a stop of %s and no rm", h.pod.calls, testID)
+	}
+}
