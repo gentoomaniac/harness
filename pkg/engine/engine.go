@@ -57,6 +57,9 @@ type Options struct {
 	ConfigPath string
 	// Vars override the sheet's own vars (--var).
 	Vars map[string]string
+	// LiteralVars names the Vars that came from an untrusted caller: they are quoted where a
+	// step uses them as a regex, like captured values (runsheet.Expand).
+	LiteralVars []string
 	// Run is the run folder, made by rundir.Create (Run) or opened with rundir.Open (Resume).
 	Run *rundir.Run
 	// Version is the harness build, recorded in state.json.
@@ -274,7 +277,7 @@ func (e *Engine) Run(ctx context.Context) (Outcome, error) {
 		return Outcome{}, err
 	}
 	e.state = &rundir.State{
-		RunID: e.run.ID, SheetPath: e.opts.SheetPath, SheetHash: hash, Vars: maps.Clone(e.vars), ConfigHash: e.configHash,
+		RunID: e.run.ID, SheetPath: e.opts.SheetPath, SheetHash: hash, Vars: maps.Clone(e.vars), LiteralVars: e.opts.LiteralVars, ConfigHash: e.configHash,
 		Status: rundir.StatusRunning, Step: 0, StepID: e.stepIDAt(0),
 		Counters: map[string]rundir.StepCounters{}, Captured: map[string]string{},
 		StartedAt: e.clock.Now(), Version: e.opts.Version, Parent: e.opts.Parent,
@@ -336,6 +339,7 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 		return Outcome{}, fmt.Errorf("run %s: step %d is not %q in this sheet", e.run.ID, state.Step, state.StepID)
 	}
 	e.vars = state.Vars
+	e.opts.LiteralVars = state.LiteralVars
 	e.state = state
 	if err := e.repairJournal(); err != nil {
 		return Outcome{}, err

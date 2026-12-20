@@ -344,3 +344,51 @@ steps:
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestCallerVarsAreQuotedInRegexesAlsoAfterAResume(t *testing.T) {
+	ws := newWorkspace(t)
+	sheet := `
+name: caller
+vars: {who: sheet}
+steps:
+  - id: read
+    kind: command
+    command: cat later.txt
+    expect: {last_line: '^${who}$'}
+`
+	ws.write("later.txt", "axb\n")
+	caller := func(o *Options) {
+		o.Vars, o.LiteralVars = map[string]string{"who": "a.b"}, []string{"who"}
+	}
+	engine, run := ws.engine(sheet, caller)
+	if outcome := mustRun(t, engine); outcome.Status != rundir.StatusStopped {
+		t.Fatalf("a caller's a.b matched axb as a regex: %+v", outcome)
+	}
+	if got := loadState(t, run).LiteralVars; len(got) != 1 || got[0] != "who" {
+		t.Fatalf("stored literal vars = %v", got)
+	}
+	if outcome, err := ws.engineOn(run, sheet).Resume(context.Background()); err != nil || outcome.Status != rundir.StatusStopped {
+		t.Fatalf("resume lost the quoting: %+v, %v", outcome, err)
+	}
+	ws.write("later.txt", "a.b\n")
+	if outcome, err := ws.engineOn(run, sheet).Resume(context.Background()); err != nil || outcome.Status != rundir.StatusDone {
+		t.Errorf("resume with the literal value = %+v, %v", outcome, err)
+	}
+}
+
+func TestOwnerVarsStayRegexes(t *testing.T) {
+	ws := newWorkspace(t)
+	ws.write("later.txt", "axb\n")
+	engine, _ := ws.engine(`
+name: owner
+vars: {who: sheet}
+steps:
+  - id: read
+    kind: command
+    command: cat later.txt
+    expect: {last_line: '^${who}$'}
+`, func(o *Options) { o.Vars = map[string]string{"who": "a.b"} })
+	if outcome := mustRun(t, engine); outcome.Status != rundir.StatusDone {
+		t.Errorf("an owner's --var is no regex: %+v", outcome)
+	}
+}

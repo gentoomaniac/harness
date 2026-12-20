@@ -63,11 +63,26 @@ func failed(command, reason, detail string) stepResult {
 	return stepResult{Reason: reason, Command: command, Failures: []string{detail}, Output: []byte(detail + "\n")}
 }
 
+// quotedValues are the values a regex gets quoted: what the steps captured, over the
+// variables a caller of harness mcp gave (a captured value of the same name wins, as it does
+// for any variable).
+func (e *Engine) quotedValues(captured map[string]string) map[string]string {
+	if len(e.opts.LiteralVars) == 0 {
+		return captured
+	}
+	values := make(map[string]string, len(e.opts.LiteralVars)+len(captured))
+	for _, name := range e.opts.LiteralVars {
+		values[name] = e.vars[name]
+	}
+	maps.Copy(values, captured)
+	return values
+}
+
 // runStep runs a step until it succeeds (nil outcome) or ends the run. It applies retries,
 // triage and on_fail (design.md §5). On success the caller records the result and moves the
 // cursor in one write.
 func (e *Engine) runStep(ctx context.Context, step runsheet.Step) (*Outcome, error) {
-	resolved, err := step.Resolve(e.vars, e.state.Captured)
+	resolved, err := step.Resolve(e.vars, e.quotedValues(e.state.Captured))
 	if err != nil {
 		return nil, fmt.Errorf("step %s: %w", step.ID, err)
 	}

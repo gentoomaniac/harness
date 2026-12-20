@@ -51,6 +51,9 @@ func (e Env) detach(run *rundir.Run, configPath string, args RunArgs) (string, e
 	for _, pair := range args.Vars {
 		childArgs = append(childArgs, "--var", pair)
 	}
+	for _, pair := range args.CallerVars {
+		childArgs = append(childArgs, "--caller-var", pair)
+	}
 	return e.startBackground(run, childArgs, run.HasState)
 }
 

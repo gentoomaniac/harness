@@ -103,7 +103,7 @@ func (s *Server) run(_ context.Context, _ *mcp.CallToolRequest, args RunArgs) (*
 	if err != nil {
 		return nil, Started{}, err
 	}
-	id, logPath, err := s.env.Launch(cli.RunArgs{Sheet: sheet, Vars: vars})
+	id, logPath, err := s.env.Launch(cli.RunArgs{Sheet: sheet, CallerVars: vars})
 	if err != nil {
 		return nil, Started{}, err
 	}
@@ -174,8 +174,9 @@ func verdictFolder(cfg *config.Config) string {
 	return filepath.Join(cfg.Workspace.WorkDir(), static)
 }
 
-// checkVars turns the variables into --var values. The name is checked when the sheet loads
-// (runsheet); here only the sizes and the count, and that a value is text a command can take.
+// checkVars turns the variables into --caller-var values. Here only the sizes and the count;
+// that a name is declared by the sheet and what a value may contain is checked where the
+// variables are used (cli.ParseCallerVars), which every route to a run goes through.
 func checkVars(vars map[string]string) ([]string, error) {
 	if len(vars) > maxVars {
 		return nil, fmt.Errorf("vars: at most %d variables, got %d", maxVars, len(vars))

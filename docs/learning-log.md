@@ -622,3 +622,10 @@ file is the mistake of round 2 again.
   `run` is off, which is the safe default for a config written before MCP existed. The harness
   folder and the verdict folder stay refused whatever the globs say, so a too wide glob such as
   `**` cannot reach what the harness itself writes.
+- **Variables are code too.** `--var` values are substituted before a command is split and
+  go unescaped into regexes, which is right for the owner and wrong for a caller of `run`. The
+  MCP route has its own flag (`--caller-var`) with three limits: only names the sheet declares,
+  a plain character set with no leading `-`, and `regexp.QuoteMeta` in regex fields. The
+  character set already keeps shell and option syntax out; the quoting covers what it leaves
+  (`.` and `+` are legal in a value and special in a regex). The difference is stored in
+  `state.json`, because a resume is a new process that would otherwise forget it.

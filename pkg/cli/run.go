@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -35,6 +37,10 @@ type RunArgs struct {
 	Config string
 	// Vars are --var values "k=v".
 	Vars []string
+	// CallerVars are --caller-var values "k=v": variables from a caller that is not the owner of
+	// the sheet (harness mcp). The sheet must declare each name in its vars, the value is
+	// limited to a plain character set, and a regex gets it quoted. See ParseCallerVars.
+	CallerVars []string
 	// Model is --model: it replaces model.name of the config for this run.
 	Model string
 	// DryRun prints the plan and runs nothing.
@@ -101,6 +107,11 @@ func (e Env) runOptions(args RunArgs) (engine.Options, error) {
 	if err != nil {
 		return engine.Options{}, err
 	}
+	callerVars, err := ParseCallerVars(sheetPath, args.CallerVars)
+	if err != nil {
+		return engine.Options{}, err
+	}
+	maps.Copy(vars, callerVars)
 	configPath, err := e.findConfig(args.Config, sheetPath)
 	if err != nil {
 		return engine.Options{}, err
@@ -120,7 +131,7 @@ func (e Env) runOptions(args RunArgs) (engine.Options, error) {
 	if err != nil {
 		return engine.Options{}, err
 	}
-	opts := engine.Options{Config: cfg, Sheet: sheet, SheetPath: sheetPath, ConfigPath: configPath, Vars: vars, Version: e.Version, Model: client, Parent: args.Parent}
+	opts := engine.Options{Config: cfg, Sheet: sheet, SheetPath: sheetPath, ConfigPath: configPath, Vars: vars, LiteralVars: slices.Sorted(maps.Keys(callerVars)), Version: e.Version, Model: client, Parent: args.Parent}
 	opts.StartFollowup = e.followupStarter(configPath, args.Model)
 	return opts, nil
 }

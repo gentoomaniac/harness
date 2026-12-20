@@ -138,6 +138,7 @@ and logs to stderr.
 |---|---|
 | `--config F` | the config file |
 | `--var NAME=VALUE` | set or replace a variable of the sheet (`${name}`); repeatable |
+| `--caller-var NAME=VALUE` | like `--var` for a caller that is not the sheet's owner (`harness mcp` uses it): the sheet must declare `NAME` in its `vars`, the value is at most 256 characters of letters, digits and `. _ / : = , + @ -` without a leading `-`, and a regex takes it literally. Repeatable |
 | `--model NAME` | model name for this run, replacing `[model] name`. A `resume` of such a run needs the same `--model`, because the harness refuses a resume with a changed config |
 | `--dry-run` | print the plan and run nothing; no run folder is made |
 | `--detach` | run in the background: print the run id and return at once; the output goes to `<run>/harness-<n>.log` (one file per launch) |

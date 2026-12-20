@@ -87,9 +87,11 @@ type State struct {
 	SheetHash string `json:"sheet_hash"`
 	// Vars are the effective variables (sheet vars with the --var overrides of the start) and
 	// ConfigHash is the hash of the effective config; a resume must see the same (design.md §5).
-	Vars       map[string]string `json:"vars"`
-	ConfigHash string            `json:"config_hash"`
-	Status     Status            `json:"status"`
+	Vars map[string]string `json:"vars"`
+	// LiteralVars names the Vars an untrusted caller gave; a regex gets them quoted.
+	LiteralVars []string `json:"literal_vars,omitempty"`
+	ConfigHash  string   `json:"config_hash"`
+	Status      Status   `json:"status"`
 	// Step is the index of the current step in the sheet and StepID its id ("" once Step is past
 	// the last step). Both change in one SaveState, so the cursor is always coherent; the
 	// attempt number is in Counters, saved with it.

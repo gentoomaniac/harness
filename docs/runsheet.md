@@ -46,7 +46,9 @@ an earlier step captured (`capture`). A name that does not exist, or that a *lat
 captures, is an error when the sheet is loaded. `$$` is a literal `$`; any other `$` (a regex
 anchor) stays as it is. Values from `vars` and `--var` are inserted as written, also into
 regexes; captured values are quoted when they go into a regex, since they come from program
-output.
+output. So are the values an MCP caller gives (`harness mcp`'s `run`, the hidden `--caller-var`):
+a caller may only set a name the sheet declares in `vars`, so write the defaults of the
+variables a coordinator may change.
 
 ## Fields of every step
 

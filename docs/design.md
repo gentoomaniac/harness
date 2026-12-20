@@ -154,7 +154,7 @@ Details fixed in `pkg/runsheet`:
   `${` is written `$${`); any other `$` (a regex anchor) is left alone.
 - **Quoting:** values from `vars:` and `--var` are inserted as written everywhere, because the
   sheet author wrote them and may mean them as regex. **Captured** values come from program
-  output, so in regex fields (`done`, `fail`, `status_id`, `capture`, and every `expect` regex
+  output (and the values of an MCP caller, below), so in regex fields (`done`, `fail`, `status_id`, `capture`, and every `expect` regex
   including `verify`, `packet` and `checks`) they are inserted with `regexp.QuoteMeta`; in
   `command`, `file`, `old`, `new`, `message` and the like they stay plain.
 - A field set on a kind that does not use it (`command` on an `edit`, `status` on a `command`)
@@ -975,7 +975,12 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     coordinator or a fix list wrote), and be a regular file of at most 1 MB inside the
     workspace, outside its deny list and outside the harness folder and the static part of
     `judge.verdict_dir`, with no symlink on the way (`pathguard`, the engine's own guard); at
-    most 32 variables of at most 4 KB (their names are checked when the sheet loads). It starts a
+    most 32 variables, each a name the sheet declares in its own `vars:` (a caller only overrides a
+    default its author wrote) with a value of at most 256 characters of `[A-Za-z0-9._/:=,+@-]`
+    and no leading `-`. They go to the child as `--caller-var`, not `--var`: a `--var` is the
+    owner's and is inserted unescaped (also before a command is split and into regexes), a caller
+    variable is quoted in regexes like a captured value, and `state.json` keeps which variables
+    those are (`literal_vars`) so a resume quotes them too. It starts a
     detached `harness run` (`cli.Env.Launch`, the machinery of `run --detach`, no shell) and
     answers with the run id, folder and log at once. The config is the project's own, never an
     argument.

@@ -6,10 +6,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 // Env is what every command shares: the global flags and where output goes. Human output goes
@@ -36,6 +38,34 @@ func ParseVars(pairs []string) (map[string]string, error) {
 			return nil, fmt.Errorf("--var %q: use name=value", pair)
 		}
 		vars[name] = value
+	}
+	return vars, nil
+}
+
+// callerValue is what a variable value from an untrusted caller may look like: a short run of
+// characters that mean nothing to a shell, a regex or an option parser, and no leading "-".
+var callerValue = regexp.MustCompile(`^([A-Za-z0-9._/:=,+@][A-Za-z0-9._/:=,+@-]{0,255})?$`)
+
+// ParseCallerVars turns --caller-var values "k=v" into a map. Unlike --var, whose author owns
+// the machine, a caller is not trusted: each name must be declared in the sheet's own vars
+// (it only overrides a default the sheet's author made), and each value must match
+// callerValue. The engine quotes these values in regexes.
+func ParseCallerVars(sheetPath string, pairs []string) (map[string]string, error) {
+	vars, err := ParseVars(pairs)
+	if err != nil || len(vars) == 0 {
+		return vars, err
+	}
+	declared, err := runsheet.Load(sheetPath, nil)
+	if err != nil {
+		return nil, err
+	}
+	for name, value := range vars {
+		if _, ok := declared.Vars[name]; !ok {
+			return nil, fmt.Errorf("variable %q is not declared in the sheet's vars", name)
+		}
+		if !callerValue.MatchString(value) {
+			return nil, fmt.Errorf("variable %q: a value from a caller is at most 256 characters of letters, digits and . _ / : = , + @ -, and does not start with -", name)
+		}
 	}
 	return vars, nil
 }

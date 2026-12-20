@@ -26,7 +26,7 @@ func (e *Engine) Plan() ([]PlannedAction, error) {
 	captured := map[string]string{}
 	var plan []PlannedAction
 	for _, step := range e.opts.Sheet.Steps {
-		resolved, err := step.Resolve(e.vars, captured)
+		resolved, err := step.Resolve(e.vars, e.quotedValues(captured))
 		if err != nil {
 			return nil, fmt.Errorf("step %s: %w", step.ID, err)
 		}
