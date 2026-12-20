@@ -82,6 +82,9 @@ func (e *Engine) runOnHost(ctx context.Context, argv []string, timeout time.Dura
 // are the harness itself (the commit step). env entries ("KEY=value") are added to the
 // environment.
 func (e *Engine) runArgv(ctx context.Context, argv []string, timeout time.Duration, log io.Writer, env []string) (execx.Result, error) {
+	if e.sandboxOn() && e.state != nil && e.state.Sandbox != nil {
+		env = append(slices.Clone(env), e.gitPin()...)
+	}
 	return execx.Run(ctx, execx.Spec{Argv: argv, Dir: e.workDir, Env: env, Timeout: timeout, Log: log})
 }
 

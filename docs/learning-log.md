@@ -849,3 +849,11 @@ machine, 2026-12-20):
   back unchanged; the resolved path is source and destination. A deny entry that is a link, or
   that names the workspace through a link from outside, is refused instead of skipped, because
   skipping it is exactly how the secret stayed visible.
+- **Git finds a repository by walking up, and a command can plant one.** The harness's `git
+  commit` runs on the host, and git reads the repository's config: `commit.gpgsign` with
+  `gpg.program` names a program, and with the sandbox on a `.git` that did not exist at the start
+  is not mounted read-only, so a command can write it (probed: the program ran as the user). The
+  read-only mount protects the repository the run started with; the fix for the other case is
+  not to look: the engine finds the repository once at the start, pins `GIT_DIR` and
+  `GIT_WORK_TREE` to it for every host process it starts, and `commit` refuses when a repository
+  appears that the run did not have.

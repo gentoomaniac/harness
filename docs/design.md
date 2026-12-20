@@ -1773,6 +1773,12 @@ sequenceDiagram
   new hard links across mounts fail with `EXDEV`.
 - The harness's own git calls on the host also run with `core.hooksPath=/dev/null`,
   `core.fsmonitor=false` and without the system and global config (§7), as a second line.
+  With the sandbox on they are also **pinned to the repository found at run start**:
+  `GIT_DIR` and `GIT_WORK_TREE` name what `.git` was then (stored in `state.json`,
+  `sandbox.repository`), `GIT_CEILING_DIRECTORIES` is the workspace's parent, and a run that
+  found no repository gets `GIT_DIR=/dev/null`. A command that plants a `.git` later (whose
+  config names a signing program, say) is never found; `commit` refuses with a protected-path
+  violation when one exists that the run did not start with.
   What stays in effect is the repository's own `.git/config`, read-only inside; but
   `.gitattributes` files in the tree are writable and select drivers that config defines.
   So before `commit` the harness refuses to run git when the repository config defines
@@ -1957,6 +1963,9 @@ to `off`.
   file with more than one hard link stops the run at its start. Not built yet: the identity file and `harness/violation`, protected paths that do
   not exist yet, the socket walk; a repository whose top lies above `workspace.root` is not
   visible in the container at all.
+- **The engine's git** (`engine/sandbox.go`, `gitPin`): see §14 mounts; every host process the
+  engine starts (not only git) gets the pin in its environment, so a `make` that calls git
+  uses the pinned repository too.
 - **The engine** (`engine/sandbox.go`): a run with `mode = "on"` resolves every image its
   command steps use (and those of their `known_fixes`) to an id at its start, gets a random
   owner id, and writes both to `state.json` (`sandbox.owner`, `sandbox.images`,

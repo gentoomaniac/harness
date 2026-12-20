@@ -216,19 +216,11 @@ func GitDirs(workspace string) ([]string, error) {
 	case info.IsDir():
 		return []string{dotGit}, nil
 	}
-	content, err := os.ReadFile(dotGit)
+	gitDir, err := readGitFile(dotGit)
 	if err != nil {
 		return nil, err
 	}
-	target, found := strings.CutPrefix(strings.TrimSpace(string(content)), "gitdir:")
-	if !found {
-		return nil, fmt.Errorf("%s is neither a folder nor a gitdir file", dotGit)
-	}
-	gitDir := strings.TrimSpace(target)
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(workspace, gitDir)
-	}
-	dirs := []string{dotGit, filepath.Clean(gitDir)}
+	dirs := []string{dotGit, gitDir}
 	if common, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
 		commonDir := strings.TrimSpace(string(common))
 		if !filepath.IsAbs(commonDir) {
@@ -237,4 +229,54 @@ func GitDirs(workspace string) ([]string, error) {
 		dirs = append(dirs, filepath.Clean(commonDir))
 	}
 	return dirs, nil
+}
+
+// readGitFile returns the git dir a `.git` file (a worktree or submodule) names.
+func readGitFile(dotGit string) (string, error) {
+	content, err := os.ReadFile(dotGit)
+	if err != nil {
+		return "", err
+	}
+	target, found := strings.CutPrefix(strings.TrimSpace(string(content)), "gitdir:")
+	if !found {
+		return "", fmt.Errorf("%s is neither a folder nor a gitdir file", dotGit)
+	}
+	gitDir := strings.TrimSpace(target)
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(filepath.Dir(dotGit), gitDir)
+	}
+	return filepath.Clean(gitDir), nil
+}
+
+// Repository is the git repository a workspace is in, as it was when a run started. The zero
+// value is "none".
+type Repository struct {
+	// GitDir and WorkTree are what GIT_DIR and GIT_WORK_TREE are set to.
+	GitDir   string `json:"git_dir,omitempty"`
+	WorkTree string `json:"work_tree,omitempty"`
+}
+
+// FindRepository looks for the repository of from the way git does, a `.git` folder or file in
+// from or a folder above it, but only once: the result is pinned for the run, so a `.git` a
+// command plants later is never found by the harness's own git.
+func FindRepository(from string) (Repository, error) {
+	for dir := from; ; dir = filepath.Dir(dir) {
+		dotGit := filepath.Join(dir, ".git")
+		info, err := os.Lstat(dotGit)
+		switch {
+		case err == nil && info.IsDir():
+			return Repository{GitDir: dotGit, WorkTree: dir}, nil
+		case err == nil:
+			gitDir, err := readGitFile(dotGit)
+			if err != nil {
+				return Repository{}, err
+			}
+			return Repository{GitDir: gitDir, WorkTree: dir}, nil
+		case !errors.Is(err, os.ErrNotExist):
+			return Repository{}, err
+		}
+		if filepath.Dir(dir) == dir {
+			return Repository{}, nil
+		}
+	}
 }

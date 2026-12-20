@@ -62,6 +62,9 @@ func (e *Engine) runCommitStep(ctx context.Context, step runsheet.Step, attempt 
 		}
 	}
 
+	if planted, found := e.repositoryPlanted(); found {
+		return failed(description, ReasonRefused, fmt.Sprintf("protected-path violation: a git repository (%s) appeared after the run started, and the harness's git does not use it", planted)), nil
+	}
 	logPath, err := e.artifactPath(step.ID, attempt, ".log")
 	if err != nil {
 		return stepResult{}, err

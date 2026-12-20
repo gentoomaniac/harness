@@ -102,6 +102,11 @@ func (e *Engine) startSandbox(ctx context.Context) error {
 		}
 		state.Images[ref] = id
 	}
+	repository, err := sandbox.FindRepository(e.workDir)
+	if err != nil {
+		return unavailable("find the git repository: %v", err)
+	}
+	state.Repository = repository
 	e.state.Sandbox = state
 	if _, err := e.containerPaths(); err != nil {
 		return fmt.Errorf("sandbox_unavailable: %w", err)
@@ -124,6 +129,31 @@ func (e *Engine) startSandbox(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// gitPin is the environment that ties the harness's own git to the repository found when the
+// run started. Git would otherwise take any `.git` it finds from the working directory up, and
+// a command can plant one with a config that names a program to run on the host (a signing
+// program, a pager). Without a repository at the start, git is pointed at something that is
+// none; the ceiling stops the search for one above the workspace in any case.
+func (e *Engine) gitPin() []string {
+	repository := e.state.Sandbox.Repository
+	gitDir, workTree := cmp.Or(repository.GitDir, "/dev/null"), repository.WorkTree
+	pin := []string{"GIT_DIR=" + gitDir, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(e.opts.Config.Workspace.Root)}
+	if workTree != "" {
+		pin = append(pin, "GIT_WORK_TREE="+workTree)
+	}
+	return pin
+}
+
+// repositoryPlanted reports whether a repository exists that was not there when the run
+// started: a command made it, and the harness's own git must not use it.
+func (e *Engine) repositoryPlanted() (string, bool) {
+	if !e.sandboxOn() || e.state.Sandbox.Repository != (sandbox.Repository{}) {
+		return "", false
+	}
+	found, err := sandbox.FindRepository(e.workDir)
+	return found.GitDir, err != nil || found != (sandbox.Repository{})
 }
 
 // boxFor returns how a command step runs in a container, nil when it runs on the host.

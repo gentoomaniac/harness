@@ -77,6 +77,9 @@ type SandboxState struct {
 	// Images maps each image reference the sheet uses to the image id it had at the start of the
 	// run; containers are created from the id.
 	Images map[string]string `json:"images"`
+	// Repository is the git repository found at the start of the run; the harness's own git is
+	// pinned to it (empty: there was none, and git finds none).
+	Repository sandbox.Repository `json:"repository"`
 	// Container is the attempt whose container may still exist; nil once it is removed.
 	Container *sandbox.Attempt `json:"container,omitempty"`
 }
