@@ -1157,7 +1157,12 @@ JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rule
   a heading, a link, HTML or another table cell. The characters that could end the span or
   the cell are replaced by look-alikes first: a backtick by `'`, `|` by `¦`, `\` by `＼`. A
   code span was chosen over backslash-escaping each Markdown character: report.md stays
-  readable in a terminal, and the rule is one function.
+  readable in a terminal, and the rule is one function. JSON output escapes every non-ASCII
+  character that is not printable (format and bidi controls, separators) as `\uXXXX`
+  (`cli.writeJSON`).
+- **Saving:** `harness report` writes `report.md` only when it can take the run's lock
+  without waiting; if a live run holds it, the report is printed marked "live, not saved" (and
+  a line on stderr). The engine's write at the end of a run is under its own lock.
 - `report.Summarizer` is the seam for the optional model-written summary (R2): an interface
   nothing implements and nothing calls yet.
 

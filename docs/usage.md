@@ -253,8 +253,10 @@ so runs can be compared. It has:
 
 A run that has not ended is reported as it stands, with a line saying so (and the wall time up
 to now); build it again later. The engine writes `report.md` itself when a run ends (done,
-escalated or stopped), so a finished run always has one. Texts that came from commands, models or sheets are shown as cut code spans, so they cannot
-change the report's structure. If the journal has unreadable lines or lacks the end of a finished run, the report
+escalated or stopped), so a finished run always has one. `harness report` saves `report.md` only when no harness holds the run's lock; against a live run
+it prints the report marked "live, not saved". Texts that came from commands, models or sheets
+are shown as cut code spans, so they cannot change the report's structure; `--json` writes
+control and bidi characters as `\uXXXX`. If the journal has unreadable lines or lacks the end of a finished run, the report
 says so and its counts read `≥ N`. Long lists are capped (500 steps, 100 incidents, 50 verdicts,
 64 failure types) and say `+N more`; the totals stay exact. The sheet's failure names are read
 only when the sheet lies inside the workspace; otherwise a note says they are missing. Exit

@@ -723,3 +723,10 @@ file is the mistake of round 2 again.
   found that a report must say when it is built from damage: a torn or over-long line or a
   missing `run_end` now turns "unattended" into `unknown` and every count into a lower bound,
   because a quiet wrong number is worse than a flagged partial one.
+- **Two writers of report.md (2026-12-20, review of the report).** `harness report` used to
+  rewrite `report.md` on every call, also while the run was live and about to write its own
+  final one at the end; an older report could replace the newer. Rather than make the engine
+  wait for a reader, the command now writes only if it gets the run's lock without waiting, and
+  otherwise prints "live, not saved": a live report is a view, the file is the run's own record.
+  The same pass made `--json` escape Unicode bidi and format characters, because Go's encoder
+  leaves them raw, and a terminal shows them as something else.
