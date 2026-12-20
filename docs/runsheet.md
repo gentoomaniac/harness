@@ -274,7 +274,7 @@ the checks, and one commit of the files that really changed.
 | `fixes` | path of a `fixes.json`; empty (the usual case) means the fix list of the last judge verdict, and a step with no fix list to apply passes without doing anything |
 | `verify` | a `command` with its `expect`, run after all edits; if it fails everything is undone |
 | `commit_message` | the commit message if the fix list brings none (default `Apply the judge's fixes`); the harness adds a trailer line `Harness-Run: <run id> round <n>` |
-| `then` | path of a follow-up run sheet (planned; a sheet that sets it is refused for now) |
+| `then` | path of a follow-up run sheet: after the commit it starts as a **new run** in the background, linked to this one (`parent` and `followup` in both states, shown by `harness status`). This run ends `done` and its result line names the follow-up run. The step must be the last one, and the sheet must load, which is checked before anything changes. The follow-up counts the judge rounds of this run too, so `limits.judge_rounds` holds for the whole chain, and it is a good place for the run that needs a `STALE` status to become fresh after the commit |
 
 What happens, in order:
 

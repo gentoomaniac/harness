@@ -48,7 +48,7 @@ func (e *Engine) runApplyFixesStep(ctx context.Context, step runsheet.Step, atte
 			}
 		}
 		if txn.Phase == fixCommitted {
-			return e.finishFixes(step, attempt, txn, description)
+			return e.finishFixes(ctx, step, attempt, txn, description)
 		}
 	}
 	return e.applyFixList(ctx, step, attempt, path, dir, description)
@@ -60,6 +60,12 @@ func (e *Engine) applyFixList(ctx context.Context, step runsheet.Step, attempt i
 	maxFileBytes := int64(limits.FixBytes)
 	if err := e.protect(path); err != nil {
 		return stepResult{}, err
+	}
+	if step.Then != "" {
+		// Before any file changes: a follow-up that cannot start must not be found out after the commit.
+		if _, err := e.loadFollowupSheet(step); err != nil {
+			return failed(description, ReasonRefused, "then: "+err.Error()), nil
+		}
 	}
 	data, err := tools.ReadFile(e.guard, e.workDir, path, maxFileBytes)
 	if err != nil {
@@ -189,7 +195,7 @@ func (e *Engine) applyFixList(ctx context.Context, step runsheet.Step, attempt i
 	if err := e.setFixPhase(dir, txn, fixCommitted); err != nil {
 		return stepResult{}, err
 	}
-	return e.finishFixes(step, attempt, txn, description)
+	return e.finishFixes(ctx, step, attempt, txn, description)
 }
 
 // commitFixes commits the net-changed files of the transaction with message. HEAD before the
@@ -293,8 +299,9 @@ func (e *Engine) recoverFixes(ctx context.Context, dir string, txn *fixTxn) (ste
 }
 
 // finishFixes is the end of a committed transaction: the fix list counts as applied, so the
-// run's pending fixes are cleared when this step took them from there.
-func (e *Engine) finishFixes(step runsheet.Step, attempt int, txn *fixTxn, description string) (stepResult, error) {
+// run's pending fixes are cleared when this step took them from there, and the follow-up run,
+// if the step has one, is started.
+func (e *Engine) finishFixes(ctx context.Context, step runsheet.Step, attempt int, txn *fixTxn, description string) (stepResult, error) {
 	err := e.event(rundir.EventFixesApplied, step.ID, attempt, map[string]any{
 		"edits": txn.Steps, "files": txn.Changed, "commit": txn.Commit,
 	})
@@ -303,6 +310,11 @@ func (e *Engine) finishFixes(step runsheet.Step, attempt int, txn *fixTxn, descr
 	}
 	if step.Fixes == "" {
 		e.state.PendingFixes = ""
+	}
+	if step.Then != "" {
+		if err := e.startFollowup(ctx, step, attempt); err != nil {
+			return failed(description, ReasonRefused, "start the follow-up run: "+err.Error()), nil
+		}
 	}
 	return stepResult{Command: description}, nil
 }

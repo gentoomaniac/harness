@@ -54,7 +54,7 @@ func (e Env) Resume(ctx context.Context, args ResumeArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	eng, err := engine.New(engine.Options{Config: cfg, Sheet: sheet, SheetPath: state.SheetPath, ConfigPath: configPath, Run: run, Version: e.Version, Model: client})
+	eng, err := engine.New(engine.Options{Config: cfg, Sheet: sheet, SheetPath: state.SheetPath, ConfigPath: configPath, Run: run, StartFollowup: e.followupStarter(configPath, args.Model), Version: e.Version, Model: client})
 	if err != nil {
 		return 0, err
 	}

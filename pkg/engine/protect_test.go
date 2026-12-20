@@ -22,6 +22,7 @@ func TestFixListCannotEditTheFilesThatDriveTheRun(t *testing.T) {
 	}{
 		{"the config", "harness.toml"},
 		{"the run sheet", "sheet.yaml"},
+		{"the follow-up sheet", "next.yaml"},
 		{"the fix list itself", "fixes.json"},
 		{"a git hook", ".git/hooks/pre-commit"},
 		{"the git config", ".git/config"},
@@ -32,11 +33,13 @@ func TestFixListCannotEditTheFilesThatDriveTheRun(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ws := fourFilesRepo(t)
 			ws.write("harness.toml", "[workspace]\n")
+			ws.write("next.yaml", nextSheet)
 			ws.write("sub/.git/config", "[core]\n")
 			ws.write("harness/runs/old/state.json", "{}\n")
 			ws.write("fixes.json", exactFix(tt.file, "e", "E"))
-			engine, _ := ws.engine(applyFixesSheet(""), func(opts *Options) {
+			engine, _ := ws.engine(applyFixesSheet("    then: next.yaml\n"), func(opts *Options) {
 				opts.ConfigPath = filepath.Join(ws.root, "harness.toml")
+				opts.StartFollowup = (&followupRecorder{}).start
 			})
 			before, _ := os.ReadFile(filepath.Join(ws.root, tt.file)) // a git hook does not exist
 			outcome := mustRun(t, engine)

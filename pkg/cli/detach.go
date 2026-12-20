@@ -45,6 +45,9 @@ func (e Env) detach(run *rundir.Run, configPath string, args RunArgs) (int, erro
 	if args.Model != "" {
 		childArgs = append(childArgs, "--model", args.Model)
 	}
+	if args.Parent != "" {
+		childArgs = append(childArgs, "--parent", args.Parent)
+	}
 	for _, pair := range args.Vars {
 		childArgs = append(childArgs, "--var", pair)
 	}
@@ -68,6 +71,9 @@ func (e Env) detach(run *rundir.Run, configPath string, args RunArgs) (int, erro
 	for !run.HasState() {
 		select {
 		case err := <-exited:
+			if run.HasState() {
+				break // it started and ended in the time it took to look: a quick run, not a failed start
+			}
 			output, _ := os.ReadFile(logPath)
 			return 0, fmt.Errorf("the background run ended before it started (%v); its output:\n%s", err, output)
 		case <-deadline:

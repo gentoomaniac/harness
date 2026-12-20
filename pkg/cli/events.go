@@ -104,6 +104,8 @@ func describeEvent(event map[string]any) string {
 		return fmt.Sprintf("  verdict of round %d: %s", number(event, "round"), text(event, "verdict"))
 	case rundir.EventFixesApplied:
 		return fmt.Sprintf("  applied %d edits to %d files", number(event, "edits"), len(texts(event, "files")))
+	case rundir.EventFollowup:
+		return "  follow-up run " + text(event, "run") + ": " + text(event, "sheet")
 	case rundir.EventWarning:
 		return "  warning: " + text(event, "message")
 	case rundir.EventResume:

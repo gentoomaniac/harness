@@ -86,6 +86,9 @@ func (s *Sheet) validate() error {
 		}
 		seen[step.ID] = true
 
+		if step.Kind == KindApplyFixes && step.Then != "" && i != len(s.Steps)-1 {
+			problems = append(problems, fmt.Sprintf("%s: then: the run ends with the follow-up, so the step must be the last one", where))
+		}
 		problems = append(problems, validateStep(where, step, sheetStepRules)...)
 		if _, err := step.Resolve(s.Vars, captured); err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", where, err))

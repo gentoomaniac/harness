@@ -71,6 +71,13 @@ type Options struct {
 	Model model.Client
 	// Triage replaces the model-backed triage; tests use it to give fixed answers.
 	Triage Triager
+	// Parent is the run this one is the follow-up of (apply_fixes `then`); the judge rounds
+	// of the parent count against this run's limit too.
+	Parent string
+	// StartFollowup starts the follow-up run of an apply_fixes `then`: the run folder is made
+	// and linked already, it only has to be driven, normally by a background process of the
+	// CLI. A sheet with a `then` needs it.
+	StartFollowup func(ctx context.Context, followup Followup) error
 	// Clock is the time source; nil means real time.
 	Clock Clock
 	// AliveInterval is how often a job without a waiter (after a resume) is checked; default 3s.
@@ -82,6 +89,15 @@ type Options struct {
 	JobGoTimeout time.Duration
 }
 
+// Followup is the run an apply_fixes `then` starts.
+type Followup struct {
+	// Sheet is the path of the follow-up run sheet.
+	Sheet string
+	// Run is the new run's folder; the parent is Parent.
+	Run    *rundir.Run
+	Parent string
+}
+
 // Outcome is how a run ended; design.md §11 maps it to the exit code.
 type Outcome struct {
 	// Status is done, stopped or escalated.
@@ -90,6 +106,8 @@ type Outcome struct {
 	Reason string
 	// Incident is the path of the incident file (empty when done).
 	Incident string
+	// Followup is the id of the run an apply_fixes `then` started, if it did.
+	Followup string
 }
 
 // ExitCode is 0 for done, 2 for stopped (on_fail: stop) and 3 for escalated.
@@ -159,8 +177,8 @@ func New(opts Options) (*Engine, error) {
 		case runsheet.KindCommand, runsheet.KindLongCommand, runsheet.KindEdit, runsheet.KindCommit:
 		case runsheet.KindJudge:
 		case runsheet.KindApplyFixes:
-			if step.Then != "" {
-				return nil, fmt.Errorf("step %s: `then` (a follow-up run sheet) is not supported yet", step.ID)
+			if step.Then != "" && opts.StartFollowup == nil {
+				return nil, fmt.Errorf("step %s: `then` needs a way to start the follow-up run, and none is given", step.ID)
 			}
 		case runsheet.KindEditFromWords:
 			if opts.Model == nil {
@@ -247,7 +265,18 @@ func (e *Engine) Run(ctx context.Context) (Outcome, error) {
 		RunID: e.run.ID, SheetPath: e.opts.SheetPath, SheetHash: hash, Vars: maps.Clone(e.vars), ConfigHash: e.configHash,
 		Status: rundir.StatusRunning, Step: 0, StepID: e.stepIDAt(0),
 		Counters: map[string]rundir.StepCounters{}, Captured: map[string]string{},
-		StartedAt: e.clock.Now(), Version: e.opts.Version,
+		StartedAt: e.clock.Now(), Version: e.opts.Version, Parent: e.opts.Parent,
+	}
+	if e.opts.Parent != "" {
+		parent, err := e.openRun(e.opts.Parent)
+		if err != nil {
+			return Outcome{}, fmt.Errorf("parent run: %w", err)
+		}
+		parentState, err := parent.LoadState()
+		if err != nil {
+			return Outcome{}, err
+		}
+		e.state.JudgeRound = parentState.JudgeRound // one limit for the whole chain
 	}
 	if err := e.save(); err != nil {
 		return Outcome{}, err
@@ -364,7 +393,12 @@ func (e *Engine) drive(ctx context.Context) (Outcome, error) {
 	if e.state.PendingFixes != "" {
 		return e.escalateUnappliedFixes()
 	}
-	return e.finish(Outcome{Status: rundir.StatusDone})
+	return e.finish(Outcome{Status: rundir.StatusDone, Followup: e.state.Followup})
+}
+
+// openRun opens a run of this workspace by id.
+func (e *Engine) openRun(id string) (*rundir.Run, error) {
+	return rundir.Open(e.opts.Config.Workspace.Root, e.opts.Config.Workspace.Deny, id)
 }
 
 // escalateUnappliedFixes ends a run whose steps all passed but whose last verdict asked for

@@ -307,7 +307,7 @@ for each step from state.current:
   `job_end` (`exit` and `ended_at`, or `reason` when it was stopped or killed), `expect` (`passed`,
   `failures`), `step_end` (`ok`, `reason`), `retry` (`retry`, `retries`, `why`), `triage`
   (`decision`, `fix_id`, `notes`), `escalation` (`reason`, `incident`), `resume`
-  (`from_status`, `job`), `fixes_applied` (`edits`, `files`), `judge_round` (`round`, `dir`, `mode`), `verdict`
+  (`from_status`, `job`), `fixes_applied` (`edits`, `files`, `commit`), `followup` (`run`, `sheet`), `judge_round` (`round`, `dir`, `mode`), `verdict`
   (`round`, `verdict`, `fixes`), `run_end` (`status`, `reason`, `incident`).
 - **Incident file** `incidents/<nn>-<step>.md`: title (`step: title`), a list (run, step and
   kind, attempt, reason, on_fail, command, path of the full log), `## Failures` (one line each),
@@ -441,7 +441,7 @@ for each step from state.current:
 | tool calls | model answer / model call | 8 / 24 | `limits.tool_calls_per_response`, `limits.tool_calls` | the call beyond the first 8 of an answer is not run and answered with an error; the 25th of a call ends it with `limit` |
 | time | model call | 5 min | `limits.model_call_timeout` (an `edit_from_words` step: its `timeout`) | the call ends with an error, the step escalates or fails |
 | model answer size | HTTP answer | 8 MiB | `model.max_response_bytes` | the answer is not read, the call fails |
-| judge rounds | run (the chain of follow-up runs is planned with `then`) | 3 | `limits.judge_rounds` | escalate to the user |
+| judge rounds | run, carried over the chain of follow-up runs (`then`) | 3 | `limits.judge_rounds` | escalate to the user |
 | output to the model | tool result or capped output | 40 lines, 4 KB | `limits.output_lines`, `limits.output_bytes` | cut with a marker |
 
 ### Triage decisions (R7)
@@ -571,7 +571,21 @@ or wrongly typed required field is invalid.
   can run no command except the `verify` commands the allowlist permits. Known limit: if a
   target file had uncommitted changes of its own before the fix, the commit holds them too (the
   original is that file as it was).
-- **Follow-up runs (`then`).** Planned in the next change.
+- **Follow-up runs (`then`).** After the transaction is `committed`, a step with `then: <sheet>`
+  starts that sheet as a **new run** (`pkg/engine/followup.go`). Before anything changes, the
+  sheet is resolved by the guard and loaded (a sheet that does not load refuses the step, so a
+  follow-up that cannot start is not found out after the commit), and the sheet validation
+  demands the `then` step to be the last one: the run ends with the follow-up. Then: the new
+  run folder is created, its id saved in this run's `state.json` (`followup`) and only then
+  `Options.StartFollowup` is called (the CLI starts a detached `harness run <sheet> --run-id
+  <id> --parent <this run>`, the machinery of `--detach`). A crash in between is repaired on
+  resume: the id is there, the folder has no state yet, the follow-up is started, never a
+  second folder. The child's engine writes `parent` into its state and takes the **judge round
+  counter** from its parent's state, so `limits.judge_rounds` holds for the whole chain. The
+  parent ends `done` with `Outcome.Followup`, which the result line shows
+  (`follow-up run <id>`), and `harness status` shows `parent` and `followup`. A `STALE` status
+  right after the commit is the expected pre-state of the follow-up run (rule 1 above). A
+  detaching `run` whose child ends before the parent looked is a quick run, not a failed start.
 
 ## 6. Model calls (R2, R5-R7)
 

@@ -161,7 +161,7 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | the run is `done`; also `--dry-run` and `--detach` when they worked |
-| 1 | error: bad sheet, config or flags, a sheet the engine cannot run (a `report` step, or an `apply_fixes` step with `then`, is "not supported yet"), a refused `--dry-run`, an internal error |
+| 1 | error: bad sheet, config or flags, a sheet the engine cannot run (a `report` step is "not supported yet"), a refused `--dry-run`, an internal error |
 | 2 | a step failed and its `on_fail` is `stop` (status `stopped`); see the incident |
 | 3 | a step failed and the run escalated (status `escalated`); see the incident |
 | 4 | interrupted by SIGINT or SIGTERM; the run is not finished, `harness resume <id>` continues it |
@@ -183,6 +183,9 @@ time      started 2026-12-19 10:35:00, running for 2m15s
 
 A run that waits for a judge's verdict has one more row, `judge`, naming the round, its folder
 and the `harness resume` that goes on after the verdict.
+
+A run that started a follow-up run (`apply_fixes` with `then`) has a `followup` row with its id,
+and the follow-up run has a `parent` row; `--json` has `parent` and `followup` too.
 
 A run that says `running` or `waiting_job` but that no harness process drives (it was
 interrupted or killed) says so and names `harness resume`.

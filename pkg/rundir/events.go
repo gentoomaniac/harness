@@ -41,6 +41,8 @@ const (
 	// EventWarning records something legal that is probably not what was meant, for example the
 	// fix list that came with an approval, which is ignored.
 	EventWarning = "warning"
+	// EventFollowup records that an apply_fixes step started a follow-up run (design.md §5).
+	EventFollowup = "followup"
 	// EventJournalRepaired records that a torn last line of events.jsonl was cut off.
 	EventJournalRepaired = "journal_repaired"
 	// EventJobLaunch is written before a long job is started (design.md §5, launch handshake).

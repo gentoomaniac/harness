@@ -44,6 +44,8 @@ type RunArgs struct {
 	// RunID is the run folder a detaching `run` made for its background process to use; not
 	// for people.
 	RunID string
+	// Parent is the run this one follows up (apply_fixes `then`); not for people.
+	Parent string
 }
 
 // Run is `harness run`. It returns the exit code of design.md §13; the error is for problems
@@ -76,7 +78,8 @@ func (e Env) Run(ctx context.Context, args RunArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	opts := engine.Options{Config: cfg, Sheet: sheet, SheetPath: sheetPath, ConfigPath: configPath, Vars: vars, Version: e.Version, Model: client}
+	opts := engine.Options{Config: cfg, Sheet: sheet, SheetPath: sheetPath, ConfigPath: configPath, Vars: vars, Version: e.Version, Model: client, Parent: args.Parent}
+	opts.StartFollowup = e.followupStarter(configPath, args.Model)
 
 	if args.DryRun {
 		return e.dryRun(opts)
@@ -102,6 +105,19 @@ func (e Env) Run(ctx context.Context, args RunArgs) (int, error) {
 		return e.detach(run, configPath, args)
 	}
 	return e.drive(ctx, run, false, eng.Run)
+}
+
+// followupStarter returns what the engine calls to start the follow-up run of an apply_fixes
+// `then`: the run folder exists, a background `harness run` drives it (the same as `run
+// --detach`), so the run that asked is done at once.
+func (e Env) followupStarter(configPath, modelName string) func(context.Context, engine.Followup) error {
+	return func(ctx context.Context, followup engine.Followup) error {
+		_, err := e.Run(ctx, RunArgs{
+			Sheet: followup.Sheet, Config: configPath, Model: modelName, Detach: true,
+			RunID: followup.Run.ID, Parent: followup.Parent,
+		})
+		return err
+	}
 }
 
 // modelClient makes the client of the config's [model]. It does not connect: a run whose model
@@ -180,6 +196,9 @@ func summary(run *rundir.Run, outcome engine.Outcome, took time.Duration) string
 	}
 	if outcome.Incident != "" {
 		line += ", incident " + outcome.Incident
+	}
+	if outcome.Followup != "" {
+		line += ", follow-up run " + outcome.Followup
 	}
 	report := run.Path("report.md")
 	if _, err := os.Stat(report); err == nil {

@@ -62,11 +62,12 @@ type runCmd struct {
 	DryRun bool     `help:"Print what the sheet would do and run nothing; no run folder is made."`
 	Detach bool     `help:"Run in the background: print the run id and return at once; output goes to <run>/harness.log."`
 	RunID  string   `name:"run-id" hidden:"" help:"Internal: the run folder a --detach parent made."`
+	Parent string   `name:"parent" hidden:"" help:"Internal: the run this one is the follow-up of."`
 }
 
 func (c *runCmd) Run(ctx *kong.Context, a *app) error {
 	code, err := a.env().Run(context.Background(), gocli.RunArgs{
-		Sheet: c.Sheet, Config: c.Config, Vars: c.Var, Model: c.Model, DryRun: c.DryRun, Detach: c.Detach, RunID: c.RunID,
+		Sheet: c.Sheet, Config: c.Config, Vars: c.Var, Model: c.Model, DryRun: c.DryRun, Detach: c.Detach, RunID: c.RunID, Parent: c.Parent,
 	})
 	return exit(ctx, code, err)
 }

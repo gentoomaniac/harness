@@ -470,3 +470,10 @@ steps:
 		t.Errorf("expect: good = %v, bad = %v", out, bad)
 	}
 }
+
+func TestThenMustBeOnTheLastStep(t *testing.T) {
+	_, err := Parse([]byte("name: n\nsteps:\n  - {id: a, kind: apply_fixes, then: next.yaml}\n  - {id: b, kind: command, command: c}\n"), nil)
+	if err == nil || !strings.Contains(err.Error(), "must be the last one") {
+		t.Errorf("error = %v", err)
+	}
+}

@@ -32,6 +32,9 @@ type StatusView struct {
 	ElapsedSeconds float64   `json:"elapsed_seconds"`
 	Step           *StepView `json:"step,omitempty"`
 	Job            *JobView  `json:"job,omitempty"`
+	// Parent and Followup are the runs this one follows up and the run it started (apply_fixes then).
+	Parent   string `json:"parent,omitempty"`
+	Followup string `json:"followup,omitempty"`
 	// JudgeWait is the judge round the run waits for a verdict of.
 	JudgeWait *JudgeWaitView `json:"judge_wait,omitempty"`
 	Counters  CounterView    `json:"counters"`
@@ -105,6 +108,7 @@ func BuildStatus(run *rundir.Run, now time.Time) (StatusView, error) {
 		end = *state.EndedAt
 	}
 	view.ElapsedSeconds = end.Sub(state.StartedAt).Seconds()
+	view.Parent, view.Followup = state.Parent, state.Followup
 	view.Counters.JudgeRound = state.JudgeRound
 	for _, counters := range state.Counters {
 		view.Counters.Attempts += counters.Attempts
@@ -232,6 +236,12 @@ func RenderStatus(w io.Writer, view StatusView) {
 		if job.LastStatus != "" {
 			row("status:", "%s", job.LastStatus)
 		}
+	}
+	if view.Parent != "" {
+		row("parent", "%s", view.Parent)
+	}
+	if view.Followup != "" {
+		row("followup", "%s", view.Followup)
 	}
 	if wait := view.JudgeWait; wait != nil {
 		row("judge", "round %d: waiting for a verdict in %s; then harness resume %s", wait.Round, wait.Folder, view.RunID)
