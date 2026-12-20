@@ -22,8 +22,9 @@ import (
 var subdirs = []string{"outputs", "model", "incidents", "judge"}
 
 const (
+	harnessDir = "harness"
 	// runsDir is where runs live, below the workspace root.
-	runsDir = "harness/runs"
+	runsDir = harnessDir + "/runs"
 	// idLayout makes ids that sort by time.
 	idLayout = "20060102-150405"
 
@@ -422,4 +423,10 @@ func WriteFileAtomically(path string, content []byte, mode os.FileMode) error {
 	}
 	defer dir.Close()
 	return dir.Sync()
+}
+
+// HarnessFolder is the folder below the workspace root that holds everything the harness
+// itself keeps: the runs, with their state, verdicts and backups.
+func HarnessFolder(workspaceRoot string) string {
+	return filepath.Join(workspaceRoot, harnessDir)
 }

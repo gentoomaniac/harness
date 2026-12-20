@@ -76,7 +76,7 @@ func (e Env) Run(ctx context.Context, args RunArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	opts := engine.Options{Config: cfg, Sheet: sheet, SheetPath: sheetPath, Vars: vars, Version: e.Version, Model: client}
+	opts := engine.Options{Config: cfg, Sheet: sheet, SheetPath: sheetPath, ConfigPath: configPath, Vars: vars, Version: e.Version, Model: client}
 
 	if args.DryRun {
 		return e.dryRun(opts)

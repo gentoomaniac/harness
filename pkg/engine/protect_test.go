@@ -1,0 +1,54 @@
+package engine
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gentoomaniac/harness/pkg/rundir"
+)
+
+// exactFix is a fix list with one exact edit.
+func exactFix(file, old, new string) string {
+	return fmt.Sprintf(`{"edits": [{"file": %q, "old": %q, "new": %q}]}`, file, old, new)
+}
+
+// A fix list is untrusted: it may not change what drives the run, whatever else the guard allows.
+func TestFixListCannotEditTheFilesThatDriveTheRun(t *testing.T) {
+	tests := []struct {
+		name, file string
+	}{
+		{"the config", "harness.toml"},
+		{"the run sheet", "sheet.yaml"},
+		{"the fix list itself", "fixes.json"},
+		{"a git hook", ".git/hooks/pre-commit"},
+		{"the git config", ".git/config"},
+		{"a git folder further down", "sub/.git/config"},
+		{"the harness folder", "harness/runs/old/state.json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ws := fourFilesRepo(t)
+			ws.write("harness.toml", "[workspace]\n")
+			ws.write("sub/.git/config", "[core]\n")
+			ws.write("harness/runs/old/state.json", "{}\n")
+			ws.write("fixes.json", exactFix(tt.file, "e", "E"))
+			engine, _ := ws.engine(applyFixesSheet(""), func(opts *Options) {
+				opts.ConfigPath = filepath.Join(ws.root, "harness.toml")
+			})
+			before, _ := os.ReadFile(filepath.Join(ws.root, tt.file)) // a git hook does not exist
+			outcome := mustRun(t, engine)
+			if outcome.Status != rundir.StatusStopped || outcome.Reason != "edit_failed" {
+				t.Fatalf("outcome = %+v", outcome)
+			}
+			if incident := readFile(t, outcome.Incident); !strings.Contains(incident, "inside a .git folder") && !strings.Contains(incident, "is protected") {
+				t.Errorf("incident:\n%s", incident)
+			}
+			if got, _ := os.ReadFile(filepath.Join(ws.root, tt.file)); string(got) != string(before) {
+				t.Errorf("%s changed to %q", tt.file, got)
+			}
+		})
+	}
+}

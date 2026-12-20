@@ -15,7 +15,8 @@ type Edit struct {
 	File, Old, New string
 }
 
-// ApplyEdits applies all edits or none. Edits of one file are applied in order, each to the
+// ApplyEdits applies all edits or none; they come from a fix list, so every path also goes
+// through RelUntrustedEdit (no .git folder, nothing protected). Edits of one file are applied in order, each to the
 // result of the one before. First every edit is checked against the files as they are; only if
 // all fit are the files written, each atomically (see rewriteAt). If a write fails, the files
 // already written are put back. Files go through the guard like every other edit, and one over
@@ -29,7 +30,7 @@ func ApplyEdits(ctx context.Context, guard *pathguard.Guard, workDir string, edi
 	originals := map[string][]byte{}
 	updated := map[string][]byte{}
 	for i, edit := range edits {
-		rel, err := guard.Rel(workDir, edit.File)
+		rel, err := guard.RelUntrustedEdit(workDir, edit.File)
 		if err != nil {
 			return nil, fmt.Errorf("edit %d: %w", i+1, err)
 		}

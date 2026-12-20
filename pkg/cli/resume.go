@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/engine"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
@@ -23,7 +24,11 @@ type ResumeArgs struct {
 // with the sheet path and variables the run recorded. The engine refuses a finished run, a
 // changed sheet or config, and a run another process drives.
 func (e Env) Resume(ctx context.Context, args ResumeArgs) (int, error) {
-	cfg, err := e.loadConfig(args.Config, "")
+	configPath, err := e.findConfig(args.Config, "")
+	if err != nil {
+		return 0, err
+	}
+	cfg, err := config.LoadWithWorkspace(configPath, e.Workspace)
 	if err != nil {
 		return 0, err
 	}
@@ -49,7 +54,7 @@ func (e Env) Resume(ctx context.Context, args ResumeArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	eng, err := engine.New(engine.Options{Config: cfg, Sheet: sheet, SheetPath: state.SheetPath, Run: run, Version: e.Version, Model: client})
+	eng, err := engine.New(engine.Options{Config: cfg, Sheet: sheet, SheetPath: state.SheetPath, ConfigPath: configPath, Run: run, Version: e.Version, Model: client})
 	if err != nil {
 		return 0, err
 	}

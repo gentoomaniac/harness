@@ -51,6 +51,9 @@ type Options struct {
 	Sheet  *runsheet.Sheet
 	// SheetPath is the sheet file; its hash is stored in state.json and checked on resume.
 	SheetPath string
+	// ConfigPath is the harness.toml the config was loaded from (empty if there was none); no
+	// fix list or model edit may change it.
+	ConfigPath string
 	// Vars override the sheet's own vars (--var).
 	Vars map[string]string
 	// Run is the run folder, made by rundir.Create (Run) or opened with rundir.Open (Resume).
@@ -183,6 +186,9 @@ func New(opts Options) (*Engine, error) {
 		configHash: hex.EncodeToString(configSum[:]),
 		workDir:    opts.Config.Workspace.WorkDir(), clock: opts.Clock, aliveInterval: opts.AliveInterval,
 		jobKillGrace: opts.JobKillGrace, jobGoTimeout: opts.JobGoTimeout,
+	}
+	if err := e.protectOwnFiles(); err != nil {
+		return nil, err
 	}
 	if opts.Model != nil {
 		limits := opts.Config.Limits

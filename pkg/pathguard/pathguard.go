@@ -23,6 +23,10 @@ type Guard struct {
 	// rootDir is the workspace root opened once, by OpenRoot, and kept until Close.
 	rootMu  sync.Mutex
 	rootDir *os.File
+
+	// protected are the paths of Protect.
+	protectMu sync.Mutex
+	protected []string
 }
 
 // New returns a Guard for root (an existing directory) and deny paths, which stay forbidden

@@ -785,6 +785,19 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     commands can write in the workspace, but they come from the sheet and the allowlist, which
     the owner wrote and trusts. Running the harness next to hostile local writers needs a
     container or a separate user, not more path checks.
+- **Protected paths for untrusted edits.** Two sources write files and are not the project's
+  owner: a `fixes.json` (from a person, a remote judge, later MCP) and the model's `edit` tool.
+  The owner's own `edit` steps are unaffected. Both go through `Guard.RelUntrustedEdit` /
+  `CheckUntrustedEdit`, which refuse, on top of the root and the deny list:
+  - any path with a `.git` component (hooks and config make git run programs);
+  - the workspace's `harness/` folder (runs, state, verdicts, backups; `rundir.HarnessFolder`);
+  - the loaded `harness.toml` (`Options.ConfigPath`), the loaded run sheet, the sheets an
+    `apply_fixes` `then` names, and the fix lists the sheet names (`fixes:`).
+  The list is built in one place, `Engine.protectOwnFiles` (`pkg/engine/protect.go`), and
+  `Guard.Protect` stores it resolved (symlinks followed, so an alias of a protected file is
+  protected too; a file that does not exist yet can be protected). A fix that could change
+  these would change what the harness does next with the project's authority, which is exactly
+  what a hostile or wrong fix list must not reach.
 - **The model's output is untrusted** (a small local model, possibly steered by hostile command
   output): its answers are checked by `ParseFinish` and the tools, capped (answer size, calls,
   time, prompt size), and everything it or a command wrote is escaped (`capout.Escape`: control,

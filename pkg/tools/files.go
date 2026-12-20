@@ -162,6 +162,9 @@ func (f Files) edit(ctx context.Context, arguments json.RawMessage) (string, err
 	if err != nil {
 		return "", err
 	}
+	if err := f.Guard.CheckUntrustedEdit(rel); err != nil {
+		return "", err
+	}
 	if err := replaceOnceAt(ctx, f.Guard, rel, f.MaxFileBytes, *args.Old, *args.New); err != nil {
 		var notSynced *syncError
 		if !errors.As(err, &notSynced) {
