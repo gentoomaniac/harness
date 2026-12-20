@@ -1092,6 +1092,11 @@ tests call it directly and the end-to-end tests run the built binary
   `harness tail -f <id>` hint and exits 0; if the child ends first, the parent exits 1 with the
   log. A detached run is never cancelled by the terminal; stop it with `kill <pid>` of the
   `harness run` process (SIGTERM; it leaves the run resumable).
+  The same machinery starts `harness resume <id> --detach` (`Env.LaunchResume`; the parent
+  waits one second for the child to fail, since a run that has a state gives no sign of a
+  start; exit code 1 of the child is a refusal, 0, 2, 3 and 4 are run results), and `Env.Launch`
+  is `run --detach` for callers that need the id and the log path instead of text (the MCP
+  server, §8). `Env.Executable` names the binary to start (tests only).
 - **`resume <run-id> [--config F] [--model NAME]`**: opens the run in the workspace of the
   config, loads the sheet from the `sheet_path` stored in `state.json` (the CLI stores the
   absolute path) with the stored `vars`, and calls `engine.Resume`, showing only the events the

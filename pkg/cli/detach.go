@@ -21,26 +21,22 @@ const (
 	// detachStartTimeout is how long a detaching `run` waits for its background process to
 	// write the run's state.json before it calls the start failed.
 	detachStartTimeout = 10 * time.Second
+	// resumeSettle is how long a detaching `resume` waits for its child to fail before it
+	// takes the child for started.
+	resumeSettle = time.Second
 )
 
 // detach starts the run in a new session as a second `harness run` of this binary that uses
-// the run folder made here, with stdout and stderr in <run>/harness-<n>.log. The parent prints the
-// run id and returns once the child has saved state.json, so that a `status` right after sees
-// the run; if the child dies first, the parent reports what the log says. The child is the one
-// that takes the run lock and drives the run, as in a foreground run; Ctrl-C in the terminal
-// does not reach it (own session).
-func (e Env) detach(run *rundir.Run, configPath string, args RunArgs) (int, error) {
-	self, err := os.Executable()
+// the run folder made here, and returns the path of its log once the child has saved
+// state.json, so that a `status` right after sees the run. See startBackground.
+func (e Env) detach(run *rundir.Run, configPath string, args RunArgs) (string, error) {
+	configPath, err := filepath.Abs(configPath)
 	if err != nil {
-		return 0, fmt.Errorf("find own binary: %w", err)
-	}
-	configPath, err = filepath.Abs(configPath)
-	if err != nil {
-		return 0, err
+		return "", err
 	}
 	sheetPath, err := filepath.Abs(args.Sheet)
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 	childArgs := []string{"run", sheetPath, "--config", configPath, "--run-id", run.ID}
 	if e.Workspace != "" {
@@ -55,10 +51,45 @@ func (e Env) detach(run *rundir.Run, configPath string, args RunArgs) (int, erro
 	for _, pair := range args.Vars {
 		childArgs = append(childArgs, "--var", pair)
 	}
+	return e.startBackground(run, childArgs, run.HasState)
+}
 
+// detachResume is detach for `harness resume`: the run has a state already, so there is no
+// sign that the child took over. It is given resumeSettle to fail; a child that ends sooner
+// with a run result (exit code 0, 2, 3 or 4) is a quick resume, one that ends with 1 (refused:
+// finished, driven by another process, sheet or config changed) is reported with its log.
+func (e Env) detachResume(run *rundir.Run, configPath string, args ResumeArgs) (string, error) {
+	configPath, err := filepath.Abs(configPath)
+	if err != nil {
+		return "", err
+	}
+	childArgs := []string{"resume", run.ID, "--config", configPath}
+	if e.Workspace != "" {
+		childArgs = append(childArgs, "--workspace", e.Workspace)
+	}
+	if args.Model != "" {
+		childArgs = append(childArgs, "--model", args.Model)
+	}
+	settled := time.Now().Add(resumeSettle)
+	return e.startBackground(run, childArgs, func() bool { return time.Now().After(settled) })
+}
+
+// startBackground starts this binary with childArgs in a new session, its stdout and stderr in
+// <run>/harness-<n>.log, and returns the log's path once ready says the child has taken over;
+// if the child dies first, it reports what the log says. The child is the one that takes the
+// run lock and drives the run, as in a foreground run; Ctrl-C in the terminal does not reach
+// it (own session).
+func (e Env) startBackground(run *rundir.Run, childArgs []string, ready func() bool) (string, error) {
+	self := e.Executable
+	if self == "" {
+		var err error
+		if self, err = os.Executable(); err != nil {
+			return "", fmt.Errorf("find own binary: %w", err)
+		}
+	}
 	log, err := createDetachLog(run)
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 	defer log.Close()
 	logPath := log.Name()
@@ -66,27 +97,36 @@ func (e Env) detach(run *rundir.Run, configPath string, args RunArgs) (int, erro
 	child.Stdout, child.Stderr = log, log
 	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := child.Start(); err != nil {
-		return 0, fmt.Errorf("start the background run: %w", err)
+		return "", fmt.Errorf("start the background run: %w", err)
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- child.Wait() }()
 
 	deadline := time.After(detachStartTimeout)
-	for !run.HasState() {
+	for !ready() {
 		select {
 		case err := <-exited:
-			if run.HasState() {
-				break // it started and ended in the time it took to look: a quick run, not a failed start
+			if ready() || ranToResult(err) {
+				return logPath, nil // it started and ended in the time it took to look: a quick run, not a failed start
 			}
 			output, _ := os.ReadFile(logPath)
-			return 0, fmt.Errorf("the background run ended before it started (%v); its output:\n%s", err, output)
+			return "", fmt.Errorf("the background run ended before it started (%v); its output:\n%s", err, output)
 		case <-deadline:
-			return 0, fmt.Errorf("the background run did not start within %s; see %s", detachStartTimeout, logPath)
+			return "", fmt.Errorf("the background run did not start within %s; see %s", detachStartTimeout, logPath)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	fmt.Fprintf(e.Stdout, "run %s\nfolder %s\nlog %s\nfollow it with: harness tail -f %s\n", run.ID, run.Dir, logPath, run.ID)
-	return 0, nil
+	return logPath, nil
+}
+
+// ranToResult is whether a child's end is the end of a run (exit code 0, 2, 3 or 4, design.md
+// §13) and not a refusal or a failure to start (1).
+func ranToResult(waitErr error) bool {
+	var exitErr *exec.ExitError
+	if waitErr == nil {
+		return true
+	}
+	return errors.As(waitErr, &exitErr) && exitErr.ExitCode() > 1
 }
 
 // createDetachLog makes the log file of this launch: the first harness-<n>.log that does not

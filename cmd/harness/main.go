@@ -76,10 +76,11 @@ type resumeCmd struct {
 	RunID  string `arg:"" name:"run-id" help:"Run id (harness runs lists them)."`
 	Config string `help:"Config file; default: harness.toml in the current directory or in --workspace." type:"path"`
 	Model  string `help:"The --model the run started with, if it had one."`
+	Detach bool   `help:"Continue in the background: return at once; output goes to <run>/harness-<n>.log."`
 }
 
 func (c *resumeCmd) Run(ctx *kong.Context, a *app) error {
-	code, err := a.env().Resume(context.Background(), gocli.ResumeArgs{RunID: c.RunID, Config: c.Config, Model: c.Model})
+	code, err := a.env().Resume(context.Background(), gocli.ResumeArgs{RunID: c.RunID, Config: c.Config, Model: c.Model, Detach: c.Detach})
 	return exit(ctx, code, err)
 }
 

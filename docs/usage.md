@@ -213,7 +213,7 @@ Prints the events of a run (the latest if no id) as the same lines `run` shows. 
 following until the run ends (`run ended` line) or you press Ctrl-C (exit 0). A run that was
 interrupted has no end, so `tail -f` of it waits for Ctrl-C.
 
-### `harness resume <run-id> [--config F] [--model NAME]`
+### `harness resume <run-id> [--config F] [--model NAME] [--detach]`
 
 Continues a run that was interrupted (exit 4), `stopped` or `escalated`: it re-attaches to the
 long job the run recorded, or runs the current step again from its start, and prints only the new
@@ -224,6 +224,11 @@ recorded, and refuses, with exit 1 and a clear message, when
 - the sheet file changed since the run started,
 - the config changed (a different `--model` counts),
 - another harness process drives the run (`locked by another harness process`).
+
+`--detach` continues the run in the background, like `run --detach`: it prints the run id, the
+folder and the log (`<run>/harness-<n>.log`) and returns. The parent cannot see the child take
+over (the run has a state already), so it waits one second for it to fail: a refusal like the
+ones above is reported with the child's log, with exit 1.
 
 ### `harness verdict <run-id> pass|fail [--fixes FILE] [--reason TEXT] [--config F]`
 

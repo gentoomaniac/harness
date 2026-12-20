@@ -22,6 +22,9 @@ type Env struct {
 	Version string
 	Stdout  io.Writer
 	Stderr  io.Writer
+	// Executable is the binary that detached runs start; empty means this process's binary.
+	// Only tests set it.
+	Executable string
 }
 
 // ParseVars turns --var values "k=v" into a map. The last of a repeated name wins.

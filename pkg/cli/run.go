@@ -51,45 +51,89 @@ type RunArgs struct {
 // Run is `harness run`. It returns the exit code of design.md §13; the error is for problems
 // that make it exit 1.
 func (e Env) Run(ctx context.Context, args RunArgs) (int, error) {
-	vars, err := ParseVars(args.Vars)
+	opts, err := e.runOptions(args)
 	if err != nil {
 		return 0, err
+	}
+	if args.DryRun {
+		return e.dryRun(opts)
+	}
+	run, eng, err := e.newRunEngine(opts, args)
+	if err != nil {
+		return 0, err
+	}
+	if args.Detach {
+		logPath, err := e.detach(run, opts.ConfigPath, args)
+		if err != nil {
+			return 0, err
+		}
+		fmt.Fprintf(e.Stdout, "run %s\nfolder %s\nlog %s\nfollow it with: harness tail -f %s\n", run.ID, run.Dir, logPath, run.ID)
+		return 0, nil
+	}
+	return e.drive(ctx, run, false, eng.Run)
+}
+
+// Launch starts the run of a sheet in a background process, as `harness run --detach` does, and
+// returns the id of the run folder it made and the path of the log of the background process.
+// The run is started when Launch returns; it is not finished.
+func (e Env) Launch(args RunArgs) (runID, logPath string, err error) {
+	args.Detach, args.DryRun = true, false
+	opts, err := e.runOptions(args)
+	if err != nil {
+		return "", "", err
+	}
+	run, _, err := e.newRunEngine(opts, args)
+	if err != nil {
+		return "", "", err
+	}
+	logPath, err = e.detach(run, opts.ConfigPath, args)
+	return run.ID, logPath, err
+}
+
+// runOptions loads the config and the sheet of a run and makes the engine's options, without
+// making the run folder.
+func (e Env) runOptions(args RunArgs) (engine.Options, error) {
+	vars, err := ParseVars(args.Vars)
+	if err != nil {
+		return engine.Options{}, err
 	}
 	sheetPath, err := filepath.Abs(args.Sheet)
 	if err != nil {
-		return 0, err
+		return engine.Options{}, err
 	}
 	configPath, err := e.findConfig(args.Config, sheetPath)
 	if err != nil {
-		return 0, err
+		return engine.Options{}, err
 	}
 	cfg, err := config.LoadWithWorkspace(configPath, e.Workspace)
 	if err != nil {
-		return 0, err
+		return engine.Options{}, err
 	}
 	if args.Model != "" {
 		cfg.Model.Name = args.Model
 	}
 	sheet, err := runsheet.Load(sheetPath, vars)
 	if err != nil {
-		return 0, err
+		return engine.Options{}, err
 	}
 	client, err := modelClient(cfg)
 	if err != nil {
-		return 0, err
+		return engine.Options{}, err
 	}
 	opts := engine.Options{Config: cfg, Sheet: sheet, SheetPath: sheetPath, ConfigPath: configPath, Vars: vars, Version: e.Version, Model: client, Parent: args.Parent}
 	opts.StartFollowup = e.followupStarter(configPath, args.Model)
+	return opts, nil
+}
 
-	if args.DryRun {
-		return e.dryRun(opts)
-	}
-	for _, warning := range Warnings(cfg, sheet) {
+// newRunEngine makes the run folder (or opens the one a detaching parent made) and the engine
+// that drives it, after the warnings about the sheet.
+func (e Env) newRunEngine(opts engine.Options, args RunArgs) (*rundir.Run, *engine.Engine, error) {
+	for _, warning := range Warnings(opts.Config, opts.Sheet) {
 		fmt.Fprintln(e.Stderr, "warning: "+warning)
 	}
-	run, err := openOrCreateRun(cfg, args.RunID)
+	run, err := openOrCreateRun(opts.Config, args.RunID)
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 	opts.Run = run
 	eng, err := engine.New(opts)
@@ -99,12 +143,9 @@ func (e Env) Run(ctx context.Context, args RunArgs) (int, error) {
 		if args.RunID == "" {
 			_ = os.RemoveAll(run.Dir)
 		}
-		return 0, err
+		return nil, nil, err
 	}
-	if args.Detach {
-		return e.detach(run, configPath, args)
-	}
-	return e.drive(ctx, run, false, eng.Run)
+	return run, eng, nil
 }
 
 // followupStarter returns what the engine calls to start the follow-up run of an apply_fixes
