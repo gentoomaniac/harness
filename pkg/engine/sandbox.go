@@ -1,0 +1,368 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/gentoomaniac/harness/pkg/config"
+	"github.com/gentoomaniac/harness/pkg/execx"
+	"github.com/gentoomaniac/harness/pkg/rundir"
+	"github.com/gentoomaniac/harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/sandbox"
+)
+
+// maxKeptOutput is how much of a container command's output the engine keeps in memory (the
+// end of it), as execx does for host commands; the full text is in the log file.
+const maxKeptOutput = 8 << 20
+
+// stepFailure is an error that fails the step with a reason instead of stopping the run.
+type stepFailure struct{ reason, detail string }
+
+func (f *stepFailure) Error() string { return f.reason + ": " + f.detail }
+
+func unavailable(format string, args ...any) *stepFailure {
+	return &stepFailure{reason: ReasonSandboxUnavailable, detail: fmt.Sprintf(format, args...)}
+}
+
+// stepBox is how one command step runs in a container (design.md §14).
+type stepBox struct {
+	imageRef, imageID string
+	network           string
+	devices           []string
+	limits            sandbox.Limits
+	tmpMax, logMax    int64
+}
+
+// sandboxOn reports whether the run's commands run in containers.
+func (e *Engine) sandboxOn() bool { return e.opts.Config.Sandbox.Enabled() }
+
+func (e *Engine) sandboxClient() sandbox.Client {
+	if e.opts.SandboxRunner != nil {
+		return sandbox.Client{Runner: e.opts.SandboxRunner}
+	}
+	return sandbox.NewClient()
+}
+
+// boxedSteps returns the command steps that run in containers: the sheet's, and those of the
+// known fixes a triage may apply.
+func (e *Engine) boxedSteps() []runsheet.Step {
+	var boxed []runsheet.Step
+	var visit func(steps []runsheet.Step)
+	visit = func(steps []runsheet.Step) {
+		for _, step := range steps {
+			if step.Kind == runsheet.KindCommand && step.Sandbox != runsheet.SandboxOff {
+				boxed = append(boxed, step)
+			}
+			for _, fixSteps := range step.KnownFixes {
+				visit(fixSteps)
+			}
+		}
+	}
+	visit(e.opts.Sheet.Steps)
+	return boxed
+}
+
+// imageRefOf is the image a step's container is made from.
+func (e *Engine) imageRefOf(step runsheet.Step) string {
+	return cmp.Or(step.Image, e.opts.Config.ImageRef())
+}
+
+// startSandbox prepares a new run's containers: it gives the run its owner id, pins every image
+// the sheet uses to its id and records the waivers. A missing podman or image is
+// sandbox_unavailable: the run does not start.
+func (e *Engine) startSandbox(ctx context.Context) error {
+	if !e.sandboxOn() {
+		return nil
+	}
+	owner := make([]byte, 6)
+	if _, err := rand.Read(owner); err != nil {
+		return fmt.Errorf("make the run's owner id: %w", err)
+	}
+	state := &rundir.SandboxState{Owner: hex.EncodeToString(owner), Images: map[string]string{}}
+	client := e.sandboxClient()
+	for _, step := range e.boxedSteps() {
+		ref := e.imageRefOf(step)
+		if _, done := state.Images[ref]; done {
+			continue
+		}
+		id, err := client.ImageID(ctx, ref)
+		if err != nil {
+			return fmt.Errorf("sandbox_unavailable: image %s: %w (build it with `harness sandbox build`, or set [sandbox] mode = \"off\")", ref, err)
+		}
+		state.Images[ref] = id
+	}
+	e.state.Sandbox = state
+	if _, err := e.containerPaths(); err != nil {
+		return fmt.Errorf("sandbox_unavailable: %w", err)
+	}
+	if err := e.event(rundir.EventSandbox, "", 0, map[string]any{"images": state.Images, "owner": state.Owner}); err != nil {
+		return err
+	}
+	for _, step := range e.opts.Sheet.Steps {
+		if step.Kind != runsheet.KindCommand {
+			continue
+		}
+		if step.Sandbox == runsheet.SandboxOff {
+			if err := e.event(rundir.EventSandboxWaiver, step.ID, 0, map[string]any{"waiver": "sandbox_off"}); err != nil {
+				return err
+			}
+		} else if cmp.Or(step.Network, e.opts.Config.Sandbox.Network) == config.NetworkHost {
+			if err := e.event(rundir.EventSandboxWaiver, step.ID, 0, map[string]any{"waiver": "network_host"}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// boxFor returns how a command step runs in a container, nil when it runs on the host.
+func (e *Engine) boxFor(step runsheet.Step) (*stepBox, error) {
+	if !e.sandboxOn() || step.Sandbox == runsheet.SandboxOff {
+		return nil, nil
+	}
+	cfg := e.opts.Config.Sandbox
+	ref := e.imageRefOf(step)
+	if e.state.Sandbox == nil || e.state.Sandbox.Images[ref] == "" {
+		return nil, unavailable("image %s was not pinned when the run started", ref)
+	}
+	box := &stepBox{
+		imageRef: ref, imageID: e.state.Sandbox.Images[ref],
+		network: cmp.Or(step.Network, cfg.Network), devices: slices.Concat(cfg.Devices, step.Devices),
+		limits: sandbox.Limits{MemoryBytes: cfg.MemoryMax.Bytes(), Pids: cmp.Or(step.PidsMax, cfg.PidsMax), CPUs: cmp.Or(step.CPUs, cfg.CPUs)},
+		tmpMax: cfg.TmpMax.Bytes(), logMax: cfg.LogMax.Bytes(),
+	}
+	if step.MemoryMax != "" {
+		memory, err := sandbox.ParseSize(step.MemoryMax)
+		if err != nil {
+			return nil, unavailable("memory_max: %v", err)
+		}
+		box.limits.MemoryBytes = memory
+	}
+	return box, nil
+}
+
+// containerPaths is what the container sees besides the workspace: the paths read-only over it,
+// the folders and files hidden, and the files whose hard links were checked.
+type containerPaths struct {
+	readOnly, hiddenDirs, hiddenFiles []string
+}
+
+// containerPaths works out the read-only and hidden paths of the workspace (design.md §14,
+// mounts): .git and a worktree's git dir, the config, the sheets, the fix lists, the
+// containerfile and the [mcp] sheets, those that exist; `harness/` and the deny paths hidden.
+// A protected or hidden file with more than one hard link is refused.
+func (e *Engine) containerPaths() (containerPaths, error) {
+	root := e.opts.Config.Workspace.Root
+	var readOnly []string
+	gitDirs, err := sandbox.GitDirs(root)
+	if err != nil {
+		return containerPaths{}, err
+	}
+	readOnly = append(readOnly, gitDirs...)
+	readOnly = append(readOnly, e.opts.ConfigPath, e.opts.SheetPath, e.opts.Config.Sandbox.Containerfile)
+	for _, step := range e.opts.Sheet.Steps {
+		if step.Kind != runsheet.KindApplyFixes {
+			continue
+		}
+		for _, name := range []string{step.Then, step.Fixes} {
+			if expanded, err := runsheet.Expand(name, e.vars, nil, false); err == nil && expanded != "" {
+				readOnly = append(readOnly, e.absolute(expanded))
+			}
+		}
+	}
+	for _, pattern := range e.opts.Config.MCP.Sheets {
+		matches, err := filepath.Glob(filepath.Join(root, pattern))
+		if err != nil {
+			return containerPaths{}, err
+		}
+		readOnly = append(readOnly, matches...)
+	}
+	for _, folder := range e.opts.Config.SheetFolders() {
+		readOnly = append(readOnly, filepath.Join(root, folder))
+	}
+
+	var present []string
+	var files []string
+	for _, path := range readOnly {
+		if path == "" || !sandbox.Within(root, path) {
+			continue
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			continue
+		}
+		if !slices.Contains(present, path) {
+			present = append(present, path)
+		}
+		if info.Mode().IsRegular() {
+			files = append(files, path)
+		}
+	}
+	sort.Strings(present)
+
+	hiddenDirs, hiddenFiles, err := sandbox.ResolveDenied(root, e.opts.Config.Workspace.Deny)
+	if err != nil {
+		return containerPaths{}, err
+	}
+	if harness := rundir.HarnessFolder(root); !slices.Contains(hiddenDirs, harness) {
+		if _, err := os.Stat(harness); err == nil {
+			hiddenDirs = append(hiddenDirs, harness)
+		}
+	}
+	if err := sandbox.CheckLinks(append(files, hiddenFiles...)); err != nil {
+		return containerPaths{}, err
+	}
+	return containerPaths{readOnly: present, hiddenDirs: hiddenDirs, hiddenFiles: hiddenFiles}, nil
+}
+
+// lifecycle is the container lifecycle of this run: every phase goes into state.json.
+func (e *Engine) lifecycle() sandbox.Lifecycle {
+	life := sandbox.Lifecycle{
+		Client: e.sandboxClient(),
+		Save: func(attempt sandbox.Attempt) error {
+			e.state.Sandbox.Container = &attempt
+			return e.save()
+		},
+		Hook: e.hooks.afterContainerPhase,
+	}
+	if e.hooks.tuneLifecycle != nil {
+		e.hooks.tuneLifecycle(&life)
+	}
+	return life
+}
+
+// abandonLeftover removes the container a crashed attempt left (design.md §14, resume).
+func (e *Engine) abandonLeftover(ctx context.Context) error {
+	if e.state.Sandbox == nil || e.state.Sandbox.Container == nil {
+		return nil
+	}
+	leftover := *e.state.Sandbox.Container
+	note, err := e.lifecycle().Abandon(ctx, leftover)
+	if err != nil {
+		return unavailable("an earlier attempt of step %s left a container that could not be cleaned up: %v", leftover.StepID, err)
+	}
+	e.state.Sandbox.Container = nil
+	if err := e.save(); err != nil {
+		return err
+	}
+	return e.event(rundir.EventContainerAbandoned, leftover.StepID, leftover.Attempt, map[string]any{"phase": leftover.Phase, "id": leftover.ID, "note": note})
+}
+
+// runInContainer runs argv, which the caller has checked against the policy, in a container
+// of its own (one per attempt) and returns what a host run would: exit code, the end of the
+// output, whether it timed out, plus the resource limit it hit. The full plain output is in
+// logPath. A step failure (stepFailure) is a sandbox that could not do what was asked.
+func (e *Engine) runInContainer(ctx context.Context, box *stepBox, stepID string, attempt int, argv []string, timeout time.Duration, logPath string) (execx.Result, error) {
+	if err := e.abandonLeftover(ctx); err != nil {
+		return execx.Result{}, err
+	}
+	if _, err := os.Lstat(logPath); err == nil {
+		return execx.Result{}, fmt.Errorf("the log %s exists already", logPath)
+	}
+	paths, err := e.containerPaths()
+	if err != nil {
+		return execx.Result{}, unavailable("%v", err)
+	}
+	cfg, owner := e.opts.Config, e.state.Sandbox.Owner
+	workspaceSum := sha256.Sum256([]byte(cfg.Workspace.Root))
+	name := fmt.Sprintf("harness-%s-%s-%d", owner, stepID, attempt)
+	plan := sandbox.Plan{
+		Name: name, Owner: owner, WorkspaceHash: hex.EncodeToString(workspaceSum[:8]), ExtraLabels: e.opts.SandboxLabels,
+		ImageID: box.imageID, Workspace: cfg.Workspace.Root, WorkDir: e.workDir,
+		ReadOnly: paths.readOnly, HiddenDirs: paths.hiddenDirs, HiddenFiles: paths.hiddenFiles,
+		Mounts: cfg.Sandbox.Mounts, Devices: box.devices, Network: box.network,
+		Limits: box.limits, TmpMax: box.tmpMax, LogPath: logPath, Argv: argv,
+	}
+	createArgs, err := plan.CreateArgs()
+	if err != nil {
+		return execx.Result{}, unavailable("%v", err)
+	}
+
+	result, err := e.lifecycle().Run(ctx, sandbox.Spec{
+		Attempt:    sandbox.Attempt{StepID: stepID, Attempt: attempt, Owner: owner, Name: name, Image: box.imageID, LogPath: logPath},
+		CreateArgs: createArgs, Limits: box.limits, Timeout: timeout, LogMax: box.logMax,
+	})
+	if result.Removed {
+		e.state.Sandbox.Container = nil
+		if saveErr := e.save(); saveErr != nil {
+			return execx.Result{}, saveErr
+		}
+	}
+	switch {
+	case errors.Is(err, sandbox.ErrUnavailable):
+		return execx.Result{}, unavailable("%v", err)
+	case err != nil:
+		return execx.Result{}, err
+	}
+
+	decoded, err := plainLog(logPath, box.logMax)
+	if err != nil {
+		return execx.Result{}, fmt.Errorf("decode the container's log: %w", err)
+	}
+	run := execx.Result{ExitCode: result.Outcome.ExitCode, TimedOut: result.TimedOut}
+	if !result.Outcome.FinishedAt.IsZero() && result.Outcome.FinishedAt.After(result.Outcome.StartedAt) {
+		run.Duration = result.Outcome.FinishedAt.Sub(result.Outcome.StartedAt)
+	}
+	switch {
+	case result.Outcome.OOMKilled:
+		run.ResourceLimit = "memory"
+	case result.LimitReason != "":
+		run.ResourceLimit = result.LimitReason
+	}
+	if run.ResourceLimit == sandbox.LimitLogMax {
+		run.IncompleteWhy = "the log passed log_max and the command was stopped"
+	} else if decoded.Incomplete {
+		run.IncompleteWhy = "the output is incomplete: " + decoded.Reason
+	}
+	tail, startsMidLine, err := readTail(logPath, maxKeptOutput)
+	if err != nil {
+		return execx.Result{}, fmt.Errorf("read the output: %w", err)
+	}
+	run.Output, run.Truncated, run.TailStartsAtLine = tail, int64(len(tail)) == maxKeptOutput, !startsMidLine
+
+	err = e.event(rundir.EventContainer, stepID, attempt, map[string]any{
+		"id": result.Attempt.ID, "image": box.imageID, "exit": run.ExitCode, "oom_killed": result.Outcome.OOMKilled,
+		"resource_limit": run.ResourceLimit, "network": box.network,
+	})
+	return run, err
+}
+
+// plainLog rewrites the conmon log at path as the plain text the process wrote (mode 0600). A
+// missing log is an empty output.
+func plainLog(path string, budget int64) (sandbox.DecodeResult, error) {
+	raw, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return sandbox.DecodeResult{}, nil
+	}
+	if err != nil {
+		return sandbox.DecodeResult{}, err
+	}
+	defer raw.Close()
+	plain, err := os.OpenFile(path+".plain", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return sandbox.DecodeResult{}, err
+	}
+	decoded, err := decodeInto(raw, plain, budget)
+	if err != nil {
+		os.Remove(plain.Name())
+		return sandbox.DecodeResult{}, err
+	}
+	return decoded, os.Rename(plain.Name(), path)
+}
+
+// decodeInto decodes raw into plain and closes plain.
+func decodeInto(raw io.Reader, plain *os.File, budget int64) (sandbox.DecodeResult, error) {
+	decoded, err := sandbox.DecodeLog(raw, plain, budget)
+	return decoded, errors.Join(err, plain.Close())
+}

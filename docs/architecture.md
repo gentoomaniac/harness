@@ -483,7 +483,7 @@ flowchart LR
 
 Details and the research behind the choices: [design.md](design.md) §12.
 
-## 11. Sandbox: every command in a container *(planned, R23)*
+## 11. Sandbox: every command in a container *(plain `command` steps built; R23)*
 
 Every attempt of every step runs in a rootless podman container of its own, from the
 project's image, never on the host root. When the command ends the container ends, and with
@@ -494,8 +494,8 @@ stops or removes containers whose id it recorded.
 
 ```mermaid
 flowchart LR
-    Engine["engine"] --> Execx["execx<br/>(policy check)"]
-    Execx -- "create, save id,<br/>start, inspect, rm" --> Pod["podman"]
+    Engine["engine<br/>(policy check)"] --> Sbx["pkg/sandbox<br/>(Lifecycle, Plan)"]
+    Sbx -- "create, save id,<br/>init, check cgroup,<br/>start, inspect, rm" --> Pod["podman"]
     Pod --> Ctr["container per attempt<br/>harness-&lt;owner&gt;-&lt;step&gt;-&lt;n&gt;<br/>(podman-init as PID 1)"]
     Ctr -- "rw" --> WS[("workspace")]
     Ctr -. "ro" .-> Ro[(".git, config, sheets,<br/>listed host paths")]
@@ -504,6 +504,10 @@ flowchart LR
     Conmon["conmon"] -- "log, exit code" --> Run[("run folder")]
     Ctr --- Conmon
 ```
+
+Built so far: plain `command` steps (`mode = "off"` by default until the rest lands: long
+jobs and their watcher, the disk watch, the socket walk, the identity checks). The picture
+is the same for them.
 
 A native backend from kernel features (namespaces, systemd user scopes) is designed as the
 fallback for machines without podman.

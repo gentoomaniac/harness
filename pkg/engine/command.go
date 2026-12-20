@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -15,6 +16,7 @@ import (
 	"github.com/gentoomaniac/harness/pkg/expect"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/sandbox"
 )
 
 // checkAllowed splits a command line and applies the policy. The error says why it may not run.
@@ -28,21 +30,42 @@ func (e *Engine) checkAllowed(cmdline string) ([]string, error) {
 
 // runCommandLine runs a command line from the sheet in the working directory, its full output
 // going to logPath (none if empty). A refused command is not an error: refusal says why.
-func (e *Engine) runCommandLine(ctx context.Context, stepID string, attempt int, cmdline string, timeout time.Duration, logPath string) (result execx.Result, refusal string, err error) {
+// A non-nil box runs it in a container of its own, else it runs on the host.
+func (e *Engine) runCommandLine(ctx context.Context, box *stepBox, stepID string, attempt int, cmdline string, timeout time.Duration, logPath string) (result execx.Result, refusal string, err error) {
 	argv, err := e.checkAllowed(cmdline)
 	if err != nil {
 		return execx.Result{}, err.Error(), nil
 	}
-	result, err = e.runLogged(ctx, stepID, attempt, argv, cmdline, timeout, logPath)
+	result, err = e.runLogged(ctx, box, stepID, attempt, argv, cmdline, timeout, logPath)
 	return result, "", err
 }
 
 // runLogged runs argv, which the caller has checked against the policy, with the command and
 // command_end events around it; cmdline is how the events name the command.
-func (e *Engine) runLogged(ctx context.Context, stepID string, attempt int, argv []string, cmdline string, timeout time.Duration, logPath string) (execx.Result, error) {
+func (e *Engine) runLogged(ctx context.Context, box *stepBox, stepID string, attempt int, argv []string, cmdline string, timeout time.Duration, logPath string) (execx.Result, error) {
 	if err := e.event(rundir.EventCommand, stepID, attempt, map[string]any{"command": cmdline, "log": logPath}); err != nil {
 		return execx.Result{}, err
 	}
+	var result execx.Result
+	var err error
+	if box != nil {
+		result, err = e.runInContainer(ctx, box, stepID, attempt, argv, timeout, logPath)
+	} else {
+		result, err = e.runOnHost(ctx, argv, timeout, logPath)
+	}
+	if err != nil {
+		return result, err
+	}
+	err = e.event(rundir.EventCommandEnd, stepID, attempt, map[string]any{
+		"exit": result.ExitCode, "last_line": lastLine(logPath, result.Output), "duration_ms": result.Duration.Milliseconds(),
+		"timed_out": result.TimedOut, "incomplete": result.Incomplete, "group_not_cleaned": result.GroupNotCleaned,
+		"resource_limit": result.ResourceLimit,
+	})
+	return result, err
+}
+
+// runOnHost runs argv on the host, its full output going to logPath (none if empty).
+func (e *Engine) runOnHost(ctx context.Context, argv []string, timeout time.Duration, logPath string) (execx.Result, error) {
 	var log io.Writer
 	if logPath != "" {
 		file, err := rundir.CreateFile(logPath)
@@ -52,15 +75,7 @@ func (e *Engine) runLogged(ctx context.Context, stepID string, attempt int, argv
 		defer file.Close()
 		log = file
 	}
-	result, err := e.runArgv(ctx, argv, timeout, log, nil)
-	if err != nil {
-		return result, err
-	}
-	err = e.event(rundir.EventCommandEnd, stepID, attempt, map[string]any{
-		"exit": result.ExitCode, "last_line": lastLine(logPath, result.Output), "duration_ms": result.Duration.Milliseconds(),
-		"timed_out": result.TimedOut, "incomplete": result.Incomplete, "group_not_cleaned": result.GroupNotCleaned,
-	})
-	return result, err
+	return e.runArgv(ctx, argv, timeout, log, nil)
 }
 
 // runArgv runs argv in the working directory without asking the policy: callers did that, or
@@ -76,7 +91,11 @@ func (e *Engine) runCommandStep(ctx context.Context, step runsheet.Step, attempt
 	if err != nil {
 		return stepResult{}, err
 	}
-	result, err := e.runChecked(ctx, step.ID, attempt, step.Command, step.Timeout.Std(), step.Expect, logPath)
+	box, err := e.boxFor(step)
+	if failure := (*stepFailure)(nil); errors.As(err, &failure) {
+		return failed(step.Command, failure.reason, failure.detail), nil
+	}
+	result, err := e.runChecked(ctx, box, step.ID, attempt, step.Command, step.Timeout.Std(), step.Expect, logPath)
 	if err != nil || !result.ok() {
 		return result, err
 	}
@@ -84,8 +103,13 @@ func (e *Engine) runCommandStep(ctx context.Context, step runsheet.Step, attempt
 }
 
 // runChecked runs a command line and applies expect to what it left behind.
-func (e *Engine) runChecked(ctx context.Context, stepID string, attempt int, cmdline string, timeout time.Duration, ex expect.Expect, logPath string) (stepResult, error) {
-	run, refusal, err := e.runCommandLine(ctx, stepID, attempt, cmdline, timeout, logPath)
+// A non-nil box runs the command in a container (see runCommandLine).
+func (e *Engine) runChecked(ctx context.Context, box *stepBox, stepID string, attempt int, cmdline string, timeout time.Duration, ex expect.Expect, logPath string) (stepResult, error) {
+	run, refusal, err := e.runCommandLine(ctx, box, stepID, attempt, cmdline, timeout, logPath)
+	var failure *stepFailure
+	if errors.As(err, &failure) {
+		return failed(cmdline, failure.reason, failure.detail), nil
+	}
 	if err != nil {
 		return stepResult{}, err
 	}
@@ -98,20 +122,38 @@ func (e *Engine) runChecked(ctx context.Context, stepID string, attempt int, cmd
 		result.Failures = []string{fmt.Sprintf("timed out after %s", timeout)}
 		return result, nil
 	}
+	if run.ResourceLimit != "" {
+		result.Reason = ReasonResourceLimit
+		result.Failures = []string{resourceLimitMessage(run.ResourceLimit)}
+		return result, nil
+	}
 	got := expect.Result{ExitCode: run.ExitCode, Output: string(run.Output), OutputFile: logPath}
-	return e.checkExpect(stepID, attempt, result, ex, got, run.Incomplete)
+	incompleteWhy := run.IncompleteWhy
+	if run.Incomplete {
+		incompleteWhy = "output is incomplete: a process outside the command's process group kept the output pipe open"
+	}
+	return e.checkExpect(stepID, attempt, result, ex, got, incompleteWhy)
+}
+
+// resourceLimitMessage says which limit a command hit.
+func resourceLimitMessage(limit string) string {
+	if limit == sandbox.LimitLogMax {
+		return "the command's log grew past [sandbox] log_max and the command was stopped"
+	}
+	return "the command used more " + limit + " than its limit and was killed"
 }
 
 // checkExpect applies ex to the outcome of a command and records the expect event. Output the
-// harness could not read to its end (incomplete) fails the step: the check would run on a
-// guess. File checks go through pathguard (workspace root and deny list).
-func (e *Engine) checkExpect(stepID string, attempt int, result stepResult, ex expect.Expect, got expect.Result, incomplete bool) (stepResult, error) {
+// harness could not read to its end (incompleteWhy says why, empty if it could) fails the step:
+// the check would run on a guess. File checks go through pathguard (workspace root and deny
+// list).
+func (e *Engine) checkExpect(stepID string, attempt int, result stepResult, ex expect.Expect, got expect.Result, incompleteWhy string) (stepResult, error) {
 	outcome := expect.CheckResolving(ex, got, func(path string) (string, error) {
 		return e.guard.ResolveFrom(e.workDir, path)
 	})
 	failures := outcome.Failures
-	if incomplete {
-		failures = append(failures, "output is incomplete: a process outside the command's process group kept the output pipe open")
+	if incompleteWhy != "" {
+		failures = append(failures, incompleteWhy)
 	}
 	if len(failures) > 0 {
 		result.Reason = ReasonExpectFailed

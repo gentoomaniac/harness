@@ -511,7 +511,7 @@ func (e *Engine) settleJob(ctx context.Context, w *jobWait) (stepResult, error) 
 		return stepResult{}, err
 	}
 	got := expect.Result{ExitCode: exit.Code, Output: string(result.Output), OutputFile: w.job.LogPath}
-	if result, err = e.checkExpect(step.ID, w.attempt, result, step.Expect, got, false); err != nil || !result.ok() {
+	if result, err = e.checkExpect(step.ID, w.attempt, result, step.Expect, got, ""); err != nil || !result.ok() {
 		return result, err
 	}
 	return e.applyCapture(step, result), nil

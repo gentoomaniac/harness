@@ -1930,6 +1930,43 @@ to `off`.
   reason; so does a log the harness stopped for passing `log_max`. The engine rewrites
   `outputs/<step>-<n>.log` with the plain text (mode 0600) and fails the step's check on an
   incomplete one.
+- **`Plan.CreateArgs`** (`plan.go`) builds the `podman create` argv: `--pull never`, name and
+  the labels `harness.owner` and `harness.workspace` (tests add `harness.test=1`), `--init`,
+  `--userns keep-id`, `--cap-drop all`, `--security-opt no-new-privileges`, `--read-only`,
+  `--tmpfs /run`, `--tmpfs /tmp:rw,exec,mode=1777,size=<tmp_max>` (`exec` because build tools
+  run what they build there), `--memory` with an equal `--memory-swap` (no swap), `--pids-limit`,
+  `--cpus`, `--network`, `HOME`, `XDG_CACHE_HOME` and `TMPDIR` set to `/tmp`, the k8s-file log
+  at the attempt's `outputs/<step>-<n>.log` (no `max-size`), the working directory, and, only
+  with devices, `--device` each and `--group-add keep-groups`. Mounts use `--mount`, not `-v`
+  (a colon in a path would break `-v`); a path with a comma, a quote or a newline is refused
+  because `--mount`'s syntax cannot carry it. The image is the id pinned at run start.
+- **Mounts** (`engine/sandbox.go`, `containerPaths`): the workspace read-write at its own path;
+  read-only over it, when they exist and lie inside it: the workspace's `.git` (a `.git` file
+  of a worktree also mounts the git dir it names and that one's common dir), the config, the
+  sheet, the fix lists and `then` sheets the sheet names, the `[sandbox] containerfile`, the
+  files that match `[mcp] sheets` and their static folders; `[sandbox] mounts` read-only at
+  their own paths; the workspace's `harness/` folder and the deny paths (globs expanded at the
+  start of every attempt) hidden by an empty read-only tmpfs (folders) or `/dev/null` (files).
+  The tmpfs mount says `notmpcopyup`: without it podman copies the folder's content into the
+  tmpfs, which would show exactly what is meant to be hidden (found by a failing probe, see
+  the learning log). A protected or hidden file with more than one hard link stops the run at
+  its start. Not built yet: the identity file and `harness/violation`, protected paths that do
+  not exist yet, the socket walk; a repository whose top lies above `workspace.root` is not
+  visible in the container at all.
+- **The engine** (`engine/sandbox.go`): a run with `mode = "on"` resolves every image its
+  command steps use (and those of their `known_fixes`) to an id at its start, gets a random
+  owner id, and writes both to `state.json` (`sandbox.owner`, `sandbox.images`,
+  `sandbox.container` for the attempt in flight) and into a `sandbox` event; a missing podman
+  or image ends the start with `sandbox_unavailable` and the build command, before any state
+  is written. Waivers are events (`sandbox_waiver`: `sandbox_off` for a step, `network_host`).
+  Each `command` step attempt then runs `Lifecycle.Run`; the event `container` records its id,
+  exit code and OOM flag, and `command_end` carries `resource_limit`. The conmon log is
+  rewritten as plain text by `DecodeLog`. Memory over the limit and a log over `log_max` end
+  the step as `resource_limit`; a container or limit that cannot be had as `sandbox_unavailable`.
+  Verify commands, packet commands and status commands still run on the host (they are not
+  `command` steps).
+- **Resume** of a plain attempt: the next step start calls `Lifecycle.Abandon` on the
+  recorded container (event `container_abandoned`), then runs as a new attempt.
 - **`pkg/sandbox/sandboxtest`** builds the test image `localhost/harness-test:<hash>` from a
   Containerfile in the package, `FROM` an image already present locally (`alpine` or
   `busybox`; with `--pull=never`, so nothing is ever downloaded), and removes the containers a

@@ -33,6 +33,11 @@ const (
 	// ReasonRecoveryRequired is an apply_fixes step that could not put the files back after a
 	// failure: it is not retried, not triaged, and a person has to look (the backups are named).
 	ReasonRecoveryRequired = "recovery_required"
+	// ReasonResourceLimit is a command that hit a limit of its container (memory) or whose log
+	// passed log_max; ReasonSandboxUnavailable one whose container could not be made or limited
+	// as asked, so the command did not run (design.md §14).
+	ReasonResourceLimit      = "resource_limit"
+	ReasonSandboxUnavailable = "sandbox_unavailable"
 	// ReasonStatusUnreliable is a long job whose status output cannot be trusted before the start.
 	ReasonStatusUnreliable = "status_unreliable"
 )

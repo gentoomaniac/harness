@@ -809,6 +809,20 @@ machine, 2026-12-20):
   a job because a job is worth keeping; a plain step is cheap to run again, and a half-run
   command can have changed the workspace in ways the log does not show. So `Abandon` removes
   the container (stopping it first when it still runs) and the step makes a new attempt.
+- **A tmpfs over a folder copies the folder into itself (found 2026-12-20).** The first engine
+  test failed with `crun: write: No space left on device`, and only for the `harness/` folder
+  that was meant to be hidden under a 4 KiB tmpfs. Bisecting the `podman create` flags showed why:
+  podman copies the existing content of a mount's destination into a new tmpfs (`tmpcopyup`,
+  the default), so the tmpfs was not empty, and the 4 KiB filled up. With a larger size it would
+  have worked and shown `harness/runs/...`, the run's `state.json` included. The hidden-folder
+  mount now says `notmpcopyup`, and the boundary test reads `harness/runs/*/state.json` from
+  inside the container. The lesson: the failing size was the only symptom of a leak that a
+  green test with a generous size would have hidden. Test the boundary (can the command read
+  it?), not only the mount.
+- **An OOM kill takes one process, not the container.** A first memory test used
+  `head ... > /tmp/big; echo survived` and printed `survived`: the kernel killed `head`, the shell
+  went on. The container's `OOMKilled` flag was set, which is what `resource_limit` reads,
+  so the step failed correctly; the test now `exec`s the writer so the exit code too is 137.
 - **The log format is simple, and silence is the risk.** conmon's k8s-file records are
   `<time> <stream> <F|P> <text>`, one per write of the process, `P` for a piece of a line. A
   decoder that lets a line grow without bound, or quietly drops a record it cannot read, would

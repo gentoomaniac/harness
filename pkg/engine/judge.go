@@ -207,7 +207,7 @@ func (e *Engine) buildPacket(ctx context.Context, step runsheet.Step, attempt in
 	if err != nil {
 		return stepResult{}, err
 	}
-	result, err := e.runChecked(ctx, step.ID, attempt, step.Packet.Command, step.Timeout.Std(), step.Packet.Expect, logPath)
+	result, err := e.runChecked(ctx, nil, step.ID, attempt, step.Packet.Command, step.Timeout.Std(), step.Packet.Expect, logPath)
 	if err != nil || !result.ok() || len(step.Checks) == 0 {
 		return result, err
 	}
@@ -215,7 +215,7 @@ func (e *Engine) buildPacket(ctx context.Context, step runsheet.Step, attempt in
 	if err := checks.Compile(); err != nil {
 		return failed(step.Packet.Command, ReasonExpectFailed, err.Error()), nil
 	}
-	return e.checkExpect(step.ID, attempt, result, checks, expect.Result{}, false)
+	return e.checkExpect(step.ID, attempt, result, checks, expect.Result{}, "")
 }
 
 // judgeRequest is request.md: what the judge (a person, a tool or a model) needs to decide,
@@ -288,7 +288,7 @@ func (e *Engine) callJudge(ctx context.Context, step runsheet.Step, attempt int,
 	if err != nil {
 		return stepResult{}, err
 	}
-	run, err := e.runLogged(ctx, step.ID, attempt, argv, cmdline, step.Timeout.Std(), logPath)
+	run, err := e.runLogged(ctx, nil, step.ID, attempt, argv, cmdline, step.Timeout.Std(), logPath)
 	if err != nil {
 		return stepResult{}, err
 	}

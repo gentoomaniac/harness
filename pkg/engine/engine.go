@@ -23,6 +23,7 @@ import (
 	"github.com/gentoomaniac/harness/pkg/report"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/sandbox"
 )
 
 const (
@@ -83,6 +84,10 @@ type Options struct {
 	// and linked already, it only has to be driven, normally by a background process of the
 	// CLI. A sheet with a `then` needs it.
 	StartFollowup func(ctx context.Context, followup Followup) error
+	// SandboxRunner runs podman for the sandbox; nil means the podman of PATH. Tests give a fake.
+	SandboxRunner sandbox.Runner
+	// SandboxLabels are extra `key=value` labels of every container (tests add harness.test=1).
+	SandboxLabels []string
 	// Clock is the time source; nil means real time.
 	Clock Clock
 	// AliveInterval is how often a job without a waiter (after a resume) is checked; default 3s.
@@ -164,6 +169,11 @@ type testHooks struct {
 	// (the PID is saved), "releasing" (the state says the release is under way, the go file does
 	// not exist yet) "released" (the go file exists, the state does not say `running` yet) and "running" (the state says so).
 	afterLaunchStage func(stage string) error
+	// afterContainerPhase is called after each phase of a container's launch is saved
+	// (sandbox.Phase); its error ends the run there, as a crash would. tuneLifecycle changes the
+	// container lifecycle before it is used (fake cgroup folders).
+	afterContainerPhase func(sandbox.Phase) error
+	tuneLifecycle       func(*sandbox.Lifecycle)
 	// beforeAbortSignal is called after an abort verdict is saved and before the wrapper is
 	// signalled.
 	beforeAbortSignal func() error
@@ -294,6 +304,9 @@ func (e *Engine) Run(ctx context.Context) (Outcome, error) {
 		}
 		e.state.JudgeRound = parentState.JudgeRound // one limit for the whole chain
 	}
+	if err := e.startSandbox(ctx); err != nil {
+		return Outcome{}, err
+	}
 	if err := e.save(); err != nil {
 		return Outcome{}, err
 	}
@@ -319,6 +332,9 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 	state, err := e.checkResumable()
 	if err != nil {
 		return Outcome{}, err
+	}
+	if e.sandboxOn() && state.Sandbox == nil {
+		return Outcome{}, fmt.Errorf("run %s started without the sandbox; start a new run", e.run.ID)
 	}
 	e.vars = state.Vars
 	e.opts.LiteralVars = state.LiteralVars

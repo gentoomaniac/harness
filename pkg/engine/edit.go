@@ -25,5 +25,5 @@ func (e *Engine) verify(ctx context.Context, step runsheet.Step, attempt int, de
 	if err != nil {
 		return stepResult{}, err
 	}
-	return e.runChecked(ctx, step.ID, attempt, step.Verify.Command, step.Timeout.Std(), step.Verify.Expect, logPath)
+	return e.runChecked(ctx, nil, step.ID, attempt, step.Verify.Command, step.Timeout.Std(), step.Verify.Expect, logPath)
 }

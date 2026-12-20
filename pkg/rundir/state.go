@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gentoomaniac/harness/pkg/execx"
+	"github.com/gentoomaniac/harness/pkg/sandbox"
 )
 
 // Status is where a run stands.
@@ -69,6 +70,17 @@ type JobState struct {
 	BaselineID string `json:"baseline_id"`
 }
 
+// SandboxState is a run's bookkeeping of its containers (design.md §14).
+type SandboxState struct {
+	// Owner is the random id of this run in container names and labels.
+	Owner string `json:"owner"`
+	// Images maps each image reference the sheet uses to the image id it had at the start of the
+	// run; containers are created from the id.
+	Images map[string]string `json:"images"`
+	// Container is the attempt whose container may still exist; nil once it is removed.
+	Container *sandbox.Attempt `json:"container,omitempty"`
+}
+
 // JudgeWait is the judge round a run waits for a verdict of (judge mode stop): the step, the
 // number of the round, its folder judge/round-<n> (with request.md) and the folder the verdict
 // is read from, which is the round folder unless judge.verdict_dir says otherwise.
@@ -104,6 +116,8 @@ type State struct {
 	Counters map[string]StepCounters `json:"counters"`
 	Captured map[string]string       `json:"captured"`
 	Job      *JobState               `json:"job,omitempty"`
+	// Sandbox is set when the run's commands run in containers.
+	Sandbox *SandboxState `json:"sandbox,omitempty"`
 	// Parent and Followup are run ids of the chain of design.md §5 (apply_fixes).
 	Parent   string `json:"parent,omitempty"`
 	Followup string `json:"followup,omitempty"`

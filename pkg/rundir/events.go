@@ -53,6 +53,14 @@ const (
 	EventJobLaunch = "job_launch"
 	// EventJobAbandoned records that a resume dropped a job whose launch was not finished.
 	EventJobAbandoned = "job_abandoned"
+	// EventSandbox records the images (by id) a run's containers use, at its start;
+	// EventSandboxWaiver a boundary the config or a step lifts (design.md §14); EventContainer
+	// the end of one attempt's container; EventContainerAbandoned the removal of what a crashed
+	// attempt left.
+	EventSandbox            = "sandbox"
+	EventSandboxWaiver      = "sandbox_waiver"
+	EventContainer          = "container"
+	EventContainerAbandoned = "container_abandoned"
 	// EventTimeoutOverruled records that a recorded timeout was dropped: the job's exit file
 	// says it ended before the deadline (design.md §5).
 	EventTimeoutOverruled = "timeout_overruled"

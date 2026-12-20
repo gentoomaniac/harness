@@ -62,6 +62,10 @@ type Result struct {
 	// is left of its process group was not killed (see groupLeader).
 	GroupNotCleaned bool
 	Duration        time.Duration
+	// ResourceLimit and IncompleteWhy are set by the sandbox, not by Run: the limit the command
+	// hit ("memory", "log_max") and why Output cannot be trusted to be everything.
+	ResourceLimit string
+	IncompleteWhy string
 }
 
 // Run runs spec.Argv without a shell, with stdin on /dev/null and in its own process group.
