@@ -472,7 +472,7 @@ func (e *Engine) finish(outcome Outcome) (Outcome, error) {
 // writeReport stores report.md of the ended run. The run is over whatever happens here, so a
 // failure is a warning in the journal, not an error of the run.
 func (e *Engine) writeReport() {
-	rep, err := report.Build(e.run, e.opts.Sheet.Report.FailureNames, e.clock.Now())
+	rep, err := report.Build(context.Background(), e.run, e.opts.Sheet.Report.FailureNames, e.clock.Now())
 	if err == nil {
 		err = report.Write(e.run, rep)
 	}

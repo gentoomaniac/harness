@@ -1121,7 +1121,13 @@ that died) has a report too, marked as not ended.
 
 `report.Build` reads `state.json` and streams `events.jsonl` once (`Run.EachEvent`: one line in
 memory at a time, a line over 64 KiB or not JSON is skipped and counted, a torn last line is not
-read), so a journal of any size costs the same memory. It folds the events into a `Report` (the
+read and counted too), so a journal of any size costs the same memory. It takes a context and
+looks at it every 256 lines; the MCP tool passes its request context with a 30 s deadline.
+`state.json` (4 MiB at most), the journal and the sheet (1 MiB) are read as regular files opened
+with `O_NOFOLLOW` (`rundir.ReadRegularFile`; a FIFO or a link is refused, not followed). The sheet
+path is state-derived, so `BuildForRun` reads the sheet only if `pathguard` finds it inside the
+run's workspace without a symlink, and opens it with `OpenBeneath`; otherwise the report has no
+failure names and a note says why. It folds the events into a `Report` (the
 JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rules:
 - A step row is made by `step_start`/`step_end` (known-fix steps too, named
   `<step>-fix-<id>-<n>`, with `fix_of`; the totals of steps reached and passed skip them); its time is the sum of its attempts, its tokens come from the
@@ -1132,10 +1138,26 @@ JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rule
   stopped run name their incident, counted once per file.
 - Job time is the sum of `command_end` durations plus `job_start` to `job_end` of long jobs
   (a job still running counts up to now); model time the sum of `model_ms`.
-- Unattended means the journal has no `resume` event.
-- The sheet's `report.failure_names` come from the sheet in `state.json`; `BuildForRun` leaves
-  them out if the sheet is gone. Every text that reaches Markdown goes through
-  `capout.OneLine` (escaped, one line, 80 characters) and `|` is escaped for tables.
+- A `step_start` that repeats the attempt number of the step's running attempt is a resume that
+  re-attached to its job, not a new attempt: it is not counted and the step keeps its first
+  start time; likewise a second `job_start` of a running job.
+- Unattended is `yes` when the journal has no `resume` event, `no` when it has one, and
+  `unknown` when the evidence is incomplete and shows none.
+- **Incomplete evidence:** lines that were skipped (torn, over-long, not JSON) or an ended run
+  whose journal has no `run_end` set `Report.Incomplete`. Every count then prints as `≥ N`, and
+  the report and the summary block (also the MCP fallback) carry a warning line.
+- **Caps** keep memory and output bounded however long the journal is: 500 step rows, 100
+  incident files, 50 verdict rows, 64 failure types. What is beyond is only counted
+  (`Report.Omitted`, `+N more` in the report, counts then `≥`); the totals (tokens, calls, time,
+  warnings) stay exact. Per-step state exists only for the kept steps.
+- The sheet's `report.failure_names` come from the sheet in `state.json` (see above).
+- **Escaping:** every text that came from a command, a model, a verdict, an MCP result or a
+  sheet is shown in a Markdown **code span**, after `capout.OneLine` (escaped, one line, 80
+  characters). In a span a `#`, a link, HTML or emphasis is plain text, so no value can make
+  a heading, a link, HTML or another table cell. The characters that could end the span or
+  the cell are replaced by look-alikes first: a backtick by `'`, `|` by `¦`, `\` by `＼`. A
+  code span was chosen over backslash-escaping each Markdown character: report.md stays
+  readable in a terminal, and the rule is one function.
 - `report.Summarizer` is the seam for the optional model-written summary (R2): an interface
   nothing implements and nothing calls yet.
 

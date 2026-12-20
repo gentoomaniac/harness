@@ -12,18 +12,25 @@ import (
 const maxCellRunes = 80
 
 // Markdown renders the report. Every text that came from a command, a model or a sheet goes
-// through clean: report.md is read in terminals and pasted into notes.
+// through clean: report.md is read in terminals, pasted into notes and shown by MCP clients.
 func (r *Report) Markdown() string {
 	var out strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&out, format+"\n", args...) }
+	count := r.count
 
 	line("# Run report %s\n", clean(r.RunID))
 	if r.Running {
-		line("**This run has not ended** (status %s). The numbers are as of this report; build it again later with `harness report %s`.\n", clean(r.Status), clean(r.RunID))
+		line("**This run has not ended** (status %s). The numbers are as of this report; build it again later with `harness report %s`.\n", clean(r.Status), safe(r.RunID))
+	}
+	if r.Incomplete != "" {
+		line("**Incomplete evidence:** %s. Counts marked with ≥ are lower bounds.\n", safe(r.Incomplete))
 	}
 	line("- sheet: %s", clean(r.Sheet))
+	if r.FailureNamesNote != "" {
+		line("- note: %s", safe(r.FailureNamesNote))
+	}
 	line("- result: %s%s", clean(r.Status), reasonSuffix(r.Reason))
-	line("- unattended: %s", yesNo(r.Unattended))
+	line("- unattended: %s", r.Unattended)
 	line("- started: %s, wall time %s", r.StartedAt.UTC().Format(time.RFC3339), duration(r.Time.WallSeconds))
 	if r.Parent != "" {
 		line("- follows up run: %s", clean(r.Parent))
@@ -47,8 +54,11 @@ func (r *Report) Markdown() string {
 		if step.FixOf != "" {
 			kind += ", fix of " + step.FixOf
 		}
-		line("| %s | %s | %s | %d | %d | %d | %d | %d/%d | %s |", clean(step.ID), clean(kind), clean(outcome),
-			step.Attempts, step.Retries, step.Triage, step.Nudges, step.TokensIn, step.TokensOut, duration(step.Seconds))
+		line("| %s | %s | %s | %s | %s | %s | %s | %s/%s | %s |", clean(step.ID), clean(kind), clean(outcome),
+			count(step.Attempts), count(step.Retries), count(step.Triage), count(step.Nudges), count(step.TokensIn), count(step.TokensOut), duration(step.Seconds))
+	}
+	if r.Omitted.Steps > 0 {
+		line("\n+%d more step starts of steps beyond the first %d are counted in the totals but not listed.", r.Omitted.Steps, maxSteps)
 	}
 
 	line("\n## Failures caught\n")
@@ -58,19 +68,25 @@ func (r *Report) Markdown() string {
 		line("| failure type | name | failures | retries | triage calls | escalations | incidents |")
 		line("|---|---|---|---|---|---|---|")
 		for _, failure := range r.Failures {
-			line("| %s | %s | %d | %d | %d | %d | %d |", clean(failure.Type), clean(failure.Name),
-				failure.Failures, failure.Retries, failure.Triage, failure.Escalations, failure.Incidents)
+			line("| %s | %s | %s | %s | %s | %s | %s |", clean(failure.Type), clean(failure.Name),
+				count(failure.Failures), count(failure.Retries), count(failure.Triage), count(failure.Escalations), count(failure.Incidents))
 		}
+	}
+	if r.Omitted.FailureEvents > 0 {
+		line("\n+%d more failure counts of types beyond the first %d are not listed.", r.Omitted.FailureEvents, maxFailureTypes)
+	}
+	if r.Omitted.Incidents > 0 {
+		line("\n+%d more incident files beyond the first %d are not counted above.", r.Omitted.Incidents, maxIncidents)
 	}
 
 	m, t := r.Model, r.Time
 	line("\n## Model and time\n")
-	line("- model calls: %d (%d requests, %d nudges, %d MCP tool calls)", m.Calls, m.Requests, m.Nudges, m.MCPCalls)
-	line("- tokens: %d in, %d out", m.TokensIn, m.TokensOut)
+	line("- model calls: %s (%s requests, %s nudges, %s MCP tool calls)", count(m.Calls), count(m.Requests), count(m.Nudges), count(m.MCPCalls))
+	line("- tokens: %s in, %s out", count(m.TokensIn), count(m.TokensOut))
 	line("- model time %s (%s of wall time), job time %s (%s)", duration(t.ModelSeconds), percent(t.ModelSeconds, t.WallSeconds), duration(t.JobSeconds), percent(t.JobSeconds, t.WallSeconds))
 
 	line("\n## Judge and fixes\n")
-	line("- judge rounds: %d", r.Judge.Rounds)
+	line("- judge rounds: %s", count(r.Judge.Rounds))
 	for _, verdict := range r.Judge.Verdicts {
 		fixes := ""
 		if verdict.Fixes != "" {
@@ -78,7 +94,10 @@ func (r *Report) Markdown() string {
 		}
 		line("  - round %d: %s%s", verdict.Round, clean(verdict.Verdict), fixes)
 	}
-	line("- fix rounds applied: %d (%d edits)", r.Judge.FixRounds, r.Judge.FixEdits)
+	if r.Omitted.Verdicts > 0 {
+		line("  - +%d more verdicts beyond the first %d are not listed", r.Omitted.Verdicts, maxVerdicts)
+	}
+	line("- fix rounds applied: %s (%s edits)", count(r.Judge.FixRounds), count(r.Judge.FixEdits))
 
 	line("\n## Summary block\n")
 	line("Paste this into research notes.\n")
@@ -107,7 +126,7 @@ func (r *Report) SummaryBlock() string {
 		if failure.Name != "" {
 			name = failure.Name + " " + failure.Type
 		}
-		caught = append(caught, fmt.Sprintf("%s x%d", clean(name), failure.Failures))
+		caught = append(caught, fmt.Sprintf("%s x%s", clean(name), r.count(failure.Failures)))
 	}
 	if len(caught) == 0 {
 		caught = []string{"none"}
@@ -119,14 +138,26 @@ func (r *Report) SummaryBlock() string {
 
 	var out strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&out, format+"\n", args...) }
-	line("- run %s: **%s**%s, unattended: %s", clean(r.RunID), clean(r.Status), reasonSuffix(r.Reason), yesNo(r.Unattended))
-	line("- steps: %d of %s passed, %d attempts, %d retries", passed, stepTotal(r.StepsTotal, r.stepsReachedCount()), attempts, retries)
+	count := r.count
+	if r.Incomplete != "" {
+		line("- **incomplete evidence:** %s; counts marked ≥ are lower bounds", safe(r.Incomplete))
+	}
+	line("- run %s: %s%s, unattended: %s", clean(r.RunID), clean(r.Status), reasonSuffix(r.Reason), r.Unattended)
+	line("- steps: %s of %s passed, %s attempts, %s retries", count(passed), stepTotal(r.StepsTotal, r.stepsReachedCount()), count(attempts), count(retries))
 	line("- failures caught: %s", strings.Join(caught, ", "))
-	line("- harness interventions: %d triage calls, %d nudges, %d escalations", triage, nudges, escalations)
+	line("- harness interventions: %s triage calls, %s nudges, %s escalations", count(triage), count(nudges), count(escalations))
 	line("- judge: %d rounds (%s), %d fix rounds", r.Judge.Rounds, orNone(strings.Join(verdicts, ", ")), r.Judge.FixRounds)
-	line("- model: %d calls, %d tokens in, %d out", r.Model.Calls, r.Model.TokensIn, r.Model.TokensOut)
+	line("- model: %s calls, %s tokens in, %s out", count(r.Model.Calls), count(r.Model.TokensIn), count(r.Model.TokensOut))
 	line("- time: wall %s, model %s (%s), jobs %s (%s)", duration(r.Time.WallSeconds), duration(r.Time.ModelSeconds), percent(r.Time.ModelSeconds, r.Time.WallSeconds), duration(r.Time.JobSeconds), percent(r.Time.JobSeconds, r.Time.WallSeconds))
 	return out.String()
+}
+
+// count prints a number, as a lower bound ("≥ 3") when the report is partial.
+func (r *Report) count(n int) string {
+	if r.partial() {
+		return fmt.Sprintf("≥ %d", n)
+	}
+	return fmt.Sprint(n)
 }
 
 func (r *Report) stepsReached() string {
@@ -151,10 +182,25 @@ func stepTotal(total, reached int) string {
 	return fmt.Sprint(total)
 }
 
-// clean makes a text of the journal or the sheet safe for one cell: escaped, on one line, cut,
-// and without the character that ends a table cell.
+// lookalikes replace the three characters that could end a code span or a table cell or escape
+// the end of a span; a code span cannot hold a backtick, and a trailing backslash is
+// unpredictable in tables. They run before OneLine, which writes control characters as \uXXXX.
+var lookalikes = strings.NewReplacer("`", "'", "|", "¦", `\`, "＼")
+
+// safe makes an untrusted text (command output, model text, a verdict, the sheet) one short
+// line without a character that could end a code span or a table cell.
+func safe(text string) string {
+	return capout.OneLine(lookalikes.Replace(text), maxCellRunes)
+}
+
+// clean is safe as a Markdown code span, which is how report.md shows every untrusted value:
+// inside a span a heading marker, a link, HTML or emphasis is plain text, so no value can
+// change the structure of the report or of the page that shows it. Empty text stays empty.
 func clean(text string) string {
-	return strings.ReplaceAll(capout.OneLine(text, maxCellRunes), "|", `\|`)
+	if text = safe(text); text != "" {
+		return "`" + text + "`"
+	}
+	return ""
 }
 
 func reasonSuffix(reason string) string {
@@ -162,13 +208,6 @@ func reasonSuffix(reason string) string {
 		return ""
 	}
 	return " (" + clean(reason) + ")"
-}
-
-func yesNo(value bool) string {
-	if value {
-		return "yes"
-	}
-	return "no"
 }
 
 func orNone(text string) string {

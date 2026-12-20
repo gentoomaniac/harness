@@ -5,6 +5,7 @@ package rundir
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -268,6 +269,9 @@ func Latest(workspaceRoot string, deny []string) (*Run, error) {
 	return Open(workspaceRoot, deny, ids[len(ids)-1])
 }
 
+// WorkspaceRoot is the real path of the workspace the run lives in.
+func (r *Run) WorkspaceRoot() string { return r.root }
+
 // Path joins parts to the run folder.
 func (r *Run) Path(parts ...string) string {
 	return filepath.Join(append([]string{r.Dir}, parts...)...)
@@ -388,6 +392,45 @@ func (r *Run) Unlock() {
 		r.lock.Close() // closing the descriptor drops the flock
 		r.lock = nil
 	}
+}
+
+// openRegular opens a file for reading if it is a regular file and not a symlink: a link or a
+// FIFO put in a run folder is refused, not followed or waited on.
+func openRegular(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", path)
+	}
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+// ReadRegularFile reads a regular file that is not a symlink, and refuses one longer than
+// maxBytes. Use it for files that a run or a project could have swapped for something else.
+func ReadRegularFile(path string, maxBytes int64) ([]byte, error) {
+	file, err := openRegular(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return ReadAllBounded(file, path, maxBytes)
+}
+
+// ReadAllBounded reads r to its end and fails if it is longer than maxBytes; name is for the
+// error message.
+func ReadAllBounded(r io.Reader, name string, maxBytes int64) ([]byte, error) {
+	content, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err == nil && int64(len(content)) > maxBytes {
+		err = fmt.Errorf("%s is longer than %d bytes", name, maxBytes)
+	}
+	return content, err
 }
 
 // WriteFileAtomically writes through a temp file in the same folder, fsyncs it and renames it,

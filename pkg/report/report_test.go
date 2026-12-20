@@ -1,6 +1,7 @@
 package report
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -64,12 +65,12 @@ func TestBuildCountsPerStepAndPerFailureType(t *testing.T) {
 	end := start.Add(10 * time.Second)
 	run := journalRun(t, rundir.State{Status: rundir.StatusEscalated, Steps: 4, EndedAt: &end, Parent: "20261220-090000"}, journal)
 
-	rep, err := Build(run, map[string]string{"expect_failed": "F3"}, start.Add(time.Hour))
+	rep, err := Build(context.Background(), run, map[string]string{"expect_failed": "F3"}, start.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if rep.Running || !rep.Unattended || rep.Reason != "expect_failed" || rep.Time.WallSeconds != 10 {
+	if rep.Running || rep.Unattended != "yes" || rep.Reason != "expect_failed" || rep.Time.WallSeconds != 10 {
 		t.Errorf("header wrong: %+v", rep)
 	}
 	check := rep.Steps[1]
@@ -87,9 +88,9 @@ func TestBuildCountsPerStepAndPerFailureType(t *testing.T) {
 
 	markdown := rep.Markdown()
 	for _, fragment := range []string{
-		"# Run report " + run.ID, "- follows up run: 20261220-090000", "| check | command | failed (expect_failed) | 2 | 1 | 1 | 1 | 300/20 | 5s |",
-		"| expect_failed | F3 | 2 | 1 | 1 | 1 | 1 |", "- steps: 1 of 4 passed, 3 attempts, 1 retries", "F3 expect_failed x2",
-		"- run " + run.ID + ": **escalated** (expect_failed), unattended: yes",
+		"# Run report `" + run.ID + "`", "- follows up run: `20261220-090000`", "| `check` | `command` | `failed (expect_failed)` | 2 | 1 | 1 | 1 | 300/20 | 5s |",
+		"| `expect_failed` | `F3` | 2 | 1 | 1 | 1 | 1 |", "- steps: 1 of 4 passed, 3 attempts, 1 retries", "`F3 expect_failed` x2",
+		"- run `" + run.ID + "`: `escalated` (`expect_failed`), unattended: yes",
 	} {
 		if !strings.Contains(markdown, fragment) {
 			t.Errorf("report lacks %q:\n%s", fragment, markdown)
@@ -107,11 +108,11 @@ func TestAResumeMakesTheRunAttendedAndARunningRunSaysSo(t *testing.T) {
 1s job_start wait
 2s resume wait
 `)
-	rep, err := Build(run, nil, start.Add(30*time.Second))
+	rep, err := Build(context.Background(), run, nil, start.Add(30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Unattended || !rep.Running || rep.Time.WallSeconds != 30 || rep.Time.JobSeconds != 29 || rep.Steps[0].Outcome != "running" {
+	if rep.Unattended != "no" || !rep.Running || rep.Time.WallSeconds != 30 || rep.Time.JobSeconds != 29 || rep.Steps[0].Outcome != "running" {
 		t.Errorf("running report wrong: %+v", rep)
 	}
 	if markdown := rep.Markdown(); !strings.Contains(markdown, "has not ended") || !strings.Contains(markdown, "0 of 1+") {
@@ -124,19 +125,19 @@ func TestUntrustedTextIsEscapedAndCapped(t *testing.T) {
 0s step_start `+"a\\u001b[31m|b"+` "kind":"command"
 1s verdict x "round":1,"verdict":"`+strings.Repeat("v", 500)+`"
 `)
-	rep, err := Build(run, nil, start)
+	rep, err := Build(context.Background(), run, nil, start)
 	if err != nil {
 		t.Fatal(err)
 	}
 	markdown := rep.Markdown()
-	if strings.ContainsRune(markdown, 0x1b) || strings.Contains(markdown, strings.Repeat("v", 100)) || !strings.Contains(markdown, `a\u001b[31m\|b`) {
+	if strings.ContainsRune(markdown, 0x1b) || strings.Contains(markdown, strings.Repeat("v", 100)) || !strings.Contains(markdown, "`a\\u001b[31m¦b`") {
 		t.Errorf("text was not escaped and capped:\n%s", markdown)
 	}
 }
 
 func TestWriteStoresReportMd(t *testing.T) {
 	run := journalRun(t, rundir.State{Status: rundir.StatusDone}, "0s run_start -")
-	rep, err := Build(run, nil, start)
+	rep, err := Build(context.Background(), run, nil, start)
 	if err != nil {
 		t.Fatal(err)
 	}

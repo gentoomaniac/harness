@@ -120,9 +120,12 @@ type State struct {
 	Version      string     `json:"version"`
 }
 
+// maxStateBytes is the largest state.json LoadState reads; the engine's own is far smaller.
+const maxStateBytes = 4 << 20
+
 // LoadState reads state.json.
 func (r *Run) LoadState() (*State, error) {
-	content, err := os.ReadFile(r.Path(stateFile))
+	content, err := ReadRegularFile(r.Path(stateFile), maxStateBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read state of run %s: %w", r.ID, err)
 	}

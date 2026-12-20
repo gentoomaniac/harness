@@ -327,12 +327,17 @@ type Report struct {
 	Report string `json:"report"`
 }
 
-func (s *Server) report(_ context.Context, _ *mcp.CallToolRequest, args RunIDArgs) (*mcp.CallToolResult, Report, error) {
+// reportTimeout bounds how long building a report may take, whatever the size of the journal.
+const reportTimeout = 30 * time.Second
+
+func (s *Server) report(ctx context.Context, _ *mcp.CallToolRequest, args RunIDArgs) (*mcp.CallToolResult, Report, error) {
 	run, err := s.env.OpenRun(args.RunID)
 	if err != nil {
 		return nil, Report{}, err
 	}
-	rep, err := report.BuildForRun(run, time.Now())
+	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
+	defer cancel()
+	rep, err := report.BuildForRun(ctx, run, time.Now())
 	if err != nil {
 		return nil, Report{}, err
 	}

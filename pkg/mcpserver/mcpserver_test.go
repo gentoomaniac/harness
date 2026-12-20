@@ -158,10 +158,10 @@ func TestRunStatusListRunsAndReport(t *testing.T) {
 
 	report, errText := call(t, session, "report", map[string]any{"run_id": id})
 	text, _ := report["report"].(string)
-	if errText != "" || !strings.Contains(text, "| greet | command | ok |") {
+	if errText != "" || !strings.Contains(text, "| `greet` | `command` | `ok` |") {
 		t.Errorf("report = %q, %q", text, errText)
 	}
-	if !strings.Contains(text, "# Run report "+id) || !strings.Contains(text, "## Summary block") {
+	if !strings.Contains(text, "# Run report `"+id+"`") || !strings.Contains(text, "## Summary block") {
 		t.Errorf("the answer is not the run report:\n%s", text)
 	}
 }

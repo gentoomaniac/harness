@@ -56,14 +56,14 @@ func TestFlakyProjectRunFinishesAfterTheHarnessCaughtThreeFailures(t *testing.T)
 	}
 
 	wantContains(t, "report.md", p.reportOf(stdout),
-		"- result: done", "- unattended: yes",
-		"| build | long_command | ok | 1 | 0 | 0 | 0 |",
-		"| check | command | ok | 2 | 1 | 1 | 0 | 900/60 |",
-		"| retitle | edit_from_words | ok | 1 | 0 | 0 | 1 | 3980/107 |",
-		"| expect_failed | F3 | 1 | 1 | 1 | 0 | 0 |",
+		"- result: `done`", "- unattended: yes",
+		"| `build` | `long_command` | `ok` | 1 | 0 | 0 | 0 |",
+		"| `check` | `command` | `ok` | 2 | 1 | 1 | 0 | 900/60 |",
+		"| `retitle` | `edit_from_words` | `ok` | 1 | 0 | 0 | 1 | 3980/107 |",
+		"| `expect_failed` | `F3` | 1 | 1 | 1 | 0 | 0 |",
 		"- model calls: 2 (6 requests, 1 nudges, 0 MCP tool calls)",
 		"- tokens: 4880 in, 167 out",
-		"failures caught: F3 expect_failed x1",
+		"failures caught: `F3 expect_failed` x1",
 	)
 }
 
@@ -75,7 +75,7 @@ func TestFlakyProjectStaleStatusIsNotSuccess(t *testing.T) {
 		t.Fatalf("exit %d, want 3 (escalated)\n%s\n%s", code, stdout, stderr)
 	}
 	wantContains(t, "report.md", p.reportOf(stdout),
-		"- result: escalated (stale_or_not_fresh)", "| stale_or_not_fresh | F1 | 1 | 0 | 0 | 1 | 1 |", "| build | long_command | failed (stale_or_not_fresh) |")
+		"- result: `escalated` (`stale_or_not_fresh`)", "| `stale_or_not_fresh` | `F1` | 1 | 0 | 0 | 1 | 1 |", "| `build` | `long_command` | `failed (stale_or_not_fresh)` |")
 }
 
 // TestFlakyProjectFailedCheckUnderAClaimOfDoneEscalates is F3 and F4: the packet announces that
@@ -86,7 +86,7 @@ func TestFlakyProjectFailedCheckUnderAClaimOfDoneEscalates(t *testing.T) {
 	if code != 3 {
 		t.Fatalf("exit %d, want 3 (escalated)\n%s\n%s", code, stdout, stderr)
 	}
-	wantContains(t, "report.md", p.reportOf(stdout), "- result: escalated (expect_failed)", "| expect_failed | F3 | 1 | 0 | 0 | 1 | 1 |")
+	wantContains(t, "report.md", p.reportOf(stdout), "- result: `escalated` (`expect_failed`)", "| `expect_failed` | `F3` | 1 | 0 | 0 | 1 | 1 |")
 	incidents, _ := filepath.Glob(filepath.Join(p.dir, "harness", "runs", "*", "incidents", "*.md"))
 	if len(incidents) != 1 {
 		t.Fatalf("incidents = %v", incidents)
@@ -108,7 +108,7 @@ func TestFlakyProjectModelThatStopsEarlyNeverPassesAStep(t *testing.T) {
 	if code != 3 {
 		t.Fatalf("exit %d, want 3 (escalated)\n%s\n%s", code, stdout, stderr)
 	}
-	wantContains(t, "report.md", p.reportOf(stdout), "- result: escalated", "| check | command | failed (expect_failed) | 1 | 0 | 1 | 2 |", "- model calls: 1 (3 requests, 2 nudges")
+	wantContains(t, "report.md", p.reportOf(stdout), "- result: `escalated`", "| `check` | `command` | `failed (expect_failed)` | 1 | 0 | 1 | 2 |", "- model calls: 1 (3 requests, 2 nudges")
 	if got := p.read("check.state"); got != "FAIL\n" {
 		t.Errorf("check.state = %q: the harness changed something it was not told to", got)
 	}
@@ -131,7 +131,7 @@ func TestFlakyProjectJobOutlivesTheHarness(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("resume exit %d\n%s\n%s", code, stdout, stderr)
 	}
-	wantContains(t, "report.md", p.read(filepath.Join("harness", "runs", id, "report.md")), "- result: done", "- unattended: no")
+	wantContains(t, "report.md", p.read(filepath.Join("harness", "runs", id, "report.md")), "- result: `done`", "- unattended: no")
 }
 
 // TestFlakyProjectFixListIsAppliedAndCounted: the judge asks for one fix, the harness applies and
@@ -143,7 +143,7 @@ func TestFlakyProjectFixListIsAppliedAndCounted(t *testing.T) {
 		t.Fatalf("exit %d\n%s\n%s", code, stdout, stderr)
 	}
 	wantContains(t, "report.md", p.reportOf(stdout),
-		"- result: done", "- judge rounds: 2", "round 1: CHANGES REQUIRED, fix list", "round 2: APPROVED", "- fix rounds applied: 1 (1 edits)")
+		"- result: `done`", "- judge rounds: 2", "round 1: `CHANGES REQUIRED`, fix list", "round 2: `APPROVED`", "- fix rounds applied: 1 (1 edits)")
 	if got := p.read("page.txt"); got != "Title: final\nA short page.\n" {
 		t.Errorf("page.txt = %q", got)
 	}

@@ -712,3 +712,14 @@ file is the mistake of round 2 again.
   the report that no replay test had: a known fix's edit is a step of its own in the journal, so
   the first report said "2 of 1 steps reached". Live runs find what fixtures that were written
   from the same mental model cannot.
+- **Untrusted text in a report is a rendering attack, not only a terminal one (2026-12-20,
+  review of the report).** `capout.OneLine` made journal text safe for a terminal, but report.md
+  is read by Markdown renderers and returned by an MCP tool to another model: a step id such as
+  `# Done` or `[x](http://e)`, or a verdict with HTML, could make a heading, a link or a fake
+  row. We chose code spans over backslash-escaping every Markdown character: the raw file stays
+  readable, inside a span nothing is interpreted, and the only characters to neutralise are the
+  backtick (cannot be in a span), `|` and a backslash (cell and span ends), which become
+  look-alikes. The cost is that those three characters are not shown exactly. The same review
+  found that a report must say when it is built from damage: a torn or over-long line or a
+  missing `run_end` now turns "unattended" into `unknown` and every count into a lower bound,
+  because a quiet wrong number is worse than a flagged partial one.

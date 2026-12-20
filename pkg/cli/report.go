@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -15,7 +16,7 @@ func (e Env) Report(id string, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	rep, err := report.BuildForRun(run, time.Now())
+	rep, err := report.BuildForRun(context.Background(), run, time.Now())
 	if err != nil {
 		return err
 	}

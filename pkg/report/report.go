@@ -5,9 +5,15 @@ package report
 
 import (
 	"cmp"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"syscall"
 	"time"
 
+	"github.com/gentoomaniac/harness/pkg/pathguard"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
@@ -34,8 +40,17 @@ type Report struct {
 	// Parent and Followup are the runs this one follows up and the run it started.
 	Parent   string `json:"parent,omitempty"`
 	Followup string `json:"followup,omitempty"`
-	// Unattended is true when nobody had to resume the run or hand in a verdict: no resume event.
-	Unattended bool `json:"unattended"`
+	// Unattended is "yes" when nobody had to resume the run or hand in a verdict (no resume
+	// event), "no" when somebody had, and "unknown" when the journal is incomplete and shows no
+	// resume.
+	Unattended string `json:"unattended"`
+	// Incomplete says why the journal cannot be trusted to be whole (lines that could not be
+	// read, no run_end for an ended run); every count is then a lower bound. Empty if whole.
+	Incomplete string `json:"incomplete,omitempty"`
+	// Omitted counts what the caps below left out of the lists; the totals still include it.
+	Omitted Omitted `json:"omitted"`
+	// FailureNamesNote says why the sheet's failure names are not shown, if they are not.
+	FailureNamesNote string `json:"failure_names_note,omitempty"`
 	// StepsTotal is the number of steps of the sheet (0 if unknown).
 	StepsTotal int         `json:"steps_total"`
 	Steps      []StepRow   `json:"steps"`
@@ -47,6 +62,28 @@ type Report struct {
 	// read (too long or damaged).
 	Warnings     int `json:"warnings"`
 	SkippedLines int `json:"skipped_lines"`
+}
+
+// The caps on what a report keeps in memory and prints, however long the journal is.
+const (
+	maxSteps        = 500
+	maxIncidents    = 100
+	maxVerdicts     = 50
+	maxFailureTypes = 64
+)
+
+// Omitted counts, per list, the records beyond the caps (design.md §9). Steps counts the step
+// starts of steps that got no row; FailureEvents the counts of failure types that got no row.
+type Omitted struct {
+	Steps         int `json:"steps,omitempty"`
+	Incidents     int `json:"incidents,omitempty"`
+	Verdicts      int `json:"verdicts,omitempty"`
+	FailureEvents int `json:"failure_events,omitempty"`
+}
+
+// partial reports whether the counts shown are lower bounds.
+func (r *Report) partial() bool {
+	return r.Incomplete != "" || r.Omitted.Steps > 0 || r.Omitted.Incidents > 0 || r.Omitted.FailureEvents > 0
 }
 
 // StepRow is one step, or one step of a known fix, in the order it first started.
@@ -118,8 +155,8 @@ type VerdictRow struct {
 }
 
 // Build reads the run and counts. failureNames is the sheet's report.failure_names; now ends the
-// wall time of a run that has not ended.
-func Build(run *rundir.Run, failureNames map[string]string, now time.Time) (*Report, error) {
+// wall time of a run that has not ended. It stops with the error of ctx when ctx ends.
+func Build(ctx context.Context, run *rundir.Run, failureNames map[string]string, now time.Time) (*Report, error) {
 	state, err := run.LoadState()
 	if err != nil {
 		return nil, err
@@ -127,27 +164,84 @@ func Build(run *rundir.Run, failureNames map[string]string, now time.Time) (*Rep
 	rep := &Report{
 		RunID: run.ID, Sheet: state.SheetPath, Status: string(state.Status), Running: state.EndedAt == nil,
 		StartedAt: state.StartedAt, EndedAt: state.EndedAt, Parent: state.Parent, Followup: state.Followup,
-		Unattended: true, StepsTotal: state.Steps,
+		Unattended: "yes", StepsTotal: state.Steps,
 	}
 	counting := newCounting(rep, failureNames)
-	rep.SkippedLines, err = run.EachEvent(counting.add)
+	rep.SkippedLines, err = run.EachEvent(ctx, counting.add)
 	if err != nil {
 		return nil, err
+	}
+	switch {
+	case rep.SkippedLines > 0:
+		rep.Incomplete = fmt.Sprintf("%d journal lines could not be read", rep.SkippedLines)
+	case state.EndedAt != nil && !counting.sawRunEnd:
+		rep.Incomplete = "the run has ended but its journal has no run_end"
+	}
+	if rep.Incomplete != "" && rep.Unattended == "yes" {
+		rep.Unattended = "unknown"
 	}
 	counting.finish(now)
 	return rep, nil
 }
 
+// maxSheetBytes is the largest sheet BuildForRun reads for the failure names.
+const maxSheetBytes = 1 << 20
+
 // BuildForRun is Build for a caller that has only the run: the sheet it started from supplies
-// the failure names. A sheet that is gone or no longer loads leaves the names out.
-func BuildForRun(run *rundir.Run, now time.Time) (*Report, error) {
-	var names map[string]string
-	if state, err := run.LoadState(); err == nil {
-		if sheet, err := runsheet.Load(state.SheetPath, state.Vars); err == nil {
-			names = sheet.Report.FailureNames
-		}
+// the failure names. The sheet path comes from state.json, so the sheet is read only if it is a
+// regular file inside the run's workspace, reached without a symlink; otherwise the report has
+// no failure names and says why.
+func BuildForRun(ctx context.Context, run *rundir.Run, now time.Time) (*Report, error) {
+	state, err := run.LoadState()
+	if err != nil {
+		return nil, err
 	}
-	return Build(run, names, now)
+	names, sheetErr := sheetFailureNames(run, state)
+	rep, err := Build(ctx, run, names, now)
+	if err != nil {
+		return nil, err
+	}
+	if sheetErr != nil {
+		rep.FailureNamesNote = "the sheet's failure names are not shown: " + sheetErr.Error()
+	}
+	return rep, nil
+}
+
+func sheetFailureNames(run *rundir.Run, state *rundir.State) (map[string]string, error) {
+	guard, err := pathguard.New(run.WorkspaceRoot(), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer guard.Close()
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	rel, err := guard.RelNoSymlinks(cwd, state.SheetPath)
+	if err != nil {
+		return nil, err
+	}
+	root, err := guard.OpenRoot()
+	if err != nil {
+		return nil, err
+	}
+	file, err := pathguard.OpenBeneath(root, rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", filepath.Base(state.SheetPath))
+	}
+	content, err := rundir.ReadAllBounded(file, filepath.Base(state.SheetPath), maxSheetBytes)
+	if err != nil {
+		return nil, err
+	}
+	sheet, err := runsheet.Parse(content, state.Vars)
+	if err != nil {
+		return nil, err
+	}
+	return sheet.Report.FailureNames, nil
 }
 
 // Write stores the Markdown of the report as report.md of the run.
@@ -155,95 +249,125 @@ func Write(run *rundir.Run, rep *Report) error {
 	return rundir.WriteFileAtomically(run.Path("report.md"), []byte(rep.Markdown()), 0o600)
 }
 
-// counting folds the events of one run into a Report.
+// stepState is a step's row with what the counting needs to build it.
+type stepState struct {
+	row         StepRow
+	lastAttempt int
+	running     bool      // an attempt started and has not ended
+	startedAt   time.Time // of the running attempt: the first start if it was started again
+	jobRunning  bool
+	jobStarted  time.Time
+	lastReason  string // failure type of the last failed attempt
+}
+
+// counting folds the events of one run into a Report. Its memory is bounded by the caps, not by
+// the journal: what is beyond a cap is only counted.
 type counting struct {
 	rep          *Report
 	failureNames map[string]string
-	steps        map[string]*StepRow
-	stepOrder    []string // step ids in the order they first showed up
+	steps        map[string]*stepState
+	stepOrder    []string  // step ids in the order they first showed up
+	overflowStep stepState // takes the events of steps beyond maxSteps; never shown
 	failures     map[string]*FailedRow
+	overflowFail FailedRow                  // takes the counts of failure types beyond maxFailureTypes; never shown
 	incidents    map[string]map[string]bool // failure type -> incident paths
-	startedAt    map[string]time.Time       // step id -> start of its running attempt
-	jobStartedAt map[string]time.Time       // step id -> start of its running job
-	lastReason   map[string]string          // step id -> failure type of its last failed attempt
+	incidentSeen int
+	sawRunEnd    bool
 }
 
 func newCounting(rep *Report, failureNames map[string]string) *counting {
 	return &counting{
-		rep: rep, failureNames: failureNames, steps: map[string]*StepRow{}, failures: map[string]*FailedRow{},
-		incidents: map[string]map[string]bool{}, startedAt: map[string]time.Time{},
-		jobStartedAt: map[string]time.Time{}, lastReason: map[string]string{},
+		rep: rep, failureNames: failureNames, steps: map[string]*stepState{}, failures: map[string]*FailedRow{},
+		incidents: map[string]map[string]bool{},
 	}
 }
 
-func (c *counting) step(id string) *StepRow {
-	row, ok := c.steps[id]
-	if !ok {
-		row = &StepRow{ID: id, Outcome: "running"}
-		c.steps[id] = row
-		c.stepOrder = append(c.stepOrder, id)
+// step returns the state of a step; a step beyond the cap gets the shared overflow state.
+func (c *counting) step(id string) *stepState {
+	if state, ok := c.steps[id]; ok {
+		return state
 	}
-	return row
+	if len(c.steps) >= maxSteps {
+		return &c.overflowStep
+	}
+	state := &stepState{row: StepRow{ID: id, Outcome: "running"}}
+	c.steps[id] = state
+	c.stepOrder = append(c.stepOrder, id)
+	return state
 }
 
 func (c *counting) failure(reason string) *FailedRow {
 	reason = cmp.Or(reason, "unknown") // a retry or triage whose step_end the journal lost
-	row, ok := c.failures[reason]
-	if !ok {
-		row = &FailedRow{Type: reason, Name: c.failureNames[reason]}
-		c.failures[reason] = row
+	if row, ok := c.failures[reason]; ok {
+		return row
 	}
+	if len(c.failures) >= maxFailureTypes {
+		c.rep.Omitted.FailureEvents++
+		return &c.overflowFail
+	}
+	row := &FailedRow{Type: reason, Name: c.failureNames[reason]}
+	c.failures[reason] = row
 	return row
 }
 
 func (c *counting) add(event map[string]any) {
 	rep := c.rep
-	stepID, at := text(event, "step"), eventTime(event)
+	stepID, at, attempt := text(event, "step"), eventTime(event), number(event, "attempt")
 	switch text(event, "type") {
 	case rundir.EventStepStart:
-		row := c.step(stepID)
-		row.Kind, row.FixOf = text(event, "kind"), text(event, "fix_of")
-		row.Attempts++
-		row.Outcome = "running"
-		c.startedAt[stepID] = at
+		step := c.step(stepID)
+		if step == &c.overflowStep {
+			rep.Omitted.Steps++
+		}
+		step.row.Kind, step.row.FixOf = text(event, "kind"), text(event, "fix_of")
+		// A resume that re-attaches to a running job writes the step's start again: the same
+		// attempt, not a new one, and it began at the first start.
+		if step.running && attempt != 0 && attempt == step.lastAttempt {
+			return
+		}
+		step.row.Attempts++
+		step.row.Outcome = "running"
+		step.lastAttempt, step.running, step.startedAt = attempt, true, at
 	case rundir.EventStepEnd:
-		row := c.step(stepID)
-		if started, ok := c.startedAt[stepID]; ok {
-			row.Seconds += at.Sub(started).Seconds()
-			delete(c.startedAt, stepID)
+		step := c.step(stepID)
+		if step.running {
+			step.row.Seconds += at.Sub(step.startedAt).Seconds()
+			step.running = false
 		}
 		if flag(event, "ok") {
-			row.Outcome, row.Reason = "ok", ""
+			step.row.Outcome, step.row.Reason = "ok", ""
 			return
 		}
 		reason := text(event, "reason")
-		row.Outcome, row.Reason = "failed", reason
-		c.lastReason[stepID] = reason
+		step.row.Outcome, step.row.Reason, step.lastReason = "failed", reason, reason
 		c.failure(reason).Failures++
 	case rundir.EventRetry:
-		c.step(stepID).Retries++
-		c.failure(c.lastReason[stepID]).Retries++
+		step := c.step(stepID)
+		step.row.Retries++
+		c.failure(step.lastReason).Retries++
 	case rundir.EventTriage:
-		c.step(stepID).Triage++
-		c.failure(c.lastReason[stepID]).Triage++
+		step := c.step(stepID)
+		step.row.Triage++
+		c.failure(step.lastReason).Triage++
 	case rundir.EventEscalation:
 		reason := text(event, "reason")
 		c.failure(reason).Escalations++
 		c.noteIncident(reason, text(event, "incident"))
 	case rundir.EventRunEnd:
+		c.sawRunEnd = true
 		rep.Reason = text(event, "reason")
 		c.noteIncident(rep.Reason, text(event, "incident"))
 	case rundir.EventNudge:
-		c.step(stepID).Nudges++
+		c.step(stepID).row.Nudges++
 		rep.Model.Nudges++
 	case rundir.EventModelCall:
 		rep.Model.Requests++
 	case rundir.EventModelResult:
-		row := c.step(stepID)
+		step := c.step(stepID)
 		in, out := number(event, "tokens_in"), number(event, "tokens_out")
-		row.ModelCalls++
-		row.TokensIn += in
-		row.TokensOut += out
+		step.row.ModelCalls++
+		step.row.TokensIn += in
+		step.row.TokensOut += out
 		rep.Model.Calls++
 		rep.Model.TokensIn += in
 		rep.Model.TokensOut += out
@@ -253,15 +377,21 @@ func (c *counting) add(event map[string]any) {
 	case rundir.EventCommandEnd:
 		rep.Time.JobSeconds += float64(number(event, "duration_ms")) / 1000
 	case rundir.EventJobStart:
-		c.jobStartedAt[stepID] = at
+		if step := c.step(stepID); !step.jobRunning { // a re-attach keeps the first start
+			step.jobRunning, step.jobStarted = true, at
+		}
 	case rundir.EventJobEnd:
-		if started, ok := c.jobStartedAt[stepID]; ok {
-			rep.Time.JobSeconds += at.Sub(started).Seconds()
-			delete(c.jobStartedAt, stepID)
+		if step := c.step(stepID); step.jobRunning {
+			rep.Time.JobSeconds += at.Sub(step.jobStarted).Seconds()
+			step.jobRunning = false
 		}
 	case rundir.EventJudgeRound:
 		rep.Judge.Rounds++
 	case rundir.EventVerdict:
+		if len(rep.Judge.Verdicts) >= maxVerdicts {
+			rep.Omitted.Verdicts++
+			return
+		}
 		rep.Judge.Verdicts = append(rep.Judge.Verdicts, VerdictRow{Round: number(event, "round"), Verdict: text(event, "verdict"), Fixes: text(event, "fixes")})
 	case rundir.EventFixesApplied:
 		rep.Judge.FixRounds++
@@ -269,23 +399,26 @@ func (c *counting) add(event map[string]any) {
 	case rundir.EventWarning:
 		rep.Warnings++
 	case rundir.EventResume:
-		rep.Unattended = false
+		rep.Unattended = "no"
 	}
 }
 
 // noteIncident counts an incident file once per failure type: an escalation and the run_end
-// that follows it name the same one.
+// that follows it name the same one. Beyond maxIncidents files it only counts them as omitted.
 func (c *counting) noteIncident(reason, path string) {
-	if path == "" {
+	if path == "" || c.incidents[reason][path] {
+		return
+	}
+	if c.incidentSeen >= maxIncidents {
+		c.rep.Omitted.Incidents++
 		return
 	}
 	if c.incidents[reason] == nil {
 		c.incidents[reason] = map[string]bool{}
 	}
-	if !c.incidents[reason][path] {
-		c.incidents[reason][path] = true
-		c.failure(reason).Incidents++
-	}
+	c.incidents[reason][path] = true
+	c.incidentSeen++
+	c.failure(reason).Incidents++
 }
 
 // finish completes the totals that need the whole journal and orders the rows.
@@ -297,11 +430,13 @@ func (c *counting) finish(now time.Time) {
 	}
 	rep.Time.WallSeconds = end.Sub(rep.StartedAt).Seconds()
 	// A job still running (or one the run died in) counts up to the end of the wall time.
-	for _, started := range c.jobStartedAt {
-		rep.Time.JobSeconds += end.Sub(started).Seconds()
+	for _, step := range c.steps {
+		if step.jobRunning {
+			rep.Time.JobSeconds += end.Sub(step.jobStarted).Seconds()
+		}
 	}
 	for _, id := range c.stepOrder {
-		rep.Steps = append(rep.Steps, *c.steps[id])
+		rep.Steps = append(rep.Steps, c.steps[id].row)
 	}
 	for _, row := range c.failures {
 		rep.Failures = append(rep.Failures, *row)

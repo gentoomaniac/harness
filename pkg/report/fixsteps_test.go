@@ -1,6 +1,7 @@
 package report
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -16,12 +17,12 @@ func TestKnownFixStepsAreRowsButNotStepsOfTheSheet(t *testing.T) {
 2s step_start check "kind":"command"
 2s step_end check "ok":true
 `)
-	rep, err := Build(run, nil, start)
+	rep, err := Build(context.Background(), run, nil, start)
 	if err != nil {
 		t.Fatal(err)
 	}
 	markdown := rep.Markdown()
-	for _, want := range []string{"## Steps (1 of 1 reached)", "| check-fix-repair-1 | edit, fix of check | ok |", "- steps: 1 of 1 passed, 3 attempts"} {
+	for _, want := range []string{"## Steps (1 of 1 reached)", "| `check-fix-repair-1` | `edit, fix of check` | `ok` |", "- steps: 1 of 1 passed, 3 attempts"} {
 		if !strings.Contains(markdown, want) {
 			t.Errorf("report lacks %q:\n%s", want, markdown)
 		}

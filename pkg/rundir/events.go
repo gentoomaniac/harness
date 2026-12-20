@@ -3,6 +3,7 @@ package rundir
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -174,11 +175,16 @@ func (r *Run) ReadEventsTail(maxBytes int64) ([]map[string]any, error) {
 // shorter, so a longer one is damage or tampering and is skipped.
 const maxEventLineBytes = 64 << 10
 
+// eventsCancelCheck is how many lines EachEvent reads between looks at its context.
+const eventsCancelCheck = 256
+
 // EachEvent streams the journal to fn, oldest first, holding one line at a time. Lines that are
 // longer than maxEventLineBytes or not JSON are skipped and counted; a last line without its
-// newline is a torn write and is not read. A run without a journal has no events.
-func (r *Run) EachEvent(fn func(event map[string]any)) (skipped int, err error) {
-	file, err := os.Open(r.Path(eventsFile))
+// newline is a torn write and is not read, and is counted as skipped too. A run without a
+// journal has no events. The journal must be a regular file that is not a symlink. It stops
+// with the context's error when ctx ends.
+func (r *Run) EachEvent(ctx context.Context, fn func(event map[string]any)) (skipped int, err error) {
+	file, err := openRegular(r.Path(eventsFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
@@ -188,13 +194,19 @@ func (r *Run) EachEvent(fn func(event map[string]any)) (skipped int, err error) 
 	defer file.Close()
 	reader := bufio.NewReaderSize(file, maxEventLineBytes)
 	tooLong := false
-	for {
+	for lines := 0; ; lines++ {
+		if lines%eventsCancelCheck == 0 && ctx.Err() != nil {
+			return skipped, ctx.Err()
+		}
 		line, err := reader.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) {
 			tooLong = true
 			continue
 		}
 		if err != nil {
+			if len(line) > 0 && errors.Is(err, io.EOF) {
+				skipped++ // the torn last line
+			}
 			return skipped, ignoreEOF(err)
 		}
 		var event map[string]any
