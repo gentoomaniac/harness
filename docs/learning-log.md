@@ -554,4 +554,8 @@ sheet that runs next; it is protected when the step runs, before any fix is plan
 folders around it, so after a crash the files could be written while their backups were not
 found; the folders are fsynced before the first target is written. The recovery unstaged every file of the transaction, including staged work of the
 person's own; targets with staged changes are refused up front now, and only the files the commit
-staged (recorded before it starts) are unstaged.
+staged (recorded before it starts) are unstaged. Recovery asked "is HEAD our commit?", which is wrong as soon as anybody commits on
+top; it now looks for the trailer in the history since the recorded HEAD, and a moved HEAD
+without our commit is `recovery_required` instead of a guess, because the wrong guess (restore
+files under a commit that holds the fix) loses committed work. A `git commit` that fails after
+it updated HEAD (a slow hook) gets the same check before any file is put back.

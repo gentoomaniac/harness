@@ -225,21 +225,52 @@ func (e *Engine) gitHead(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(run.Output)), nil
 }
 
-// headHasTrailer reports whether the message of HEAD has the trailer as a line of its own.
-func (e *Engine) headHasTrailer(ctx context.Context, trailer string) (bool, error) {
-	run, err := e.runArgv(ctx, []string{"git", "log", "-1", "--format=%B", "HEAD"}, gitQueryTimeout, nil, e.gitEnv())
+// findFixCommit looks for the commit of the transaction, whose message has its trailer as a
+// line of its own, in the history made since HEAD was recorded (txn.Head..HEAD). It is not
+// enough to look at HEAD: a hook, a person or another tool may have committed after it. The
+// result is the commit's id; "" with no error means HEAD did not move, so the commit was not
+// made. An error means the answer is not safe to guess: git failed, or HEAD moved and none of
+// the new history is the transaction's (somebody committed, reset or rebased).
+func (e *Engine) findFixCommit(ctx context.Context, txn *fixTxn) (string, error) {
+	head, err := e.gitHead(ctx)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	if run.TimedOut || run.ExitCode != 0 {
-		return false, errors.New("git log HEAD failed")
+	if head == txn.Head {
+		return "", nil
 	}
-	for _, line := range strings.Split(string(run.Output), "\n") {
-		if strings.TrimSpace(line) == trailer {
-			return true, nil
+	history := "HEAD"
+	if txn.Head != "" {
+		history = txn.Head + "..HEAD"
+	}
+	candidates, err := e.gitOutput(ctx, "log", "--format=%H", "--fixed-strings", "--grep="+txn.Trailer, history, "--")
+	if err != nil {
+		return "", err
+	}
+	for _, commit := range strings.Fields(candidates) {
+		message, err := e.gitOutput(ctx, "log", "-1", "--format=%B", commit, "--")
+		if err != nil {
+			return "", err
+		}
+		for _, line := range strings.Split(message, "\n") {
+			if strings.TrimSpace(line) == txn.Trailer {
+				return commit, nil
+			}
 		}
 	}
-	return false, nil
+	return "", fmt.Errorf("HEAD moved from %q to %q and no commit in between carries the trailer %q: the history is ambiguous", txn.Head, head, txn.Trailer)
+}
+
+// gitOutput runs git with args and returns what it printed.
+func (e *Engine) gitOutput(ctx context.Context, args ...string) (string, error) {
+	run, err := e.runArgv(ctx, append([]string{"git"}, args...), gitQueryTimeout, nil, e.gitEnv())
+	if err != nil {
+		return "", err
+	}
+	if run.TimedOut || run.ExitCode != 0 {
+		return "", fmt.Errorf("git %s failed (exit code %d, timed out %v)", args[0], run.ExitCode, run.TimedOut)
+	}
+	return string(run.Output), nil
 }
 
 // stagedFixFiles returns the files of rels (relative to the workspace root) that have staged

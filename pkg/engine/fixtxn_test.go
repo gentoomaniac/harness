@@ -131,17 +131,60 @@ func TestApplyFixesResumeUnstagesWhatAnInterruptedCommitLeft(t *testing.T) {
 	}
 }
 
-// Somebody else's commit between the crash and the resume does not carry this run's trailer: it
-// is not taken for the fix commit.
-func TestApplyFixesResumeDoesNotTakeAForeignCommitForItsOwn(t *testing.T) {
+// The commit of the transaction is found in the history since HEAD was recorded, not only at
+// HEAD: somebody may have committed on top of it before the resume.
+func TestApplyFixesResumeFindsItsCommitBelowALaterOne(t *testing.T) {
 	ws := fooRepo(t)
 	before := ws.head()
-	run := crashAt(t, ws, "committing", func() { ws.git("commit", "-q", "--allow-empty", "-m", "someone else") })
+	run := crashAt(t, ws, "git commit", func() { ws.git("commit", "-q", "--allow-empty", "-m", "someone else") })
+	fixCommit := ws.git("rev-parse", "HEAD~1")
 	if outcome := resumeFixes(t, ws, run); outcome.Status != rundir.StatusDone {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 	if count := ws.git("rev-list", "--count", before+"..HEAD"); count != "2" || ws.read("a.txt") != "foo bar\n" {
-		t.Errorf("%s commits (the foreign one and the fix), a.txt = %q", count, ws.read("a.txt"))
+		t.Errorf("%s commits (the fix and the later one), a.txt = %q", count, ws.read("a.txt"))
+	}
+	if txn := loadTxn(t, run, 0); txn.Phase != fixCommitted || txn.Commit != fixCommit {
+		t.Errorf("txn = %+v, the fix commit is %s", txn, fixCommit)
+	}
+}
+
+// HEAD moved and none of the new history is the transaction's: the commit may or may not have
+// been made, and putting the files back could undo a committed fix. A person decides.
+func TestApplyFixesResumeEscalatesWhenHeadMovedWithoutItsCommit(t *testing.T) {
+	ws := fooRepo(t)
+	run := crashAt(t, ws, "committing", func() { ws.git("commit", "-q", "--allow-empty", "-m", "someone else") })
+	outcome := resumeFixes(t, ws, run)
+	if outcome.Status != rundir.StatusEscalated || outcome.Reason != ReasonRecoveryRequired {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if ws.read("a.txt") != "foo bar\n" {
+		t.Errorf("a.txt = %q: the files must stay as they are", ws.read("a.txt"))
+	}
+	if txn := loadTxn(t, run, 0); txn.Phase != fixCommitting {
+		t.Errorf("phase = %s, the transaction must stay open", txn.Phase)
+	}
+}
+
+// A commit can fail after it moved HEAD (here a hook that outlives the step's timeout): the
+// step must find its commit and keep the files, not restore them under it.
+func TestApplyFixesKeepsACommitThatGitReportedAsFailed(t *testing.T) {
+	ws := fooRepo(t)
+	ws.hook("post-commit", "sleep 5")
+	before := ws.head()
+	engine, run := ws.engine(applyFixesSheet(fooSheetExtra + "    timeout: 1s\n"))
+	outcome := mustRun(t, engine)
+	if outcome.Status != rundir.StatusDone {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if count := ws.git("rev-list", "--count", before+"..HEAD"); count != "1" || ws.read("a.txt") != "foo bar\n" {
+		t.Errorf("%s commits, a.txt = %q", count, ws.read("a.txt"))
+	}
+	if txn := loadTxn(t, run, 0); txn.Phase != fixCommitted || txn.Commit != ws.head() {
+		t.Errorf("txn = %+v", txn)
+	}
+	if warnings := countType(eventTypes(t, run), "warning"); warnings != 1 {
+		t.Errorf("%d warnings, want the one about the failed commit", warnings)
 	}
 }
 

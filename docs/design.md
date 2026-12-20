@@ -555,12 +555,21 @@ or wrongly typed required field is invalid.
   **every** file from its backup (it does not matter which were written, so a file whose rename
   worked but whose directory fsync failed is covered, and so is `foo` -> `foo bar`, which must
   not be applied twice), reads each back to check content and mode, and runs the step from
-  the start. In `committing` it first looks at HEAD: moved, and the message of HEAD has this
-  transaction's trailer line, then the commit was made and the phase becomes `committed`; else
-  it drops what the interrupted commit left in the index (`git reset` of exactly the net-changed
-  files, which `txn.json` recorded before the commit started) and restores like
-  above. `committed` means the step is done: the resume only clears `pending_fixes` and moves
-  on. `rolled_back` and a transaction of another step start afresh (the folder is replaced).
+  the start. In `committing` it first looks for the transaction's commit in the history since
+  the HEAD that was recorded (`git log <head>..HEAD`, a commit whose message has the trailer
+  line `Harness-Run: <run> round <n>`; not only at HEAD, since a hook, a person or another
+  tool may have committed on top): found, and the phase becomes `committed` with that commit.
+  If HEAD did not move there is no commit: the resume drops what the interrupted commit left in
+  the index (`git reset` of exactly the net-changed files, which `txn.json` recorded before the
+  commit started) and restores like above. If HEAD moved and the new history has no such commit
+  (a person committed, reset or rebased) the answer is not safe to guess: the step fails as
+  `recovery_required`, the files stay as they are and the transaction stays in `committing`; a
+  person makes HEAD the recorded one again or the history contain the commit, then resumes. The
+  same check runs when the commit step itself fails, before any file is put back: git can
+  fail after it moved HEAD (a post-commit hook that times out), and the fix then counts as
+  committed (with a `warning` event). `committed` means the step is done: the resume finishes
+  it (`pending_fixes`, follow-up) and moves on. `rolled_back` and a transaction of another step
+  start afresh (the folder is replaced).
   Tests crash the engine at every stage with `testHooks.afterFixStage`.
 - **A rollback that fails latches.** If a file cannot be put back (a backup that does not match
   its checksum, a write error, a restore that reads back differently), the step fails as

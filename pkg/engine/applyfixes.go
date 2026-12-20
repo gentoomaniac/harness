@@ -204,7 +204,24 @@ func (e *Engine) applyFixList(ctx context.Context, step runsheet.Step, attempt i
 			return stepResult{}, err
 		}
 		if !result.ok() {
-			return e.failFixes(dir, txn, result)
+			// git can fail after it moved HEAD (a hook that times out), so the history is
+			// looked at before the files are put back under a commit that holds the fix.
+			commit, findErr := e.findFixCommit(ctx, txn)
+			if findErr != nil {
+				result.Reason = ReasonRecoveryRequired
+				result.Failures = append(result.Failures, ambiguousCommitMessage(txn, findErr))
+				return result, nil
+			}
+			if commit == "" {
+				return e.failFixes(dir, txn, result)
+			}
+			txn.Commit = commit
+			err := e.event(rundir.EventWarning, step.ID, attempt, map[string]any{
+				"message": fmt.Sprintf("git commit failed (%s) after it made commit %s: the fix counts as committed", strings.Join(result.Failures, "; "), commit),
+			})
+			if err != nil {
+				return stepResult{}, err
+			}
 		}
 	}
 	if err := e.setFixPhase(dir, txn, fixCommitted); err != nil {
@@ -253,6 +270,12 @@ func (e *Engine) failFixes(dir string, txn *fixTxn, cause stepResult) (stepResul
 	return cause, nil
 }
 
+// ambiguousCommitMessage says what a person has to do when it is not known whether the commit
+// of the transaction was made. The files stay as they are: they may be what the commit holds.
+func ambiguousCommitMessage(txn *fixTxn, cause error) string {
+	return fmt.Sprintf("cannot tell whether the fix commit was made (%v); the files are left as they are, their originals are in fixes/round-%d/%s; make HEAD %s again or the history contain the commit, then harness resume", cause, txn.Round, fixBackupFolder, txn.Head)
+}
+
 // recoveryMessage says what a person has to do after a rollback that did not work.
 func recoveryMessage(dir string, restoreErr error) string {
 	return fmt.Sprintf("the files could not be put back (%v); the originals are in %s; put them back by hand, then harness resume", restoreErr, filepath.Join(dir, fixBackupFolder))
@@ -270,25 +293,20 @@ func (e *Engine) rollbackFixes(dir string, txn *fixTxn) (restoreErr, err error) 
 }
 
 // recoverFixes is what a resume does with a transaction that did not finish: if the commit was
-// made (HEAD moved and carries this transaction's trailer) the transaction is committed, else
-// the files are put back and the step starts again. A result that is not ok is
-// recovery_required.
+// made (findFixCommit: this transaction's trailer is in the history since HEAD was recorded) the
+// transaction is committed, else the files are put back and the step starts again. If HEAD moved
+// and the commit is not in the new history the files stay as they are. A result that is not ok
+// is recovery_required.
 func (e *Engine) recoverFixes(ctx context.Context, dir string, txn *fixTxn) (stepResult, error) {
 	description := "apply_fixes recovery of " + dir
 	if txn.Phase == fixCommitting {
-		head, err := e.gitHead(ctx)
+		commit, err := e.findFixCommit(ctx, txn)
 		if err != nil {
-			return failed(description, ReasonRecoveryRequired, "cannot tell whether the commit was made: "+err.Error()), nil
+			return failed(description, ReasonRecoveryRequired, ambiguousCommitMessage(txn, err)), nil
 		}
-		if head != "" && head != txn.Head {
-			committed, err := e.headHasTrailer(ctx, txn.Trailer)
-			if err != nil {
-				return failed(description, ReasonRecoveryRequired, "cannot tell whether the commit was made: "+err.Error()), nil
-			}
-			if committed {
-				txn.Commit = head
-				return stepResult{}, e.setFixPhase(dir, txn, fixCommitted)
-			}
+		if commit != "" {
+			txn.Commit = commit
+			return stepResult{}, e.setFixPhase(dir, txn, fixCommitted)
 		}
 	}
 	if err := e.event(rundir.EventWarning, txn.StepID, 0, map[string]any{
