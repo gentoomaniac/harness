@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/rundir"
@@ -114,5 +115,86 @@ func TestFixListThatIsASymlinkIsRefused(t *testing.T) {
 	}
 	if outcome := ws.resume(run); outcome.Reason != "judge_failed" {
 		t.Errorf("outcome = %+v", outcome)
+	}
+}
+
+// A verdict folder that is shared between rounds still holds the last round's answer: it is
+// moved aside before the request is published, so it cannot be taken for the new round's.
+func TestVerdictFilesFromBeforeTheRequestAreMovedAside(t *testing.T) {
+	ws := judgeWorkspace(t, config.JudgeModeStop)
+	ws.cfg.Judge.VerdictDir = "verdicts"
+	ws.write("verdicts/verdict.md", "APPROVED\nfrom an earlier round\n")
+	ws.write("verdicts/fixes.json", pageFixes)
+	engine, run := ws.engine(judgeSheet)
+	outcome := mustRun(t, engine)
+	if outcome.Reason != "awaiting_verdict" {
+		t.Fatalf("outcome = %+v: the old verdict was taken for this round's", outcome)
+	}
+	stale := filepath.Join(run.Path("judge", "round-1"), "stale")
+	if got := readFile(t, filepath.Join(stale, "verdict.md")); !strings.HasPrefix(got, "APPROVED\nfrom an earlier") {
+		t.Errorf("stale/verdict.md = %q", got)
+	}
+	if got := readFile(t, filepath.Join(stale, "fixes.json")); got != pageFixes {
+		t.Errorf("stale/fixes.json = %q", got)
+	}
+	for _, name := range []string{"verdict.md", "fixes.json"} {
+		if _, err := os.Stat(filepath.Join(ws.root, "verdicts", name)); err == nil {
+			t.Errorf("%s is still in the verdict folder", name)
+		}
+	}
+	if outcome := ws.resume(run); outcome.Reason != "awaiting_verdict" {
+		t.Errorf("resume without a new verdict: %+v", outcome)
+	}
+}
+
+// A verdict file whose modification time is before the request (an old file moved into place, or
+// a time set back) is not an answer to it; the wait stays, so the file can be written again.
+func TestVerdictOlderThanTheRequestIsRefused(t *testing.T) {
+	ws := judgeWorkspace(t, config.JudgeModeStop)
+	engine, run := ws.engine(judgeSheet)
+	mustRun(t, engine)
+	ws.submit(run, true, "")
+	old := time.Now().Add(-time.Hour)
+	verdict := filepath.Join(run.Path("judge", "round-1"), "verdict.md")
+	if err := os.Chtimes(verdict, old, old); err != nil {
+		t.Fatal(err)
+	}
+	outcome := ws.resume(run)
+	if outcome.Reason != "judge_failed" || !strings.Contains(readFile(t, outcome.Incident), "older than what it answers") {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if loadState(t, run).JudgeWait == nil {
+		t.Error("the wait ended on a verdict that was not accepted")
+	}
+	now := time.Now()
+	if err := os.Chtimes(verdict, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if outcome := ws.resume(run); outcome.Status != rundir.StatusDone {
+		t.Errorf("a verdict written after the request: %+v", outcome)
+	}
+}
+
+// A stale verdict.md that is a symlink must not decide what gets protected: protection follows
+// the link, so it is set only after the stale files are moved aside, on the vacant paths the
+// judge will write the new verdict to.
+func TestFreshVerdictPathIsProtectedAfterAStaleLinkIsMovedAside(t *testing.T) {
+	ws := judgeWorkspace(t, config.JudgeModeStop)
+	ws.cfg.Judge.VerdictDir = "verdicts"
+	ws.write("elsewhere.md", "APPROVED\n")
+	if err := os.MkdirAll(filepath.Join(ws.root, "verdicts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../elsewhere.md", filepath.Join(ws.root, "verdicts", "verdict.md")); err != nil {
+		t.Fatal(err)
+	}
+	engine, _ := ws.engine(judgeSheet)
+	if outcome := mustRun(t, engine); outcome.Reason != "awaiting_verdict" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	for _, name := range []string{"verdict.md", "fixes.json"} {
+		if err := engine.guard.CheckUntrustedEdit(filepath.Join("verdicts", name)); err == nil {
+			t.Errorf("verdicts/%s can be edited by a fix list", name)
+		}
 	}
 }

@@ -491,6 +491,19 @@ or wrongly typed required field is invalid.
   workspace file is refused, not followed), a regular file with exactly one hard link, a
   limit-plus-one read. Both are on the protected list (§7), so a fix list cannot rewrite the
   judgement that asked for it.
+- **Only an answer to this request counts.** Before `request.md` is published, a `verdict.md` or
+  `fixes.json` already in the verdict folder (a folder shared between rounds, a crashed earlier
+  attempt) is moved, by name and without reading or following it, into
+  `judge/round-<n>/stale/` (a taken name gets a number; a symlink or a file with other hard
+  links is moved like any file and keeps its target and its other names; a move that fails
+  refuses the round). Only then are the verdict and fix-list paths protected from untrusted
+  edits: protection follows symlinks, so a stale link must be gone first, or it would protect
+  its target instead of the path the new verdict is written to. And a verdict is accepted only if its file's modification time, read from the
+  opened file that is then read (`tools.ReadFileNotBefore`), is not before the request's: an old
+  file moved into place or given an old time fails the step as `judge_failed` ("older than what
+  it answers"), and in mode `stop` the wait stays so the file can be written again. "Not
+  before", not "after", because file times are as coarse as the kernel's clock tick and a
+  verdict written at once would otherwise be refused.
 - **A round folder is reused after a crash.** The folder is made before the round is saved; a
   crash in between leaves it, and the resume numbers the same round again and replaces
   `request.md` in it.

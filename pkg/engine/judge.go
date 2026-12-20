@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gentoomaniac/harness/pkg/capout"
 	"github.com/gentoomaniac/harness/pkg/config"
@@ -32,6 +33,10 @@ const (
 
 	// maxVerdictBytes caps verdict.md: it is a verdict and some reasons, not a report.
 	maxVerdictBytes = 64 << 10
+
+	// staleFolder, in a round folder, holds the verdict files that were in the verdict folder
+	// when the round's request was published.
+	staleFolder = "stale"
 )
 
 // judgement is what a judge round decided. fixes is the path of its valid fix list, if it
@@ -97,6 +102,11 @@ func (e *Engine) runJudgeStep(ctx context.Context, step runsheet.Step, attempt i
 	if err := os.MkdirAll(verdictDir, 0o700); err != nil {
 		return failed(description, ReasonRefused, "judge.verdict_dir: "+err.Error()), nil
 	}
+	// Stale files go first: protection follows symlinks, so a stale verdict.md that is a link
+	// would protect its target instead of the path the new verdict is written to.
+	if err := e.moveStaleVerdictAside(dir, verdictDir); err != nil {
+		return failed(description, ReasonRefused, "judge.verdict_dir: "+err.Error()), nil
+	}
 	if err := e.protectVerdictFiles(verdictDir); err != nil {
 		return stepResult{}, err
 	}
@@ -140,6 +150,42 @@ func (e *Engine) verdictDir(round int, packetPath, roundDir string) (string, err
 	}
 	fill := strings.NewReplacer(config.PacketPlaceholder, packetPath, config.RoundPlaceholder, strconv.Itoa(round), config.RunPlaceholder, e.run.ID)
 	return e.guard.ResolveFrom(e.workDir, fill.Replace(template))
+}
+
+// moveStaleVerdictAside moves a verdict.md and fixes.json that are already in the verdict folder
+// into judge/round-<n>/stale/ before the request of the round is published: a verdict folder
+// that is shared between rounds (judge.verdict_dir without {round}) or left by a crashed
+// attempt holds answers to an earlier question, and an answer to this one must be the only
+// thing a collect can find. The files are moved by name, never read or followed: a symlink or
+// a file with other hard links is moved like any other and keeps its target and its other names.
+// A name that is taken in stale/ gets a number.
+func (e *Engine) moveStaleVerdictAside(roundDir, verdictDir string) error {
+	stale := filepath.Join(roundDir, staleFolder)
+	for _, name := range []string{verdictFile, fixesFile} {
+		from := filepath.Join(verdictDir, name)
+		if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := os.Mkdir(stale, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		if err := e.run.CheckIn(filepath.Join("judge", filepath.Base(roundDir), staleFolder), filepath.Join(stale, name)); err != nil {
+			return err
+		}
+		to := filepath.Join(stale, name)
+		for n := 2; ; n++ {
+			if _, err := os.Lstat(to); errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+			to = filepath.Join(stale, fmt.Sprintf("%s.%d", name, n))
+		}
+		if err := os.Rename(from, to); err != nil {
+			return fmt.Errorf("move the old %s aside: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // protectVerdictFiles keeps fix lists and the model from editing the verdict and fix list of a
@@ -272,7 +318,11 @@ func quoteArgs(argv []string) string {
 // missing (and awaited, not called) or unusable leaves the wait in place, so a person can
 // correct the file and resume again.
 func (e *Engine) collectVerdict(step runsheet.Step, description, dir string, round int, called bool) (stepResult, error) {
-	got, err := e.readVerdict(dir)
+	requested, err := e.requestTime(round)
+	if err != nil {
+		return failed(description, ReasonJudgeFailed, err.Error()), nil
+	}
+	got, err := e.readVerdict(dir, requested)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && !called:
 		return awaitingVerdict(description, dir, e.run.ID), nil
@@ -302,10 +352,30 @@ func (e *Engine) collectVerdict(step runsheet.Step, description, dir string, rou
 	return stepResult{Command: fmt.Sprintf("%s: round %d, %s", description, round, word)}, nil
 }
 
+// requestTime is when request.md of the round was written: a verdict is only an answer to it
+// if it was written later.
+func (e *Engine) requestTime(round int) (time.Time, error) {
+	sub := filepath.Join("judge", fmt.Sprintf("round-%d", round))
+	path := e.run.Path(sub, requestFile)
+	if err := e.run.CheckIn(sub, path); err != nil {
+		return time.Time{}, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("the request of round %d: %w", round, err)
+	}
+	if !info.Mode().IsRegular() {
+		return time.Time{}, fmt.Errorf("%s is not a regular file", path)
+	}
+	return info.ModTime(), nil
+}
+
 // readVerdict reads verdict.md and, for a request for changes, validates fixes.json in the
-// verdict folder. Both are untrusted: read through the guard, capped, checked.
-func (e *Engine) readVerdict(dir string) (judgement, error) {
-	text, err := e.readVerdictFile(dir, verdictFile, maxVerdictBytes)
+// verdict folder. Both are untrusted: read through the guard, capped, checked, and no older
+// than the request (a verdict that was there before it, or put there with an old modification
+// time, answers some other question).
+func (e *Engine) readVerdict(dir string, requested time.Time) (judgement, error) {
+	text, err := e.readVerdictFile(dir, verdictFile, maxVerdictBytes, requested)
 	if err != nil {
 		return judgement{}, err
 	}
@@ -313,7 +383,7 @@ func (e *Engine) readVerdict(dir string) (judgement, error) {
 	switch strings.ToUpper(strings.TrimSpace(firstLine)) {
 	case VerdictApproved:
 		// An approval takes no fix list; applying one next to it would change what was approved.
-		_, fixesErr := e.readVerdictFile(dir, fixesFile, int64(e.opts.Config.Limits.FixBytes))
+		_, fixesErr := e.readVerdictFile(dir, fixesFile, int64(e.opts.Config.Limits.FixBytes), requested)
 		return judgement{approved: true, ignoredFixes: !errors.Is(fixesErr, fs.ErrNotExist)}, nil
 	case VerdictChangesRequired:
 	default:
@@ -321,7 +391,7 @@ func (e *Engine) readVerdict(dir string) (judgement, error) {
 	}
 
 	limits := e.opts.Config.Limits
-	fixes, err := e.readVerdictFile(dir, fixesFile, int64(limits.FixBytes))
+	fixes, err := e.readVerdictFile(dir, fixesFile, int64(limits.FixBytes), requested)
 	if errors.Is(err, fs.ErrNotExist) {
 		return judgement{}, nil
 	}
@@ -335,10 +405,10 @@ func (e *Engine) readVerdict(dir string) (judgement, error) {
 }
 
 // readVerdictFile reads a file of the verdict folder through the guard: no symlink on the way,
-// a regular file with one name, at most maxBytes. A file that is not there gives an error that
-// is fs.ErrNotExist.
-func (e *Engine) readVerdictFile(dir, name string, maxBytes int64) (string, error) {
-	data, err := tools.ReadFile(e.guard, e.workDir, filepath.Join(dir, name), maxBytes)
+// a regular file with one name, at most maxBytes, not modified before notBefore. A file that is
+// not there gives an error that is fs.ErrNotExist.
+func (e *Engine) readVerdictFile(dir, name string, maxBytes int64, notBefore time.Time) (string, error) {
+	data, err := tools.ReadFileNotBefore(e.guard, e.workDir, filepath.Join(dir, name), maxBytes, notBefore)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", name, err)
 	}

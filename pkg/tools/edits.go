@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -43,7 +44,7 @@ func PlanEdits(guard *pathguard.Guard, workDir string, edits []Edit, maxFileByte
 		}
 		content, seen := plan.Updated[rel]
 		if !seen {
-			if content, _, err = readBeneath(guard, rel, maxFileBytes, false); err != nil {
+			if content, _, err = readBeneath(guard, rel, maxFileBytes, false, time.Time{}); err != nil {
 				return nil, fmt.Errorf("edit %d: %w", i+1, err)
 			}
 			plan.Files = append(plan.Files, rel)
@@ -84,11 +85,19 @@ func (p *EditPlan) Write(ctx context.Context, guard *pathguard.Guard, maxFileByt
 // symlink anywhere on the way, the file itself included. It is for files that come from outside
 // (a verdict, a fix list): a link or a second hard link could tie one to a file elsewhere.
 func ReadFile(guard *pathguard.Guard, workDir, file string, maxBytes int64) ([]byte, error) {
+	return ReadFileNotBefore(guard, workDir, file, maxBytes, time.Time{})
+}
+
+// ReadFileNotBefore is ReadFile for a file that must have been written at or after notBefore (a
+// zero time asks for nothing): a verdict that is older than its request answers some other
+// question. The time is the modification time of the file that was opened and read, so no
+// other file can be swapped in between the check and the read.
+func ReadFileNotBefore(guard *pathguard.Guard, workDir, file string, maxBytes int64, notBefore time.Time) ([]byte, error) {
 	rel, err := guard.RelNoSymlinks(workDir, file)
 	if err != nil {
 		return nil, err
 	}
-	content, _, err := readBeneath(guard, rel, maxBytes, true)
+	content, _, err := readBeneath(guard, rel, maxBytes, true, notBefore)
 	return content, err
 }
 
@@ -96,7 +105,7 @@ func ReadFile(guard *pathguard.Guard, workDir, file string, maxBytes int64) ([]b
 // workspace root that must be a regular file of at most maxBytes. A symlink on the way is
 // refused. It is how a file is read that is about to be edited.
 func ReadWithMode(guard *pathguard.Guard, rel string, maxBytes int64) ([]byte, os.FileMode, error) {
-	return readBeneath(guard, rel, maxBytes, false)
+	return readBeneath(guard, rel, maxBytes, false, time.Time{})
 }
 
 // WriteBack makes content, with mode, the content of rel (relative to the workspace root): it is
@@ -130,8 +139,9 @@ func WriteBack(guard *pathguard.Guard, rel string, content []byte, mode os.FileM
 }
 
 // readBeneath returns the content and mode of rel, a path relative to the workspace root, which
-// must be a regular file of at most maxBytes, with one hard link if singleLink is set.
-func readBeneath(guard *pathguard.Guard, rel string, maxBytes int64, singleLink bool) ([]byte, os.FileMode, error) {
+// must be a regular file of at most maxBytes, with one hard link if singleLink is set, and not
+// modified before notBefore unless that is the zero time.
+func readBeneath(guard *pathguard.Guard, rel string, maxBytes int64, singleLink bool, notBefore time.Time) ([]byte, os.FileMode, error) {
 	dir, file, _, err := openFileBeneath(guard, rel)
 	if err != nil {
 		return nil, 0, err
@@ -144,6 +154,9 @@ func readBeneath(guard *pathguard.Guard, rel string, maxBytes int64, singleLink 
 	}
 	if singleLink && state.links != 1 {
 		return nil, 0, fmt.Errorf("%s: has %d hard links; a file from outside must have exactly one name", rel, state.links)
+	}
+	if modified := time.Unix(state.mtime.Unix()); modified.Before(notBefore) {
+		return nil, 0, fmt.Errorf("%s: was last modified at %s, before %s: it is older than what it answers", rel, modified.UTC().Format(time.RFC3339Nano), notBefore.UTC().Format(time.RFC3339Nano))
 	}
 	content, err := readAtMost(file, maxBytes, rel)
 	return content, state.mode, err
