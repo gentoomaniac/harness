@@ -53,6 +53,8 @@ type Report struct {
 type StepRow struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind,omitempty"`
+	// FixOf is the step a known fix belongs to; such a row is not a step of the sheet.
+	FixOf string `json:"fix_of,omitempty"`
 	// Outcome is ok or failed after the last attempt, or running if it has not ended.
 	Outcome string `json:"outcome"`
 	// Reason is the failure type of the last failed attempt.
@@ -200,7 +202,7 @@ func (c *counting) add(event map[string]any) {
 	switch text(event, "type") {
 	case rundir.EventStepStart:
 		row := c.step(stepID)
-		row.Kind = text(event, "kind")
+		row.Kind, row.FixOf = text(event, "kind"), text(event, "fix_of")
 		row.Attempts++
 		row.Outcome = "running"
 		c.startedAt[stepID] = at

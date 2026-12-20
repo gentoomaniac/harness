@@ -43,7 +43,11 @@ func (r *Report) Markdown() string {
 		if step.Reason != "" {
 			outcome += " (" + step.Reason + ")"
 		}
-		line("| %s | %s | %s | %d | %d | %d | %d | %d/%d | %s |", clean(step.ID), clean(step.Kind), clean(outcome),
+		kind := step.Kind
+		if step.FixOf != "" {
+			kind += ", fix of " + step.FixOf
+		}
+		line("| %s | %s | %s | %d | %d | %d | %d | %d/%d | %s |", clean(step.ID), clean(kind), clean(outcome),
 			step.Attempts, step.Retries, step.Triage, step.Nudges, step.TokensIn, step.TokensOut, duration(step.Seconds))
 	}
 
@@ -91,7 +95,7 @@ func (r *Report) SummaryBlock() string {
 		retries += step.Retries
 		triage += step.Triage
 		nudges += step.Nudges
-		if step.Outcome == "ok" {
+		if step.Outcome == "ok" && step.FixOf == "" {
 			passed++
 		}
 	}
@@ -116,7 +120,7 @@ func (r *Report) SummaryBlock() string {
 	var out strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&out, format+"\n", args...) }
 	line("- run %s: **%s**%s, unattended: %s", clean(r.RunID), clean(r.Status), reasonSuffix(r.Reason), yesNo(r.Unattended))
-	line("- steps: %d of %s passed, %d attempts, %d retries", passed, stepTotal(r.StepsTotal, len(r.Steps)), attempts, retries)
+	line("- steps: %d of %s passed, %d attempts, %d retries", passed, stepTotal(r.StepsTotal, r.stepsReachedCount()), attempts, retries)
 	line("- failures caught: %s", strings.Join(caught, ", "))
 	line("- harness interventions: %d triage calls, %d nudges, %d escalations", triage, nudges, escalations)
 	line("- judge: %d rounds (%s), %d fix rounds", r.Judge.Rounds, orNone(strings.Join(verdicts, ", ")), r.Judge.FixRounds)
@@ -126,7 +130,18 @@ func (r *Report) SummaryBlock() string {
 }
 
 func (r *Report) stepsReached() string {
-	return fmt.Sprintf("%d of %s reached", len(r.Steps), stepTotal(r.StepsTotal, len(r.Steps)))
+	return fmt.Sprintf("%d of %s reached", r.stepsReachedCount(), stepTotal(r.StepsTotal, r.stepsReachedCount()))
+}
+
+// stepsReachedCount counts the steps of the sheet that started, not the steps of known fixes.
+func (r *Report) stepsReachedCount() int {
+	reached := 0
+	for _, step := range r.Steps {
+		if step.FixOf == "" {
+			reached++
+		}
+	}
+	return reached
 }
 
 func stepTotal(total, reached int) string {

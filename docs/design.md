@@ -1115,7 +1115,7 @@ memory at a time, a line over 64 KiB or not JSON is skipped and counted, a torn 
 read), so a journal of any size costs the same memory. It folds the events into a `Report` (the
 JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rules:
 - A step row is made by `step_start`/`step_end` (known-fix steps too, named
-  `<step>-fix-<id>-<n>`); its time is the sum of its attempts, its tokens come from the
+  `<step>-fix-<id>-<n>`, with `fix_of`; the totals of steps reached and passed skip them); its time is the sum of its attempts, its tokens come from the
   `model_result` events of that step (one per model call; `model_call` events only count
   requests). The `model/*.json` records are not read: the events carry the same token counts.
 - A failure type row counts the failed `step_end`s with that reason; `retry` and `triage` events

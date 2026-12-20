@@ -224,7 +224,7 @@ so runs can be compared. It has:
 | Part | What the numbers mean |
 |---|---|
 | header | sheet, result (status and reason), **unattended** (yes unless the run was resumed: a resume is a person or a script stepping in, after a crash, an escalation or a judge verdict), start, wall time, the run it follows up and the follow-up it started |
-| Steps | per step (and per known-fix step): kind, outcome after the last attempt (`ok`, `failed (reason)`, `running`), attempts, retries, triage calls, nudges, tokens in/out of its model calls, time (the sum of its attempts) |
+| Steps | per step of the sheet, and per step of a known fix after it (kind `..., fix of <step>`; those are not counted among the steps reached or passed): kind, outcome after the last attempt (`ok`, `failed (reason)`, `running`), attempts, retries, triage calls, nudges, tokens in/out of its model calls, time (the sum of its attempts) |
 | Failures caught | per failure type (the escalation reasons of `docs/runsheet.md`, with the sheet's own name from `report.failure_names`, e.g. `F3`): failed attempts, retries, triage calls, escalations, incident files. One failed attempt counts once, whatever came next |
 | Model and time | **calls** are conversations with the model (a triage, an `edit_from_words`), **requests** the answers inside them, **nudges** the reminders to call `finish_step`; tokens as the server counted them (prompt, completion); model time against job time, as shares of the wall time. They need not add up to it: the harness's own work and waiting are in neither |
 | Judge and fixes | judge rounds with their verdicts, fix lists applied and their edits |
