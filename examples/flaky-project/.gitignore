@@ -1,0 +1,6 @@
+# State of a scenario, made by reset.sh and changed by project.sh.
+check.state
+job.id
+job.done
+harness/
+out/

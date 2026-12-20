@@ -18,6 +18,11 @@ func flakyProject(t *testing.T, withRepository bool) *project {
 	if out, err := exec.Command("cp", "-a", "../../examples/flaky-project/.", work).CombinedOutput(); err != nil {
 		t.Fatalf("copy the example: %v\n%s", err, out)
 	}
+	reset := exec.Command("./reset.sh")
+	reset.Dir = work
+	if out, err := reset.CombinedOutput(); err != nil {
+		t.Fatalf("reset the example: %v\n%s", err, out)
+	}
 	if withRepository {
 		for _, args := range [][]string{
 			{"init", "-q"}, {"add", "."}, {"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "baseline"},
@@ -120,6 +125,13 @@ func TestFlakyProjectJobOutlivesTheHarness(t *testing.T) {
 	p := flakyProject(t, false)
 	run := p.start("run", "outlives.yaml", "--config", "no-triage.toml")
 	run.waitForOutput(t, "job started")
+	// The job must still be working when the harness goes: its new id is written and its done
+	// mark (left over from the earlier run) is gone.
+	p.waitUntil("the job to be running", func() bool {
+		id, err := os.ReadFile(filepath.Join(p.dir, "job.id"))
+		_, doneErr := os.Stat(filepath.Join(p.dir, "job.done"))
+		return err == nil && strings.TrimSpace(string(id)) != "earlier-run" && os.IsNotExist(doneErr)
+	})
 	run.signal(t, syscall.SIGINT)
 	if code := run.wait(t); code != 4 {
 		t.Fatalf("exit %d, want 4 (interrupted)\n%s", code, run.stdout.String())

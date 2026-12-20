@@ -20,13 +20,19 @@ func (b *background) signal(t *testing.T, sig syscall.Signal) {
 // waitForFile polls until the file exists.
 func (p *project) waitForFile(name string) {
 	p.t.Helper()
+	p.waitUntil(name+" to appear", func() bool {
+		_, err := os.Stat(filepath.Join(p.dir, name))
+		return err == nil
+	})
+}
+
+// waitUntil polls until done reports true.
+func (p *project) waitUntil(what string, done func() bool) {
+	p.t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
-	for {
-		if _, err := os.Stat(filepath.Join(p.dir, name)); err == nil {
-			return
-		}
+	for !done() {
 		if time.Now().After(deadline) {
-			p.t.Fatalf("%s did not appear", name)
+			p.t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

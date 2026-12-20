@@ -23,6 +23,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 cp -a "$repo/examples/hello" "$scratch/hello"
 cp -a "$repo/examples/flaky-project" "$scratch/flaky-project"
+(cd "$scratch/flaky-project" && ./reset.sh)
 
 echo "== examples/hello (no model)"
 (cd "$scratch/hello" && "$harness" run sheet.yaml)

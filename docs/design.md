@@ -1236,7 +1236,10 @@ User documentation: `docs/usage.md` (quickstart, commands, exit codes, run folde
 `docs/runsheet.md`, `docs/config.md`; `pkg/runsheet` and `pkg/config` have a test that every
 field of their types appears in the doc, and `examples/hello` is run by an end-to-end test.
 
-`examples/flaky-project` is the fake project of the failures F1-F6 (requirements §3): a runner
+`examples/flaky-project` is the fake project of the failures F1-F6 (requirements §3; `reset.sh`
+makes its state files `job.id`, `job.done` and `check.state`, which are not tracked, so the
+folder is copied and reset before use; `packet.sh` and `judge.sh` are deliberate copies of those
+of `examples/judge`, so that each example runs alone): a runner
 script that leaves a stale `STATUS done` behind, a check that says FAIL under 400 lines and a
 claim of "all steps done", a job that dies without a new status, a job that outlives the harness,
 a replay model that stops early or looks in the wrong folder, and a judge with a fix list. Each

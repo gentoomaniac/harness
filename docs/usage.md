@@ -121,7 +121,8 @@ $ harness status --json
    it left: `harness status`, `harness tail`, and `harness report`, which prints the
    report and stores it as `report.md` in the run folder. The numbers are small (no model was
    asked) but the shape is the one every run has.
-2. **`examples/flaky-project`:** a fake project that fails the way real ones did. Copy it and run
+2. **`examples/flaky-project`:** a fake project that fails the way real ones did. Copy the folder
+   (a run changes its state files, so do not run it in place), run `./reset.sh` in the copy, then
    `harness run sheet.yaml`. Its first step starts a job although the folder still says
    `STATUS done earlier-run`; the harness waits for the status of the new job. Its second step
    prints 400 lines and ends in `make check: FAIL`; the harness asks the (replayed) model, which
