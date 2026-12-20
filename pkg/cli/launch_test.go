@@ -74,12 +74,14 @@ func launchEnv(t *testing.T) (env Env, root, sheet string) {
 	return env, root, filepath.Join(root, "sheet.yaml")
 }
 
-// waitForStatus polls the run until its state says status.
+// waitForStatus polls the run until its state says status and the process that drove it has let
+// go of the run lock: a resume right after the state changes would find the run still driven,
+// and the test's folder must not be removed under a process that is still writing.
 func waitForStatus(t *testing.T, run *rundir.Run, status rundir.Status) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
-		if state, err := run.LoadState(); err == nil && state.Status == status {
+		if state, err := run.LoadState(); err == nil && state.Status == status && !run.Locked() {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)

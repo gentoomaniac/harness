@@ -107,14 +107,16 @@ func call(t *testing.T, session *mcp.ClientSession, tool string, arguments map[s
 	return answer, ""
 }
 
-// waitForStatus polls the status tool until the run has the status.
+// waitForStatus polls the status tool until the run has the status and no process drives it
+// any more: a resume right after the status changes would find the run still driven, and the
+// test's folder must not be removed under a process that is still writing.
 func waitForStatus(t *testing.T, session *mcp.ClientSession, id, status string) map[string]any {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	var last map[string]any
 	for time.Now().Before(deadline) {
 		last, _ = call(t, session, "status", map[string]any{"run_id": id})
-		if last["status"] == status {
+		if last["status"] == status && last["driven"] == false {
 			return last
 		}
 		time.Sleep(50 * time.Millisecond)
