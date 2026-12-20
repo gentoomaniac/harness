@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -299,7 +300,8 @@ func resultText(result *mcp.CallToolResult) string {
 // dial makes the transport of a configured server: a child process on stdio, or streamable HTTP.
 func dial(server config.MCPServer, dir string) (mcp.Transport, *execx.Service, error) {
 	if server.URL != "" {
-		return &mcp.StreamableClientTransport{Endpoint: server.URL, DisableStandaloneSSE: true, MaxRetries: -1}, nil, nil
+		client := &http.Client{Transport: cappedTransport{name: server.Name, next: http.DefaultTransport}}
+		return &mcp.StreamableClientTransport{Endpoint: server.URL, HTTPClient: client, DisableStandaloneSSE: true, MaxRetries: -1}, nil, nil
 	}
 	env := make([]string, 0, len(server.Env))
 	for key, value := range server.Env {

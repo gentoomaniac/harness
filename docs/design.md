@@ -956,6 +956,12 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   - A server that fails, answers with `isError`, times out or dies is a **tool error** for the
     model ("error: ..."), never an error of the run. A dead server is not restarted within the
     run (its calls keep failing); the next run starts fresh.
+  - **HTTP responses are capped:** the SDK reads response bodies with `io.ReadAll`, so a server
+    could send a body as big as memory. The transport gets an `http.Client` whose round tripper
+    wraps every response body, error statuses too, in a reader that fails past 8 MiB (like
+    `model.max_response_bytes` for the model clients). For a server-sent event stream the limit
+    counts per event (a blank line ends one), since a stream may be long and its messages are
+    what must be small.
   - **A stdio server that stops reading cannot block the run:** the SDK writes a request to the
     child's stdin with no deadline, and a server that stops reading (a large argument fills the
     pipe) would hold the write for good, whatever the context says. So when connecting, listing or
