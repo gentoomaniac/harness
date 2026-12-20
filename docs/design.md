@@ -951,9 +951,17 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     left out), it is cut to 64 KB, control characters are escaped like command output (`capout.Escape`)
     and the agent caps it to `limits.output_lines`/`output_bytes` like every tool result.
     `limits.tool_calls` and the 8 KB first message bound what a call may take in altogether.
+    The answer is only seen in the conversation after the first message, so the 8 KB cap of §6
+    does not touch it; the per-result cap and the count of tool calls are its budget.
   - A server that fails, answers with `isError`, times out or dies is a **tool error** for the
     model ("error: ..."), never an error of the run. A dead server is not restarted within the
     run (its calls keep failing); the next run starts fresh.
+  - The engine makes one `Manager` (`engine.mcp`), refuses a `model_tools` name that names no
+    configured server when it is made (error naming the step), and closes the manager when
+    `Run` or `Resume` ends. Triage and `edit_from_words` calls pass the step's tools to the
+    agent (`agent.Call.Tools`); an unavailable tool is a `warning` event.
+  - Every call is part of `model/<step>-<n>.json` (the tool message with the capped answer)
+    and an `mcp_call` event (tool, ok, milliseconds, bytes of the answer before the cap).
   - A stdio server is a child in its own process group (`execx.StartService`, the machinery of
     `execx.Run`): at the end of the run its stdin is closed, then the group gets SIGTERM and
     SIGKILL, so what the server started dies with it. These servers are started from the config,

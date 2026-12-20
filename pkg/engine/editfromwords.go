@@ -27,6 +27,7 @@ func (e *Engine) runEditFromWordsStep(ctx context.Context, step runsheet.Step, a
 		Task: editTask(step), PreviousResult: e.previousResult,
 		Files:     tools.NewFiles(e.guard, e.workDir, step.Files, limits.OutputLines, limits.OutputBytes, int64(limits.FixBytes)),
 		AllowEdit: true, Decisions: []string{tools.DecisionDone, tools.DecisionEscalate},
+		Tools:   e.mcpTools(ctx, step, attempt),
 		Timeout: step.Timeout.Std(),
 	})
 	if ctx.Err() != nil {

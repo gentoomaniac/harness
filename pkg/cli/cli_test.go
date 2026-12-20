@@ -46,6 +46,7 @@ func TestFormatEvent(t *testing.T) {
 		{"job status", map[string]any{"type": "job_status", "step": "run", "verdict": "pending", "last_line": "STATUS 3/11"}, `[run]   job status pending: "STATUS 3/11"`},
 		{"triage fix", map[string]any{"type": "triage", "step": "build", "decision": "fix", "fix_id": "clean", "notes": "stale\nobjects"}, "[build]   triage: fix clean (stale; objects)"},
 		{"model call", map[string]any{"type": "model_call", "step": "build", "role": "triage", "n": 1.0, "tool_calls": 1.0, "tokens_in": 120.0, "tokens_out": 9.0, "model_ms": 850.0}, "[build]   model call 1 (triage): 1 tool calls, 120 tokens in, 9 out, 850 ms"},
+		{"mcp call", map[string]any{"type": "mcp_call", "step": "build", "tool": "docs.search", "ok": true, "ms": 12.0, "bytes": 300.0}, "[build]   MCP call docs.search: ok, 12 ms, 300 bytes"},
 		{"nudge", map[string]any{"type": "nudge", "step": "build", "nudge": 1.0, "of": 2.0, "why": "you answered with text"}, "[build]   nudge 1 of 2: you answered with text"},
 		{"model result", map[string]any{"type": "model_result", "step": "build", "role": "triage", "outcome": "finished", "decision": "retry", "nudges": 1.0, "tool_rounds": 0.0}, "[build]   model result (triage): finished, decision retry, 1 nudges, 0 tool rounds"},
 		{"escape sequences in a model note", map[string]any{"type": "triage", "step": "build", "decision": "retry", "notes": "x\x1b[2Jy"}, `[build]   triage: retry (x\u001b[2Jy)`},

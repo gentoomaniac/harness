@@ -17,6 +17,7 @@ import (
 	"github.com/gentoomaniac/harness/pkg/agent"
 	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/execx"
+	"github.com/gentoomaniac/harness/pkg/mcpclient"
 	"github.com/gentoomaniac/harness/pkg/model"
 	"github.com/gentoomaniac/harness/pkg/pathguard"
 	"github.com/gentoomaniac/harness/pkg/rundir"
@@ -138,6 +139,8 @@ type Engine struct {
 
 	// agent makes the model calls; nil without a model.
 	agent *agent.Agent
+	// mcp connects to the MCP servers of the config when a model call needs one.
+	mcp *mcpclient.Manager
 	// triager judges failed steps; nil means no triage.
 	triager Triager
 	// previousResult is the last output line of the step that passed last; the model is told it.
@@ -217,6 +220,12 @@ func New(opts Options) (*Engine, error) {
 	if err := e.protectOwnFiles(); err != nil {
 		return nil, err
 	}
+	e.mcp = mcpclient.New(opts.Config.MCP.Servers, e.workDir, opts.Config.MCP.CallTimeout.Std())
+	for _, step := range opts.Sheet.Steps {
+		if err := e.mcp.Check(step.ModelTools); err != nil {
+			return nil, fmt.Errorf("step %s: %w", step.ID, err)
+		}
+	}
 	if opts.Model != nil {
 		limits := opts.Config.Limits
 		e.agent = &agent.Agent{
@@ -254,6 +263,7 @@ func (e *Engine) Run(ctx context.Context) (Outcome, error) {
 	}
 	defer e.run.Unlock()
 	defer e.guard.Close() // the root fd the file tools opened
+	defer e.mcp.Close()   // the MCP servers this run started
 	// Only under the lock: before it, a second process that is about to start the same run could
 	// pass this check too.
 	if e.run.HasState() {
@@ -301,6 +311,7 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 	}
 	defer e.run.Unlock()
 	defer e.guard.Close() // the root fd the file tools opened
+	defer e.mcp.Close()   // the MCP servers this run started
 	state, err := e.run.LoadState()
 	if err != nil {
 		return Outcome{}, err

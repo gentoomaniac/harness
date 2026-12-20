@@ -88,6 +88,12 @@ func describeEvent(event map[string]any) string {
 	case rundir.EventModelCall:
 		return fmt.Sprintf("  model call %d (%s): %d tool calls, %d tokens in, %d out, %d ms", number(event, "n"), text(event, "role"),
 			number(event, "tool_calls"), number(event, "tokens_in"), number(event, "tokens_out"), number(event, "model_ms"))
+	case rundir.EventMCPCall:
+		outcome := "failed"
+		if event["ok"] == true {
+			outcome = "ok"
+		}
+		return fmt.Sprintf("  MCP call %s: %s, %d ms, %d bytes", text(event, "tool"), outcome, number(event, "ms"), number(event, "bytes"))
 	case rundir.EventNudge:
 		return fmt.Sprintf("  nudge %d of %d: %s", number(event, "nudge"), number(event, "of"), text(event, "why"))
 	case rundir.EventModelResult:

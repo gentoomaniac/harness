@@ -30,8 +30,10 @@ const (
 	EventNudge       = "nudge"
 	EventModelResult = "model_result"
 	EventEscalation  = "escalation"
-	EventResume      = "resume"
-	EventRunEnd      = "run_end"
+	// EventMCPCall is one call of an MCP tool by a model (design.md §8).
+	EventMCPCall = "mcp_call"
+	EventResume  = "resume"
+	EventRunEnd  = "run_end"
 	// EventJudgeRound starts a judge round; EventVerdict records the verdict that ended it
 	// (design.md §5).
 	EventJudgeRound = "judge_round"

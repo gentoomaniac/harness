@@ -23,6 +23,12 @@ func TestMain(m *testing.M) {
 	if os.Getenv(wrapperEnv) != "" {
 		os.Exit(execx.RunJobWrapper(os.Args[2:])) // os.Args is [binary, "_job", flags...]
 	}
+	if os.Getenv(mcpServerEnv) != "" {
+		if err := runTestMCPServer(); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	os.Exit(m.Run())
 }
 

@@ -585,6 +585,10 @@ file is the mistake of round 2 again.
   that does not start leaves its tools out of that call (with a warning), and every failure of
   a call (schema mismatch, timeout, `isError`, a server that exits) is an "error: ..." answer
   the model can react to. The test server's `die` tool calls `os.Exit` in the middle of a call.
+- **The model sees the tool names with a dot.** `<server>.<tool>` is what the design says and
+  what the sheet writes, and the replay test passes it through. Some OpenAI-compatible servers
+  restrict function names to `[A-Za-z0-9_-]`; if a live model refuses the names, the fix is
+  to map them in `pkg/model`, not to rename them in sheets.
 - **Stdio servers are not under `commands.allow`.** The allowlist binds what a sheet or a model
   makes the harness start; an MCP server is started from the owner's config. Said in the docs so
   nobody reads the allowlist as a guarantee about MCP servers.

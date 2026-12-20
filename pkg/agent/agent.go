@@ -79,6 +79,9 @@ type Call struct {
 	// no file tool.
 	Files     tools.Files
 	AllowEdit bool
+	// Tools are further tools the model may call, besides the file tools and finish_step:
+	// the step's allowlisted MCP tools.
+	Tools []tools.Tool
 	// Decisions are the answers the role may give with finish_step; FixIDs are the step's
 	// known_fixes, the ids a `fix` decision may name.
 	Decisions []string
@@ -184,6 +187,9 @@ func newConversation(agent *Agent, call Call) *conversation {
 			c.offer(call.Files.Edit())
 		}
 	}
+	for _, tool := range call.Tools {
+		c.offer(tool)
+	}
 	c.messages = []model.Message{
 		{Role: model.RoleSystem, Content: call.System},
 		{Role: model.RoleUser, Content: c.firstMessage()},
@@ -273,7 +279,11 @@ func (c *conversation) run(ctx context.Context) (Result, error) {
 				return c.result, err
 			}
 			c.result.ToolCalls++
-			c.answerTool(toolCall, c.runTool(ctx, toolCall))
+			answer, err := c.runTool(ctx, toolCall)
+			if err != nil {
+				return c.result, err
+			}
+			c.answerTool(toolCall, answer)
 		}
 		switch {
 		case finished:
@@ -327,24 +337,32 @@ func (c *conversation) ask(ctx context.Context) (model.Response, error) {
 }
 
 // runTool runs one tool call and returns what goes back to the model: the result, or the
-// error in words, either capped like command output.
-func (c *conversation) runTool(ctx context.Context, call model.ToolCall) string {
+// error in words, either capped like command output. The error is for the run folder: a tool
+// that fails is an answer, not an error. A call to an external tool is an event of its own.
+func (c *conversation) runTool(ctx context.Context, call model.ToolCall) (string, error) {
 	tool, offered := c.tools[call.Name]
 	var text string
+	began := time.Now()
+	failed := false
 	switch {
 	case !offered:
 		text = fmt.Sprintf("error: there is no tool %q; use one of the offered tools", call.Name)
 	default:
 		var err error
 		if text, err = tool.Run(ctx, call.Arguments); err != nil {
-			text = "error: " + err.Error()
+			text, failed = "error: "+err.Error(), true
 		} else if call.Name == "edit" {
 			c.result.Edits++
 		}
 	}
 	limits := c.agent.Limits
 	capped, _ := capout.Cap([]byte(text), limits.OutputLines, limits.OutputBytes)
-	return capped
+	if !tool.External {
+		return capped, nil
+	}
+	return capped, c.event(rundir.EventMCPCall, map[string]any{
+		"tool": call.Name, "ok": !failed, "ms": time.Since(began).Milliseconds(), "bytes": len(text),
+	})
 }
 
 func (c *conversation) answerTool(call model.ToolCall, content string) {

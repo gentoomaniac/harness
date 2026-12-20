@@ -9,6 +9,7 @@ import (
 
 	"github.com/gentoomaniac/harness/pkg/agent"
 	"github.com/gentoomaniac/harness/pkg/capout"
+	"github.com/gentoomaniac/harness/pkg/rundir"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
 	"github.com/gentoomaniac/harness/pkg/tools"
 )
@@ -66,7 +67,7 @@ func (t modelTriager) Triage(ctx context.Context, input TriageInput) (TriageDeci
 	result, err := t.engine.agent.Run(ctx, agent.Call{
 		Role: "triage", System: triagePrompt, StepID: step.ID, Title: step.Title, Attempt: input.Attempt,
 		Task: triageTask(input), PreviousResult: input.PreviousResult, Output: input.Output,
-		Decisions: decisions, FixIDs: fixIDs,
+		Decisions: decisions, FixIDs: fixIDs, Tools: t.engine.mcpTools(ctx, step, input.Attempt),
 	})
 	if err != nil {
 		return TriageDecision{}, err
@@ -78,6 +79,20 @@ func (t modelTriager) Triage(ctx context.Context, input TriageInput) (TriageDeci
 		Decision: Decision(result.Finish.Decision), FixID: result.Finish.FixID,
 		Notes: joinLines(result.Finish.ResultLine, result.Finish.Notes),
 	}, nil
+}
+
+// mcpTools returns the MCP tools the step's model_tools allow. One that cannot be offered (its
+// server does not start, or has no such tool) is told in a warning, and the call goes on without it.
+func (e *Engine) mcpTools(ctx context.Context, step runsheet.Step, attempt int) []tools.Tool {
+	if len(step.ModelTools) == 0 {
+		return nil
+	}
+	offered, problems := e.mcp.Tools(ctx, step.ModelTools)
+	for _, problem := range problems {
+		// A run folder that cannot be written fails the next write, which does return its error.
+		_ = e.event(rundir.EventWarning, step.ID, attempt, map[string]any{"message": "MCP tool left out: " + problem})
+	}
+	return offered
 }
 
 // triageTask tells the model what failed, what has been tried and which answers are open to it.
