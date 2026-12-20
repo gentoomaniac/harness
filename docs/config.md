@@ -70,6 +70,10 @@ first model call, with a message that names the endpoint.
 | `model.max_response_bytes` | `8388608` | the most the harness reads from one answer of the server; a larger answer is an error. Greater than 0 |
 | `model.seed` | `0` | sampling seed; with temperature 0 it makes calls as repeatable as the server allows |
 
+**Environment: `HARNESS_OFFLINE=1`** makes the `ollama` and `openai` clients refuse every request
+before any network I/O, with the error `model calls are disabled (HARNESS_OFFLINE=1)`. Replay is
+unaffected. `make check` sets it, so a test can never reach a real model; `make smoke` does not.
+
 ## `[limits]`
 
 Counters that bound what a run may spend; reaching one escalates instead of looping.

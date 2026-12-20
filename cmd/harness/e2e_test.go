@@ -324,6 +324,7 @@ steps:
 // A model that is not there does not stop the run at its start: the first model call fails
 // with a message that names the server, and the step escalates.
 func TestAModelThatIsNotReachableFailsAtTheFirstCallWithAClearMessage(t *testing.T) {
+	t.Setenv("HARNESS_OFFLINE", "") // this test needs the real client to try the unreachable port
 	p := newProject(t)
 	p.write("sheet.yaml", `name: model
 steps:

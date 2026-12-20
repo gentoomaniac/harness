@@ -739,3 +739,13 @@ file is the mistake of round 2 again.
   cut is counted, and the summary block, the one thing an MCP client sees of a long report,
   carries the count. The report also keeps the latest verdict past its cap, since the last
   word of a judge loop is the one a reader needs most.
+- **Tests silently used the real model (2026-12-20).** Two resume tests ran a sheet whose step
+  fails, with a config that had no `[model]` and the default `limits.triage = 1`, so the
+  harness made a real triage call to the local Ollama on every run of the suite. It passed
+  when the GPU was idle and failed once the machine was loaded, and nothing in the test said a
+  model was involved. A rule in the docs ("tests never use the real model") had not stopped it,
+  since a triage call that fails is handled as an escalation and the tests still passed. So the
+  rule became a guard: `HARNESS_OFFLINE=1`, set by `make check`, makes the real clients refuse
+  every request before any I/O. An environment variable rather than per-test discipline, because
+  the next config someone writes will forget `triage = 0` again; the guard also made the one
+  test that wants the real client (an unreachable port) say so explicitly.

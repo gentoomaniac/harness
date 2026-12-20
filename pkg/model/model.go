@@ -142,6 +142,14 @@ const (
 // ErrModelNotFound is returned (wrapped) when the server does not know the model.
 var ErrModelNotFound = errors.New("model not found")
 
+// OfflineEnv is the environment variable that, set to 1, makes the ollama and openai clients
+// refuse every request before any network I/O. The test runs set it, so no test can reach a
+// real model by accident.
+const OfflineEnv = "HARNESS_OFFLINE"
+
+// ErrOffline is returned by a real model client while OfflineEnv is set. Replay is unaffected.
+var ErrOffline = errors.New("model calls are disabled (HARNESS_OFFLINE=1)")
+
 // ErrUnreachable is returned (wrapped) when no connection to the server could be made.
 var ErrUnreachable = errors.New("model server not reachable")
 

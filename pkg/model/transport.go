@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -38,6 +39,8 @@ func RedactEndpoint(endpoint string) string {
 type transport struct {
 	profile Profile
 	http    *http.Client
+	// offline is HARNESS_OFFLINE=1 when the client was made: every request is refused.
+	offline bool
 	// user holds the credentials of the endpoint, sent as basic auth. They are taken out of the
 	// URL, so no error or record that names the endpoint can carry them.
 	user *url.Userinfo
@@ -53,7 +56,7 @@ func newTransport(profile Profile) *transport {
 	if profile.MaxResponseBytes == 0 {
 		profile.MaxResponseBytes = DefaultMaxResponseBytes
 	}
-	t := &transport{profile: profile, http: &http.Client{Timeout: profile.Timeout}}
+	t := &transport{profile: profile, http: &http.Client{Timeout: profile.Timeout}, offline: os.Getenv(OfflineEnv) == "1"}
 	if parsed, err := url.Parse(profile.Endpoint); err == nil {
 		t.user = parsed.User
 	}
@@ -76,6 +79,9 @@ func (t *transport) get(ctx context.Context, path string, out any) error {
 }
 
 func (t *transport) do(ctx context.Context, method, path string, payload []byte, out any) error {
+	if t.offline {
+		return ErrOffline
+	}
 	target := t.profile.Endpoint + path
 	delay := t.profile.RetryDelay
 	for attempt := 1; ; attempt++ {

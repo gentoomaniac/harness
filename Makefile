@@ -18,7 +18,8 @@ GOFILES = $(shell git ls-files -co --exclude-standard '*.go')
 fmt:
 	$(if $(GOFILES),gofumpt -w $(GOFILES))
 
-# check: gofumpt, go vet and race tests. Ends with a bare OK on success.
+# check: gofumpt, go vet and race tests, with HARNESS_OFFLINE=1 (no test may call a real model). Ends with a bare OK on success.
+check: export HARNESS_OFFLINE = 1
 check:
 	$(if $(GOFILES),@test -z "$$(gofumpt -l $(GOFILES))" || { gofumpt -l $(GOFILES); echo "FAIL gofumpt"; exit 1; })
 	go vet ./...

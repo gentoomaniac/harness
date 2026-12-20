@@ -692,6 +692,11 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   (`model.RedactEndpoint` does the same for anything that prints an endpoint). Errors say what to do: `model not found` names the model
   and the endpoint and says the harness never pulls models; an unreachable server names the
   endpoint. Nothing connects before the first call.
+- **Offline guard:** with `HARNESS_OFFLINE=1` in the environment when a transport is made, its
+  `do` returns `model.ErrOffline` before building a request. It is one check for both real
+  clients; replay never goes through the transport. `make check` exports it. The tests of
+  `pkg/model` unset it in `TestMain`, because they drive the real clients against `httptest`
+  servers.
 - **Ollama:** `POST /api/chat` with `tools`, `stream:false`, `options.num_ctx/temperature/seed`;
   tool results go back as `role:"tool"` with `tool_name`. `Describe` asks `/api/tags` for the
   model's digest and `/api/show` for its chat template, once, after the first answer (the
