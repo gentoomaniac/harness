@@ -3,9 +3,11 @@ package mcpclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
@@ -404,5 +406,35 @@ func TestConvertedToolsAreKeptPerConnection(t *testing.T) {
 	}
 	if conn := manager.conns["docs"]; len(conn.made) != 1 {
 		t.Errorf("the connection kept %d converted tools, want 1", len(conn.made))
+	}
+}
+
+// Go prints a URL in several forms in its errors: as given, with the password masked, without
+// the query. None may be left.
+func TestErrorSayerReplacesEveryFormOfTheURL(t *testing.T) {
+	configured := "https://alice:s3cr3t@example.com:8443/tenant-7f3a/mcp?token=hunter2"
+	say := errorSayer(config.MCPServer{Name: "docs", URL: configured})
+	parsed, _ := url.Parse(configured)
+	withoutQuery := *parsed
+	withoutQuery.RawQuery = ""
+	for name, err := range map[string]error{
+		"as configured":       fmt.Errorf("dial %s failed", configured),
+		"password masked":     fmt.Errorf("dial %s failed", parsed.Redacted()),
+		"without the query":   fmt.Errorf("dial %s failed", withoutQuery.String()),
+		"host and path":       fmt.Errorf("dial example.com:8443/tenant-7f3a/mcp failed"),
+		"a wrapped url.Error": fmt.Errorf("transport: %w", &url.Error{Op: "Post", URL: parsed.Redacted(), Err: errors.New("connection refused")}),
+	} {
+		got := say(err)
+		for _, secret := range []string{"s3cr3t", "xxxxx", "hunter2", "tenant-7f3a", "alice"} {
+			if strings.Contains(got, secret) {
+				t.Errorf("%s: the text shows %q: %s", name, secret, got)
+			}
+		}
+		if !strings.Contains(got, "<url of docs>") {
+			t.Errorf("%s: the text does not name the server: %s", name, got)
+		}
+	}
+	if got := say(&url.Error{Op: "Post", URL: configured, Err: errors.New("connection refused")}); !strings.Contains(got, "connection refused") {
+		t.Errorf("the cause is lost: %s", got)
 	}
 }

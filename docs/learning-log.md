@@ -652,3 +652,8 @@ file is the mistake of round 2 again.
   stack, which is a crash, not an error, and happens before any timeout can apply. Catching it
   needs a static check; refusing what cannot be checked (`$id`, dynamic references) is cheaper
   than modelling it. Cost: a tool with such a schema is left out, with a warning.
+- **Redacting a URL is matching every spelling of it.** `net/url` masks a password as `xxxxx`
+  and `url.Error` prints the URL it was given, so replacing the configured string found only
+  one of several forms (found by a reviewer reading the Go source, not by our test, which used
+  a query only). The replacer now carries all forms, longest first, and a `*url.Error` is
+  unwrapped to its operation and cause so the URL need not be matched at all.

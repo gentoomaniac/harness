@@ -977,9 +977,11 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     run (its calls keep failing); the next run starts fresh.
   - **Errors name the server, not its URL:** an error that comes from a server or its transport
     (a failed connect, a JSON-RPC error, a schema it sent) goes into events, `model/*.json` and
-    the model's tool answer only after the configured URL (whole, without its query, its query
-    and its credentials; a query string may hold a token) is replaced by `<url of <server>>`,
-    and the text is escaped (`capout.Escape`) and cut to 500 characters.
+    the model's tool answer only after the configured URL in every form Go prints it (as
+    configured, normalized, with the password masked as `user:xxxxx@`, without its query, host
+    plus path, the query, the path, the credentials) is replaced by `<url of <server>>`, a
+    `*url.Error` is rewritten to its operation and cause, and the text is escaped
+    (`capout.Escape`) and cut to 500 characters.
   - **HTTP responses are capped:** the SDK reads response bodies with `io.ReadAll`, so a server
     could send a body as big as memory. The transport gets an `http.Client` whose round tripper
     wraps every response body, error statuses too, in a reader that fails past 8 MiB (like

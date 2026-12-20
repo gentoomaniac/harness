@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -274,27 +275,44 @@ func catalogProblem(tool *mcp.Tool) string {
 
 // errorSayer returns what makes the text of an error fit to print, record and show to the
 // model. An error that came from a server or its transport can carry anything: the transport
-// puts the configured URL into its errors, and a query string or credentials in it may be
-// secrets. So the URL (whole, without its query, its query and its credentials) is replaced
-// by the server's name, and the text is escaped and cut.
+// puts the configured URL into its errors, and a query string, a path or credentials in it may
+// be secrets. Go prints the URL in several forms (as configured, normalized, with the password
+// masked as user:xxxxx, without its query), so every form is replaced by the server's name, and
+// a *url.Error is rewritten to its operation and cause without the URL at all. The text is
+// then escaped and cut.
 func errorSayer(server config.MCPServer) func(error) string {
+	placeholder := "<url of " + server.Name + ">"
 	var secrets []string
 	if parsed, err := url.Parse(server.URL); err == nil && server.URL != "" {
-		secrets = append(secrets, server.URL, parsed.String())
-		if parsed.RawQuery != "" {
-			secrets = append(secrets, parsed.RawQuery)
-		}
+		withoutQuery := *parsed
+		withoutQuery.RawQuery, withoutQuery.ForceQuery, withoutQuery.Fragment = "", false, ""
+		secrets = append(secrets, server.URL, parsed.String(), parsed.Redacted(), withoutQuery.String(), withoutQuery.Redacted(),
+			parsed.Host+parsed.EscapedPath(), parsed.RawQuery)
 		if parsed.User != nil {
 			secrets = append(secrets, parsed.User.String())
+			if password, ok := parsed.User.Password(); ok {
+				secrets = append(secrets, password)
+			}
+		}
+		if parsed.EscapedPath() != "" && parsed.EscapedPath() != "/" {
+			secrets = append(secrets, parsed.EscapedPath())
 		}
 	}
+	// The replacer tries its pairs in order at each position: the longest form must come first.
+	secrets = slices.DeleteFunc(secrets, func(secret string) bool { return secret == "" })
+	slices.SortStableFunc(secrets, func(a, b string) int { return len(b) - len(a) })
 	var pairs []string
 	for _, secret := range secrets {
-		pairs = append(pairs, secret, "<url of "+server.Name+">")
+		pairs = append(pairs, secret, placeholder)
 	}
 	replacer := strings.NewReplacer(pairs...)
 	return func(err error) string {
-		return capout.OneLine(replacer.Replace(err.Error()), maxErrorRunes)
+		text := err.Error()
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			text = strings.Replace(text, urlErr.Error(), fmt.Sprintf("%s %s: %v", urlErr.Op, placeholder, urlErr.Err), 1)
+		}
+		return capout.OneLine(replacer.Replace(text), maxErrorRunes)
 	}
 }
 
