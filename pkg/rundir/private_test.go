@@ -122,3 +122,35 @@ func TestOpenLeavesAHardLinkedFileAlone(t *testing.T) {
 		t.Errorf("the file's other name outside the run changed to %v", info.Mode().Perm())
 	}
 }
+
+// Open tightens a folder that a live run may be writing in: its temporary files come and go
+// between the listing and the open, which must not fail the open.
+func TestOpenToleratesFilesThatVanishWhileItTightensTheFolder(t *testing.T) {
+	root := t.TempDir()
+	run, err := Create(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for n := 0; ; n++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			path := filepath.Join(run.Dir, "state.json.tmp")
+			if err := os.WriteFile(path, []byte("x"), 0o600); err == nil {
+				os.Remove(path)
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for range 2000 {
+		if _, err := Open(root, nil, run.ID); err != nil {
+			t.Fatalf("Open while a file comes and goes: %v", err)
+		}
+	}
+}

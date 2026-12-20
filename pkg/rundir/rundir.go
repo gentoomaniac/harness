@@ -128,8 +128,10 @@ func makeDirPrivate(dir *os.File) error {
 	for _, name := range names {
 		// O_NONBLOCK: a FIFO named like a file must not block the open.
 		fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-		if errors.Is(err, unix.ELOOP) {
-			continue // a symlink
+		// A symlink, or a name that went away since it was listed: a run that is still writing
+		// makes and renames files (state.json is written through a temporary one).
+		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOENT) {
+			continue
 		}
 		if err != nil {
 			return err

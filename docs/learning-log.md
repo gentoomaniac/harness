@@ -926,3 +926,9 @@ machine, 2026-12-20):
   folder passed, and podman follows a symlink used as a bind source. Mounts take the same
   treatment as the workspace's own paths now: no symlinks, and the overlap is judged on the
   resolved paths at every attempt, since a link can be made after the config was loaded.
+- **A flaky resume test was a real race.** `TestResumeContinuesAStoppedRun` failed once in a
+  full `make check` with "make run ... private: no such file or directory". Run ids were not the
+  cause (`CreateAt` already adds a suffix for a taken id): `Open` tightens the permissions of a
+  run folder that the run's own process may still be writing in, and a temporary file listed
+  there (state.json is written through one) was renamed before `Open` reached it. A name that
+  vanishes is skipped now; a test with a thread that makes and removes a file reproduces it.

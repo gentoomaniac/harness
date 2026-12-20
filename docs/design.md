@@ -1220,7 +1220,7 @@ Details fixed in `pkg/rundir`:
 - `Open` makes a run made before runs were private private too: it sets the folder and its
   subfolders to 0700 and the files to 0600, through fds opened with `O_NOFOLLOW`, so a link in
   the folder is skipped, not followed. A file with more than one hard link is left alone, since
-  its other names may lie outside the run.
+  its other names may lie outside the run; a name that vanishes between the listing and the open (a live run renames its temporary files) is skipped.
 - **Writes stay inside the run folder:** `rundir.Create` runs every deny-list, containment and
   symlink check on `harness/runs` **before** it creates a folder, so a refused workspace is
   left untouched. `CheckIn` (used for every attempt file and incident) looks at each folder
