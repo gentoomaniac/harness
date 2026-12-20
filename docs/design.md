@@ -952,8 +952,9 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   parsed again. `Check` refuses a name whose server is not configured; `Tools` leaves out a name whose
   server cannot be started or does not have the tool and says why, so the call goes on without it.
   - **The catalog is budgeted too:** a server's tool list is read in at most 16 pages and at most
-    256 tools are kept; a tool whose name is over 128 bytes, whose input schema is over 16 KiB
-    serialized or whose description is over 1 KiB (escaped) is left out, not cut. Each omission
+    256 tools are kept; a tool whose name is over 128 bytes or whose input schema is over 16 KiB
+    serialized is left out, not cut. A description over 1 KiB is cut (escaped, ending in `...`):
+    the server is the owner's choice, and a long description is no reason to lose the tool. Each omission
     is a `warning` event ("MCP tool left out: ..."), told once, when the server is connected.
   - **A schema must be safe to validate with** (`pkg/mcpclient/schemacheck.go`): the validator
     has no recursion or step limit, and a schema of a few bytes can send it round a `$ref`

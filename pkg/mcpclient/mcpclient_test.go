@@ -325,14 +325,23 @@ func TestCatalogLimitsCountPagesAndSizes(t *testing.T) {
 			t.Errorf("offered %d, problems %v", len(offered), problems)
 		}
 	})
-	t.Run("too big a schema or description", func(t *testing.T) {
-		manager := catalogManager(t, 1, 1000,
-			&mcp.Tool{Name: "big_schema", InputSchema: hugeSchema},
-			&mcp.Tool{Name: "big_description", Description: strings.Repeat("d", maxDescription+1)},
-		)
-		offered, problems := manager.Tools(context.Background(), []string{"docs.t000", "docs.big_schema", "docs.big_description"})
-		if len(offered) != 1 || len(problems) != 4 || !strings.Contains(strings.Join(problems, "\n"), "input schema is") || !strings.Contains(strings.Join(problems, "\n"), "description is over") {
+	t.Run("too big a schema", func(t *testing.T) {
+		manager := catalogManager(t, 1, 1000, &mcp.Tool{Name: "big_schema", InputSchema: hugeSchema})
+		offered, problems := manager.Tools(context.Background(), []string{"docs.t000", "docs.big_schema"})
+		if len(offered) != 1 || len(problems) != 2 || !strings.Contains(strings.Join(problems, "\n"), "input schema is") {
 			t.Errorf("offered %d, problems %v", len(offered), problems)
+		}
+	})
+	// The server comes from the owner's config, so a long description is cut, not a reason to
+	// lose the tool.
+	t.Run("too long a description", func(t *testing.T) {
+		manager := catalogManager(t, 1, 1000, &mcp.Tool{Name: "long", Description: strings.Repeat("d", 3*maxDescription)})
+		offered, problems := manager.Tools(context.Background(), []string{"docs.long"})
+		if len(problems) != 0 || len(offered) != 1 {
+			t.Fatalf("offered %d, problems %v", len(offered), problems)
+		}
+		if description := offered[0].Def.Description; len([]rune(description)) != maxDescription || !strings.HasSuffix(description, "...") {
+			t.Errorf("description is %d characters and ends %q", len([]rune(description)), description[len(description)-5:])
 		}
 	})
 }

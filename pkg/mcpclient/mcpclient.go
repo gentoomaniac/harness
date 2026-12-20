@@ -267,8 +267,6 @@ func catalogProblem(tool *mcp.Tool) string {
 		return fmt.Sprintf("its input schema is %d bytes, over %d", len(schema), maxSchemaBytes)
 	case unsafe != "":
 		return unsafe
-	case len(capout.Escape(tool.Description, "\n\t")) > maxDescription:
-		return fmt.Sprintf("its description is over %d bytes", maxDescription)
 	}
 	return ""
 }
