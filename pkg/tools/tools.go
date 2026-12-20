@@ -31,6 +31,8 @@ type Files struct {
 	WorkDir string
 	// MaxLines and MaxBytes cap what read_excerpt returns (limits.output_lines/_bytes).
 	MaxLines, MaxBytes int
+	// MaxFileBytes is the largest file the edit tool changes (limits.fix_bytes).
+	MaxFileBytes int64
 
 	// named are the step's files as the sheet writes them, for messages.
 	named []string
@@ -43,8 +45,8 @@ type Files struct {
 // that is a symlink, or lies behind one, is not allowed, and neither is the file the link
 // points to: otherwise the link's name would stand for its target. A file that is outside the
 // workspace or denied is not allowed either; the tools tell why when the model asks for it.
-func NewFiles(guard *pathguard.Guard, workDir string, named []string, maxLines, maxBytes int) Files {
-	files := Files{Guard: guard, WorkDir: workDir, MaxLines: maxLines, MaxBytes: maxBytes, named: named, allowed: map[string]bool{}}
+func NewFiles(guard *pathguard.Guard, workDir string, named []string, maxLines, maxBytes int, maxFileBytes int64) Files {
+	files := Files{Guard: guard, WorkDir: workDir, MaxLines: maxLines, MaxBytes: maxBytes, MaxFileBytes: maxFileBytes, named: named, allowed: map[string]bool{}}
 	for _, name := range named {
 		rel, err := guard.Rel(workDir, name)
 		if err == nil && guard.CheckNoSymlinks(workDir, name) == nil {

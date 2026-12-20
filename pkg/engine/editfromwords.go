@@ -25,7 +25,7 @@ func (e *Engine) runEditFromWordsStep(ctx context.Context, step runsheet.Step, a
 	result, err := e.agent.Run(ctx, agent.Call{
 		Role: "edit_from_words", System: editPrompt, StepID: step.ID, Title: step.Title, Attempt: attempt,
 		Task: editTask(step), PreviousResult: e.previousResult,
-		Files:     tools.NewFiles(e.guard, e.workDir, step.Files, limits.OutputLines, limits.OutputBytes),
+		Files:     tools.NewFiles(e.guard, e.workDir, step.Files, limits.OutputLines, limits.OutputBytes, int64(limits.FixBytes)),
 		AllowEdit: true, Decisions: []string{tools.DecisionDone, tools.DecisionEscalate},
 		Timeout: step.Timeout.Std(),
 	})

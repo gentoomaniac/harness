@@ -162,8 +162,13 @@ func (f Files) edit(ctx context.Context, arguments json.RawMessage) (string, err
 	if err != nil {
 		return "", err
 	}
-	if err := replaceOnceAt(ctx, f.Guard, rel, *args.Old, *args.New); err != nil {
-		return "", err
+	if err := replaceOnceAt(ctx, f.Guard, rel, f.MaxFileBytes, *args.Old, *args.New); err != nil {
+		var notSynced *syncError
+		if !errors.As(err, &notSynced) {
+			return "", err
+		}
+		// The edit is made; telling the model it failed would make it apply it twice.
+		return "edited " + *args.File + " (warning: " + err.Error() + ")", nil
 	}
 	return "edited " + *args.File, nil
 }

@@ -65,7 +65,7 @@ func (f *fixture) files(named ...string) tools.Files {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return tools.NewFiles(guard, f.root, named, 1000, 1<<20)
+	return tools.NewFiles(guard, f.root, named, 1000, 1<<20, 1<<20)
 }
 
 func (f *fixture) eventTypes() []string {

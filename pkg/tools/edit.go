@@ -19,18 +19,19 @@ import (
 
 // ReplaceOnce replaces the one occurrence of old in file (relative to workDir) by replacement.
 // A symlink inside the workspace is resolved to its target before the file is opened, so the
-// target is edited; the file tools of a model refuse links instead (Files).
-func ReplaceOnce(ctx context.Context, guard *pathguard.Guard, workDir, file, old, replacement string) error {
+// target is edited; the file tools of a model refuse links instead (Files). A file over
+// maxFileBytes is refused.
+func ReplaceOnce(ctx context.Context, guard *pathguard.Guard, workDir, file, old, replacement string, maxFileBytes int64) error {
 	rel, err := guard.Rel(workDir, file)
 	if err != nil {
 		return err
 	}
-	return replaceOnceAt(ctx, guard, rel, old, replacement)
+	return replaceOnceAt(ctx, guard, rel, maxFileBytes, old, replacement)
 }
 
 // replaceOnceAt is ReplaceOnce for rel, a path relative to the workspace root.
-func replaceOnceAt(ctx context.Context, guard *pathguard.Guard, rel, old, replacement string) error {
-	return rewriteAt(ctx, guard, rel, 0, func(content []byte) ([]byte, error) {
+func replaceOnceAt(ctx context.Context, guard *pathguard.Guard, rel string, maxFileBytes int64, old, replacement string) error {
+	return rewriteAt(ctx, guard, rel, maxFileBytes, func(content []byte) ([]byte, error) {
 		return replaceExactlyOnce(content, rel, old, replacement)
 	})
 }
@@ -69,7 +70,8 @@ func openFileBeneath(guard *pathguard.Guard, rel string) (dir, file *os.File, na
 // is whole or untouched, and keeps its mode. If the file changed since it was read, the rewrite
 // is dropped: it was made for content that is no longer there. A cancelled ctx drops it too, up
 // to the moment of the rename: a step that timed out must not change a file. A file over
-// maxBytes is refused; 0 means no limit.
+// maxBytes is refused; 0 means no limit. An error that is a *syncError says the new content is
+// in place already.
 func rewriteAt(ctx context.Context, guard *pathguard.Guard, rel string, maxBytes int64, change func(content []byte) ([]byte, error)) error {
 	dir, original, name, err := openFileBeneath(guard, rel)
 	if err != nil {
@@ -81,10 +83,7 @@ func rewriteAt(ctx context.Context, guard *pathguard.Guard, rel string, maxBytes
 	if err != nil {
 		return fmt.Errorf("%s: %w", rel, err)
 	}
-	if maxBytes > 0 && before.size > maxBytes {
-		return fmt.Errorf("%s: %d bytes is over the limit of %d", rel, before.size, maxBytes)
-	}
-	content, err := io.ReadAll(original)
+	content, err := readAtMost(original, maxBytes, rel)
 	if err != nil {
 		return err
 	}
@@ -110,7 +109,38 @@ func rewriteAt(ctx context.Context, guard *pathguard.Guard, rel string, maxBytes
 		_ = unix.Unlinkat(int(dir.Fd()), tempName, 0)
 		return err
 	}
-	return dir.Sync()
+	if err := syncDir(dir); err != nil {
+		return &syncError{err}
+	}
+	return nil
+}
+
+// syncError is the failure to fsync the directory after the rename: the new content is in place
+// but may not survive a crash. A caller that counts what it wrote must count this file.
+type syncError struct{ err error }
+
+func (e *syncError) Error() string {
+	return "the file was replaced, but syncing its folder failed: " + e.err.Error()
+}
+func (e *syncError) Unwrap() error { return e.err }
+
+// syncDir is replaced by tests to make the fsync fail.
+var syncDir = func(dir *os.File) error { return dir.Sync() }
+
+// readAtMost reads all of r, at most maxBytes (0 means no limit): it reads one byte more than
+// that, so a file that grows after it was looked at is still caught, and refuses what is longer.
+func readAtMost(r io.Reader, maxBytes int64, name string) ([]byte, error) {
+	if maxBytes <= 0 {
+		return io.ReadAll(r)
+	}
+	content, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(content)) > maxBytes {
+		return nil, fmt.Errorf("%s: over the limit of %d bytes", name, maxBytes)
+	}
+	return content, nil
 }
 
 // beforeRecheck runs between writing the temp file and looking at the original again; tests
@@ -122,6 +152,7 @@ var beforeRecheck = func() {}
 type fileState struct {
 	dev, ino     uint64
 	size         int64
+	links        uint64
 	mtime, ctime unix.Timespec
 	mode         os.FileMode
 }
@@ -136,7 +167,7 @@ func regularFileState(file *os.File) (fileState, error) {
 		return fileState{}, errors.New("not a regular file")
 	}
 	return fileState{
-		dev: uint64(stat.Dev), ino: stat.Ino, size: stat.Size, mtime: stat.Mtim, ctime: stat.Ctim,
+		dev: uint64(stat.Dev), ino: stat.Ino, size: stat.Size, links: uint64(stat.Nlink), mtime: stat.Mtim, ctime: stat.Ctim,
 		mode: os.FileMode(stat.Mode & 0o7777),
 	}, nil
 }

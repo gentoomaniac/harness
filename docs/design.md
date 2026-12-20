@@ -598,6 +598,17 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   above, and a write that fails (the file changed meanwhile, the context ended) puts the files
   already written back. The caller gets an `undo` for its own later failure (verify, commit);
   it restores a file only while it still holds what the edits wrote.
+- **Reads are bounded by the read, not by a look at the size.** Every file an edit changes, and
+  every control file read from outside (`tools.ReadFile`: `verdict.md`, `fixes.json`), is read
+  with a limit-plus-one read (`readAtMost`) and refused when it is longer: a file that grows
+  between a `stat` and the read cannot get past the limit. `limits.fix_bytes` is that limit for
+  edited files too, in `edit` steps and the model's `edit` tool. `ReadFile` also requires a
+  regular file with exactly one hard link, so a verdict cannot be a second name of a file
+  somewhere else; symlinks are refused by `openat2` as before.
+- **A rename that worked counts as written.** If the directory fsync after the rename fails,
+  the new content is in place but may not survive a crash (`syncError`). `ApplyEdits` counts
+  such a file as written, so its undo puts it back; the model's `edit` tool answers "edited"
+  with a warning, since telling the model it failed would make it apply the edit a second time.
 - **Arguments are strict about what is required, not about what is extra.** `edit` needs
   `file`, `old`, `new` present and strings (`null` or missing is an invalid call); `read_excerpt`
   needs `file`, and `start`/`lines` are integers if given. Unknown fields are ignored, in every

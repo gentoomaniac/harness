@@ -10,7 +10,7 @@ import (
 // runEditStep replaces the one occurrence of `old` in the file by `new`, then runs `verify`.
 func (e *Engine) runEditStep(ctx context.Context, step runsheet.Step, attempt int) (stepResult, error) {
 	description := "edit " + step.File
-	if err := tools.ReplaceOnce(ctx, e.guard, e.workDir, step.File, step.Old, step.New); err != nil {
+	if err := tools.ReplaceOnce(ctx, e.guard, e.workDir, step.File, step.Old, step.New, int64(e.opts.Config.Limits.FixBytes)); err != nil {
 		return failed(description, ReasonEditFailed, err.Error()), nil
 	}
 	return e.verify(ctx, step, attempt, description)

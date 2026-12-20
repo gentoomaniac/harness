@@ -39,7 +39,7 @@ func newWorkspace(t *testing.T, named ...string) *workspace {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { guard.Close() })
-	return &workspace{t: t, root: root, outside: outside, files: NewFiles(guard, root, named, 40, 4096)}
+	return &workspace{t: t, root: root, outside: outside, files: NewFiles(guard, root, named, 40, 4096, 1<<20)}
 }
 
 func (w *workspace) write(name, content string) string {
@@ -232,7 +232,7 @@ func TestToolsDoNotFollowALinkSwappedInAfterTheChecks(t *testing.T) {
 		file.Close()
 		t.Error("openRead followed a symlink")
 	}
-	if err := replaceOnceAt(context.Background(), ws.files.Guard, "a.txt", "ok", "changed"); err == nil {
+	if err := replaceOnceAt(context.Background(), ws.files.Guard, "a.txt", 0, "ok", "changed"); err == nil {
 		t.Error("replaceOnceAt followed a symlink")
 	}
 	if got, _ := os.ReadFile(secret); string(got) != "ok\n" {

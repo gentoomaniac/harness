@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/gentoomaniac/harness/pkg/pathguard"
 )
@@ -36,7 +35,7 @@ func ApplyEdits(ctx context.Context, guard *pathguard.Guard, workDir string, edi
 		}
 		content, seen := updated[rel]
 		if !seen {
-			if content, err = readBeneath(guard, rel, maxFileBytes); err != nil {
+			if content, err = readBeneath(guard, rel, maxFileBytes, false); err != nil {
 				return nil, fmt.Errorf("edit %d: %w", i+1, err)
 			}
 			files = append(files, rel)
@@ -70,27 +69,31 @@ func ApplyEdits(ctx context.Context, guard *pathguard.Guard, workDir string, edi
 			}
 			return updated[rel], nil
 		})
+		var notSynced *syncError
+		if err == nil || errors.As(err, &notSynced) {
+			written = append(written, rel) // a file whose folder could not be synced was replaced too
+		}
 		if err != nil {
 			return nil, errors.Join(err, undo())
 		}
-		written = append(written, rel)
 	}
 	return undo, nil
 }
 
-// ReadFile returns file (relative to workDir), which must be a regular file of at most
-// maxBytes, read through the guard like an edit is.
+// ReadFile returns file (relative to workDir), which must be a regular file with a single name
+// and at most maxBytes long, read through the guard like an edit is. It is for files that come
+// from outside (a verdict, a fix list): a second hard link could tie one to a file elsewhere.
 func ReadFile(guard *pathguard.Guard, workDir, file string, maxBytes int64) ([]byte, error) {
 	rel, err := guard.Rel(workDir, file)
 	if err != nil {
 		return nil, err
 	}
-	return readBeneath(guard, rel, maxBytes)
+	return readBeneath(guard, rel, maxBytes, true)
 }
 
 // readBeneath returns the content of rel, a path relative to the workspace root, which must be
-// a regular file of at most maxBytes.
-func readBeneath(guard *pathguard.Guard, rel string, maxBytes int64) ([]byte, error) {
+// a regular file of at most maxBytes, with one hard link if singleLink is set.
+func readBeneath(guard *pathguard.Guard, rel string, maxBytes int64, singleLink bool) ([]byte, error) {
 	dir, file, _, err := openFileBeneath(guard, rel)
 	if err != nil {
 		return nil, err
@@ -101,8 +104,8 @@ func readBeneath(guard *pathguard.Guard, rel string, maxBytes int64) ([]byte, er
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", rel, err)
 	}
-	if state.size > maxBytes {
-		return nil, fmt.Errorf("%s: %d bytes is over the limit of %d", rel, state.size, maxBytes)
+	if singleLink && state.links != 1 {
+		return nil, fmt.Errorf("%s: has %d hard links; a file from outside must have exactly one name", rel, state.links)
 	}
-	return io.ReadAll(file)
+	return readAtMost(file, maxBytes, rel)
 }
