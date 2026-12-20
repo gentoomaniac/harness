@@ -774,3 +774,38 @@ file is the mistake of round 2 again.
   every request before any I/O. An environment variable rather than per-test discipline, because
   the next config someone writes will forget `triage = 0` again; the guard also made the one
   test that wants the real client (an unreachable port) say so explicitly.
+
+## Task 4b, part 1: the sandbox in containers
+
+What the first probes and tests of the podman backend showed (podman 6.1.4, rootless, this
+machine, 2026-12-20):
+
+- **A container costs about 0.7 s end to end** (create, init, cgroup check, start, run a
+  one-line command, inspect, remove), of which `create` is the bulk (1.1 s the first time,
+  then less); `init` is 0.18 s and `start` 0.08 s. A step that runs a build for minutes does
+  not notice; a sheet of many tiny steps does. A timeout stop with `--time 10` of a container
+  whose process ignores nothing took 1.7 s in total with a one second timeout.
+- **`podman inspect` has no cgroup path in 6.1.4.** The `State` has `Pid` after `podman init`,
+  so the cgroup comes from `/proc/<pid>/cgroup`; the container's own limits are in the
+  `.../libpod-<id>.scope/container/` folder (`memory.max` 67108864 for `--memory 64m`, `pids.max`
+  50, `cpu.max` `100000 100000` for `--cpus 1`). All three held, with `cpu memory pids`
+  delegated to the user, so the "verify before start" rule of §14 is cheap and testable.
+- **OOM is reported.** Writing 200 MB into a 512 MB `--tmpfs /tmp` of a 64 MB container ends
+  with `OOMKilled: true` in the inspect after about 2 s: the tmpfs pages count against the
+  container's memory, as the design said.
+- **A `setsid` background process dies with its container** (`podman stop` reaches it through
+  the container's cgroup; checked with `pgrep` on the host afterwards), which the host-side
+  process group could not do.
+- **`podman rm --force` of a missing container exits 0, `podman container inspect` of one
+  exits 125** with "no such container", and `podman image inspect` says "image not known":
+  the client maps both to `ErrNotFound` by message, since the exit code is the same as for any
+  other error.
+- **`podman inspect <name>` also finds images;** the client always says `container inspect`.
+- **Why the id check lives in the client.** `Stop`, `Remove` and `Wait` refuse anything that is
+  not 64 hex digits. A name or an id prefix could match a container that is not ours, and the
+  rule of the design is that only a recorded id is ever acted on; putting the check where the
+  podman argv is built means no caller can forget it.
+- **Cleaning up a crashed attempt never continues it.** The long-job handshake re-attaches to
+  a job because a job is worth keeping; a plain step is cheap to run again, and a half-run
+  command can have changed the workspace in ways the log does not show. So `Abandon` removes
+  the container (stopping it first when it still runs) and the step makes a new attempt.

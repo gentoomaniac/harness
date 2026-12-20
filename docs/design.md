@@ -52,7 +52,7 @@ on a file, not project code).
 | `web/` *(planned)* | the web UI source (TypeScript); built into `pkg/server/dist` and embedded (R19) |
 | `vscode/` *(planned)* | the VS Code / VSCodium extension (TypeScript), packaged as a `.vsix` (R20) |
 | `pkg/lora` *(planned)* | dataset export, eval replays, adapter registry (R22) |
-| `pkg/sandbox` *(planned)* | namespaces, mounts, cgroups for every command (R23) |
+| `pkg/sandbox` *(part 1 built)* | rootless podman containers for commands: podman client, the container lifecycle of an attempt, mounts and flags, log decoder (R23, §14) |
 | `cmd/harness` | CLI (R14), Kong |
 
 Dependencies point downwards: `cmd` → `engine`/`mcpserver` → `agent` → `model`/`tools`/`mcpclient`
@@ -1893,6 +1893,40 @@ skip_walk = []              # folders the socket walk skips, e.g. ["node_modules
 ```
 
 A step may set `image`, `network`, `devices`, `memory_max`, `pids_max` and `cpus` for itself.
+
+### As built: part 1 (`pkg/sandbox`, task 4b)
+
+Part 1 of three covers plain `command` steps. **Not built yet:** long jobs and their status
+commands in containers, the watcher, the disk watch, the socket walk, the identity file and
+`harness/violation`, the git driver check, `harness run --dry-run`; `mode` therefore defaults
+to `off`.
+
+- **`Client`** (`podman.go`) wraps the `podman` command: argv only, each output stream capped at
+  1 MiB, behind a `Runner` interface so unit tests use a fake. `Stop`, `Remove` and `Wait`
+  refuse anything but a 64-digit container id.
+- **`Lifecycle.Run`** (`attempt.go`) is the sequence of the diagram above. Every phase is saved
+  through a callback before the step it names (`launching`, `started` with the full id,
+  `releasing`, `running`, `ended` with the outcome); a test hook after each save ends `Run` as a
+  crash would. After `podman init` the harness takes the cgroup of the container's init from
+  `/proc/<pid>/cgroup` (the `State.CgroupPath` field `podman inspect` has in other versions is
+  not there in 6.1.4) and requires `memory.max` (the kernel rounds down to a page), `pids.max`
+  and `cpu.max` (`<cpus x 100000> 100000`) to be what was asked, else the container is removed
+  and the step fails as `sandbox_unavailable`. Waiting is `podman wait <id>` in a goroutine
+  beside the step's timer, the log-size ticker (`log_max`) and the context; a timeout, a
+  log over `log_max` or a cancelled context save the abort intent, run `podman stop --time 10
+  <id>`, wait for the end, then inspect, save the outcome, `chmod 0600` the log and remove the
+  container by id. OOM is `State.OOMKilled` of the inspect.
+- **`Lifecycle.Abandon`** is the resume of a crashed attempt: by the recorded id it stops (if
+  running) and removes whatever is there, or finds nothing. A crash in `launching` has no id:
+  the container is looked up by its exact name and removed only when its `harness.owner`
+  label is this run's owner and it is still `created`; anything else with that name is left
+  alone and the error says so. Plain steps are not continued after a crash: the step starts
+  a new attempt (a new name, a new log).
+- **`pkg/sandbox/sandboxtest`** builds the test image `localhost/harness-test:<hash>` from a
+  Containerfile in the package, `FROM` an image already present locally (`alpine` or
+  `busybox`; with `--pull=never`, so nothing is ever downloaded), and removes the containers a
+  test recorded by id. Tests label their containers `harness.test=1` and skip without podman
+  or a local base image.
 
 ### Fallback: the native backend (kernel features, no container runtime)
 
