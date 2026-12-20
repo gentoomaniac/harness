@@ -37,7 +37,7 @@ model never decides that a step passed: only `expect` does. See `[model]` in
 `report` has one field: `failure_names` maps a failure type (`expect_failed`,
 `stale_or_not_fresh`, `timeout`, `killed`, `limit`, `check_failed`, `refused`, `capture_failed`,
 `edit_failed`, `commit_failed`, `job_failed`, `status_unreliable`, `no_finish_step`,
-`invalid_answer`, `awaiting_verdict`, `judge_failed`, `judge_rejected`, `judge_rounds_exhausted`) to the sheet's own name, e.g. `expect_failed: F3`.
+`invalid_answer`, `awaiting_verdict`, `judge_failed`, `judge_rejected`, `judge_rounds_exhausted`, `fixes_not_applied`) to the sheet's own name, e.g. `expect_failed: F3`.
 
 ## Variables
 
@@ -256,8 +256,8 @@ A judge **round** is one pass through this step:
 
 | Verdict | What happens |
 |---|---|
-| `APPROVED` | the step passes; the next `apply_fixes` step has nothing to apply |
-| `CHANGES REQUIRED` with a valid `fixes.json` | the step passes and the list is kept for the next `apply_fixes` step |
+| `APPROVED` | the step passes; the next `apply_fixes` step has nothing to apply. A `fixes.json` beside it is ignored and a `warning` event says so |
+| `CHANGES REQUIRED` with a valid `fixes.json` | the step passes and the list is kept for the next `apply_fixes` step; until it is applied no new round starts and the run cannot end `done`: it escalates as `fixes_not_applied` |
 | `CHANGES REQUIRED` without `fixes.json` | escalates as `judge_rejected`; resuming starts a new round |
 
 Several rounds are several judge steps in the sheet (a judge, its `apply_fixes`, a judge again;

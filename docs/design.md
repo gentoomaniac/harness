@@ -287,7 +287,7 @@ for each step from state.current:
   (counted as a retry); `escalate`, `done`, a failing Triager and an unknown fix all end the
   step. Then `on_fail: stop` stops the run (`stopped`, exit 2) and the others escalate.
 - **Failure reasons** (event `step_end.reason`, incident, `Outcome.Reason`): the judge's
-  `awaiting_verdict`, `judge_failed`, `judge_rejected` and `judge_rounds_exhausted` (see
+  `awaiting_verdict`, `judge_failed`, `judge_rejected`, `judge_rounds_exhausted` and `fixes_not_applied` (see
   "Judge and fix lists" below), `expect_failed`,
   `timeout`, `refused` (policy or parse error; the reason is in the incident),
   `capture_failed`, `edit_failed`, `commit_failed`, `job_failed` (a `fail` pattern, or the job
@@ -497,6 +497,15 @@ or wrongly typed required field is invalid.
   file can be corrected; a verdict that was read, whatever it says, ends the wait. `APPROVED`
   clears `pending_fixes`; `CHANGES REQUIRED` with a fix list sets it to the file's path;
   without one the step fails as `judge_rejected`. Resuming that run starts a new round.
+- **A fix list must be consumed (`fixes_not_applied`).** `CHANGES REQUIRED` with a fix list sets
+  `pending_fixes`, and a pending fix list is a debt: a `judge` step that finds it set (a new
+  round) fails as `fixes_not_applied` before it builds a packet, a verdict is only accepted for
+  a round that waits (and none waits while fixes are pending), and a run whose steps all
+  passed does **not** end `done` while it is set: `drive` escalates it as `fixes_not_applied`
+  with an incident that says no `apply_fixes` step applied the fixes. Without this a sheet
+  with a judge step and no `apply_fixes` step would end `done` on a verdict that asked for
+  changes: a false pass. Only an `apply_fixes` step without `fixes:` clears it (§5, as built).
+  `APPROVED` with a `fixes.json` beside it ignores the file and records a `warning` event.
 - **Why `fixes` of `apply_fixes` is optional:** the judge's fix list lives in a round folder
   whose name the sheet cannot know, so an `apply_fixes` step without `fixes` applies
   `pending_fixes`, and passes doing nothing when there is none (after an approval). With
@@ -904,7 +913,7 @@ Failure types in the report are the escalation reasons the harness knows (`expec
 `stale_or_not_fresh`, `no_finish_step`, `invalid_answer`, `timeout`, `killed` (job ended
 without an exit file), `limit`, `check_failed`, `refused`, `capture_failed`, `edit_failed`,
 `commit_failed`, `job_failed`, `status_unreliable`, `awaiting_verdict`, `judge_failed`,
-`judge_rejected`, `judge_rounds_exhausted`; `runsheet.FailureTypes` is the
+`judge_rejected`, `judge_rounds_exhausted`, `fixes_not_applied`; `runsheet.FailureTypes` is the
 authoritative list).
 A sheet may map them to its own names (for example F1-F6 of [requirements.md](requirements.md) §3) with
 `report.failure_names`.

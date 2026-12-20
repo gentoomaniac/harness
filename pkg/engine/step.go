@@ -23,11 +23,13 @@ const (
 	ReasonCommitFailed  = "commit_failed"
 	ReasonJobFailed     = "job_failed"
 	// The judge's: a verdict is awaited, the judge command or its verdict or fix list is
-	// unusable, the verdict asks for changes without a fix list, or no round is left.
+	// unusable, the verdict asks for changes without a fix list, no round is left, or the fix
+	// list of the last verdict was never applied.
 	ReasonAwaitingVerdict      = "awaiting_verdict"
 	ReasonJudgeFailed          = "judge_failed"
 	ReasonJudgeRejected        = "judge_rejected"
 	ReasonJudgeRoundsExhausted = "judge_rounds_exhausted"
+	ReasonFixesNotApplied      = "fixes_not_applied"
 	// ReasonStatusUnreliable is a long job whose status output cannot be trusted before the start.
 	ReasonStatusUnreliable = "status_unreliable"
 )

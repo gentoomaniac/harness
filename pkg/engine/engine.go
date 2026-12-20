@@ -354,7 +354,26 @@ func (e *Engine) drive(ctx context.Context) (Outcome, error) {
 			return Outcome{}, err
 		}
 	}
+	if e.state.PendingFixes != "" {
+		return e.escalateUnappliedFixes()
+	}
 	return e.finish(Outcome{Status: rundir.StatusDone})
+}
+
+// escalateUnappliedFixes ends a run whose steps all passed but whose last verdict asked for
+// changes that no apply_fixes step applied: "done" would claim a result the judge rejected.
+func (e *Engine) escalateUnappliedFixes() (Outcome, error) {
+	end := runsheet.Step{ID: "end", Title: "the end of the run", Kind: "end", OnFail: runsheet.OnFailEscalate}
+	outcome, err := e.giveUp(end, 0, failed("end of the run", ReasonFixesNotApplied, unappliedFixesMessage(e.state.PendingFixes)), "")
+	if err != nil {
+		return Outcome{}, err
+	}
+	return *outcome, nil
+}
+
+// unappliedFixesMessage says what to do about the fix list of a verdict that nobody applied.
+func unappliedFixesMessage(fixes string) string {
+	return fmt.Sprintf("the judge asked for changes (fix list %s) and no apply_fixes step applied them; the run cannot end done or ask for another verdict. Add an apply_fixes step after the judge step, or apply the fixes by hand and start a new run", fixes)
 }
 
 // finish records the end of the run.

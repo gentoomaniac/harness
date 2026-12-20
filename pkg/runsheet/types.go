@@ -48,7 +48,7 @@ var FailureTypes = []string{
 	"expect_failed", "stale_or_not_fresh", "no_finish_step", "invalid_answer",
 	"timeout", "killed", "limit", "check_failed",
 	"refused", "capture_failed", "edit_failed", "commit_failed", "job_failed",
-	"status_unreliable", "awaiting_verdict", "judge_failed", "judge_rejected", "judge_rounds_exhausted",
+	"status_unreliable", "awaiting_verdict", "judge_failed", "judge_rejected", "judge_rounds_exhausted", "fixes_not_applied",
 }
 
 // Sheet is a run sheet: a named list of steps and the variables they use.

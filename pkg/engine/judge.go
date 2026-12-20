@@ -39,6 +39,8 @@ const (
 type judgement struct {
 	approved bool
 	fixes    string
+	// ignoredFixes is set for an approval that came with a fix list.
+	ignoredFixes bool
 }
 
 // runJudgeStep is the judge kind (design.md §5). A new round builds the packet, which must
@@ -52,6 +54,9 @@ type judgement struct {
 // failures.
 func (e *Engine) runJudgeStep(ctx context.Context, step runsheet.Step, attempt int) (stepResult, error) {
 	description := "judge " + step.ID
+	if fixes := e.state.PendingFixes; fixes != "" {
+		return failed(description, ReasonFixesNotApplied, unappliedFixesMessage(fixes)), nil
+	}
 	if wait := e.state.JudgeWait; wait != nil && wait.StepID == step.ID {
 		if err := e.protectVerdictFiles(wait.VerdictDir); err != nil {
 			return stepResult{}, err
@@ -286,6 +291,11 @@ func (e *Engine) collectVerdict(step runsheet.Step, description, dir string, rou
 	if err := e.event(rundir.EventVerdict, step.ID, 0, map[string]any{"round": round, "verdict": word, "fixes": got.fixes}); err != nil {
 		return stepResult{}, err
 	}
+	if got.ignoredFixes {
+		if err := e.event(rundir.EventWarning, step.ID, 0, map[string]any{"message": fmt.Sprintf("round %d: the verdict is %s, so the %s next to it is ignored", round, VerdictApproved, fixesFile)}); err != nil {
+			return stepResult{}, err
+		}
+	}
 	if !got.approved && got.fixes == "" {
 		return failed(description, ReasonJudgeRejected, fmt.Sprintf("round %d: the judge asked for changes and gave no %s", round, fixesFile)), nil
 	}
@@ -302,7 +312,9 @@ func (e *Engine) readVerdict(dir string) (judgement, error) {
 	firstLine, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	switch strings.ToUpper(strings.TrimSpace(firstLine)) {
 	case VerdictApproved:
-		return judgement{approved: true}, nil
+		// An approval takes no fix list; applying one next to it would change what was approved.
+		_, fixesErr := e.readVerdictFile(dir, fixesFile, int64(e.opts.Config.Limits.FixBytes))
+		return judgement{approved: true, ignoredFixes: !errors.Is(fixesErr, fs.ErrNotExist)}, nil
 	case VerdictChangesRequired:
 	default:
 		return judgement{}, fmt.Errorf("%s must start with %s or %s, it starts with %q", verdictFile, VerdictApproved, VerdictChangesRequired, capout.OneLine(firstLine, 60))
