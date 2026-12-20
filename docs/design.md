@@ -1103,6 +1103,15 @@ age and last status line, escalated, done), the current step, and the counters (
 triage calls, nudges, judge round). `harness tail` follows the events; `harness report`
 rebuilds `report.md` (below).
 
+### The live smoke test
+
+`make smoke` (`scripts/smoke.sh`, not part of `make check`) needs Ollama at 127.0.0.1:11434. It
+copies `examples/hello` and `examples/flaky-project` to `~/.cache/local-harness-work/smoke/`,
+runs hello, then `smoke.yaml` of the fake project with `smoke.toml` (model `gpt-oss:20b`): one
+failed check, so one triage call, which should answer `finish_step` with the known fix. It prints
+the run and its report. It fails at once, with a message, if the server does not answer; it never
+retries.
+
 ### The report (`pkg/report`, R11)
 
 `engine.finish` writes `report.md` after the `run_end` event of every run that ends (done,

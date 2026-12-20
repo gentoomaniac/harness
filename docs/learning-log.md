@@ -701,3 +701,14 @@ file is the mistake of round 2 again.
   model that answers "(Continue output in the next reply.)" three times does not end the run
   with `no_finish_step`; triage turns it into "escalate" and the step's own `expect_failed`
   stays the reason, which is the better record (the check failed, whatever the model said).
+- **First live smoke run (2026-12-20, `make smoke`, gpt-oss:20b on Ollama).** One triage call
+  for the fake project's failed check: 761 tokens in, 230 out, 2.7 s of the 3.0 s run, a valid
+  `finish_step` on the first try (decision `fix`, fix id `repair`), no nudge; the retry then
+  passed, so the run ended done. The tool call itself is
+  short (an estimate of about 50 of the 230 output tokens); the rest is reasoning that the
+  server counted and the record does not keep, so output tokens overstate the answer and a profile
+  that caps them could cut the time. The model's `notes` say "Replaced FAIL with PASS", in the
+  past tense, before the fix was applied: it describes what it expects the fix to do. The same run showed a bug in
+  the report that no replay test had: a known fix's edit is a step of its own in the journal, so
+  the first report said "2 of 1 steps reached". Live runs find what fixtures that were written
+  from the same mental model cannot.

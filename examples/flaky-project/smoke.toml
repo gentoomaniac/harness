@@ -1,0 +1,14 @@
+# The live smoke test (`make smoke`): the same project, but the model is the real one.
+# One failed step makes the harness ask it once what to do (triage).
+[workspace]
+root = "."
+
+[model]
+api = "ollama"
+endpoint = "http://127.0.0.1:11434"
+name = "gpt-oss:20b"
+
+[commands]
+allow = [
+  ["./project.sh", "*"],
+]

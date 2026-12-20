@@ -34,6 +34,7 @@ Status: under construction, see [TASKS.md](TASKS.md).
 make build    # ./harness, version stamped from git
 make install  # copies it to ~/bin/harness
 make check    # gofumpt, go vet, race tests; prints OK
+make smoke    # live test against the local Ollama (not part of check)
 ./harness -V
 ```
 

@@ -1,4 +1,4 @@
-.PHONY: build check fmt install
+.PHONY: build check fmt install smoke
 
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
 COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -24,3 +24,9 @@ check:
 	go vet ./...
 	go test -race -count=1 ./...
 	@echo OK
+
+# smoke: the live smoke test against the real Ollama (127.0.0.1:11434, model gpt-oss:20b): the
+# hello example, then one triage call of the flaky-project example, then its report. Not part of
+# check; it needs the model server and takes a minute. Scratch: ~/.cache/local-harness-work/smoke.
+smoke: build
+	scripts/smoke.sh ./harness

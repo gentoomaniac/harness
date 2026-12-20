@@ -1,0 +1,19 @@
+# One triage call of a real model: the check fails (F3), the model is asked what to do and should
+# answer with finish_step, decision "fix", fix_id "repair". Run by `make smoke` with smoke.toml.
+name: smoke
+report:
+  failure_names: {expect_failed: F3}
+steps:
+  - id: check
+    title: Check the result
+    kind: command
+    command: ./project.sh check
+    expect: {last_line: '^make check: PASS$'}
+    on_fail: escalate
+    retries: 1
+    known_fixes:
+      repair:
+        - kind: edit
+          file: check.state
+          old: FAIL
+          new: PASS

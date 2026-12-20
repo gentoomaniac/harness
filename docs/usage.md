@@ -114,6 +114,27 @@ follow it with: harness tail -f 20261219-103500
 $ harness status --json
 ```
 
+## First run
+
+1. **`examples/hello`:** copy it, run `harness run sheet.yaml --dry-run` (the plan, nothing
+   runs), then `harness run sheet.yaml`. Three steps pass and the run ends `done`. Look at what
+   it left: `harness status`, `harness tail`, and `harness report`, which prints the
+   report and stores it as `report.md` in the run folder. The numbers are small (no model was
+   asked) but the shape is the one every run has.
+2. **`examples/flaky-project`:** a fake project that fails the way real ones did. Copy it and run
+   `harness run sheet.yaml`. Its first step starts a job although the folder still says
+   `STATUS done earlier-run`; the harness waits for the status of the new job. Its second step
+   prints 400 lines and ends in `make check: FAIL`; the harness asks the (replayed) model, which
+   names the known fix, and runs the step again. Its third step has a model that first answers in
+   prose and looks in the wrong folder; the harness nudges it. Then `harness report`: the
+   failures caught, the retry, the nudge and the tokens are all in the table, and the summary
+   block at the end is what you paste into notes. The other sheets of that folder show one
+   failure each and must end `escalated`, never `done` (each starts with a comment saying what
+   to expect, and which `--config` to use).
+3. **A real model:** `make smoke` runs both against Ollama at `127.0.0.1:11434` with
+   `gpt-oss:20b` (one triage call), then prints the report. It copies the examples to
+   `~/.cache/local-harness-work/smoke/` and needs the model server up.
+
 ## Where the harness looks
 
 - **Config:** `--config`, else `harness.toml` in the current directory, else next to the run
