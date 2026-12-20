@@ -152,6 +152,26 @@ func (t Tree) Resolve(path string) (resolved string, inside bool, err error) {
 	return resolved, true, nil
 }
 
+// CheckMount refuses an extra mount (`[sandbox] mounts`) that is or lies behind a symlink, or
+// that overlaps the workspace in either form of its path: mounted read-only at its own path
+// over or around the workspace it would hide part of it or carry what lies around it (and the
+// workspace's own protections) into the container. A link could point the mount anywhere.
+func (t Tree) CheckMount(path string) error {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("mount %s: %w", path, err)
+	}
+	if target != filepath.Clean(path) {
+		return fmt.Errorf("mount %s is or lies behind a symlink (it resolves to %s); name the real path", path, target)
+	}
+	for _, workspace := range []string{t.Root, t.Real} {
+		if Within(workspace, target) || Within(target, workspace) {
+			return fmt.Errorf("mount %s is inside the workspace %s or contains it", path, workspace)
+		}
+	}
+	return nil
+}
+
 // ResolveDenied expands deny entries (globs allowed) and returns the existing matches that lie
 // inside the workspace, split into folders and files, as Resolve names them. Paths outside the
 // workspace are not visible in the container anyway; a match behind a symlink is an error.

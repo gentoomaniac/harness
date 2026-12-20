@@ -921,3 +921,8 @@ machine, 2026-12-20):
   `chmod` a link elsewhere and swap an object's content in both names; git notices only on
   `git fsck`. Accepted as the price of cloning from a local path; objects hold data, not
   programs the host runs.
+- **A lexical overlap check is not one.** The `[sandbox] mounts` entries were compared with the
+  workspace root as strings, so a symlink outside the workspace that points into a hidden
+  folder passed, and podman follows a symlink used as a bind source. Mounts take the same
+  treatment as the workspace's own paths now: no symlinks, and the overlap is judged on the
+  resolved paths at every attempt, since a link can be made after the config was loaded.

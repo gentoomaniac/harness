@@ -89,3 +89,41 @@ func TestResolveDeniedThroughALinkedRoot(t *testing.T) {
 		t.Error("a deny entry that is a symlink was accepted")
 	}
 }
+
+func TestCheckMount(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	tools := filepath.Join(base, "tools")
+	for _, dir := range []string{filepath.Join(real, "hidden"), tools} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		filepath.Join(base, "alias"):       real,
+		filepath.Join(base, "tools-link"):  tools,
+		filepath.Join(base, "into-hidden"): filepath.Join(real, "hidden"),
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree, err := NewTree(filepath.Join(base, "alias"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tree.CheckMount(tools); err != nil {
+		t.Errorf("a plain mount: %v", err)
+	}
+	for name, mount := range map[string]string{
+		"symlink":                  filepath.Join(base, "tools-link"),
+		"symlink into a workspace": filepath.Join(base, "into-hidden"),
+		"inside, real form":        filepath.Join(real, "hidden"),
+		"contains the workspace":   base,
+		"missing":                  filepath.Join(base, "missing"),
+	} {
+		if err := tree.CheckMount(mount); err == nil {
+			t.Errorf("%s: the mount %s was accepted", name, mount)
+		}
+	}
+}

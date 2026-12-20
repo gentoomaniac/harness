@@ -49,3 +49,20 @@ func TestSandboxAcceptsSharedObjectsOfTheRepository(t *testing.T) {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 }
+
+// An extra mount that is a link to a hidden folder of the workspace would show it in the
+// container, whatever the config check of the lexical paths says.
+func TestSandboxRefusesAnExtraMountThatIsASymlinkIntoTheWorkspace(t *testing.T) {
+	ws := sandboxWorkspace(t)
+	ws.write("private/notes.txt", "secret\n")
+	ws.cfg.Workspace.Deny = []string{filepath.Join(ws.root, "private")}
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(filepath.Join(ws.root, "private"), link); err != nil {
+		t.Fatal(err)
+	}
+	ws.cfg.Sandbox.Mounts = []string{link}
+	engine, _ := ws.boxed(boxedSheet)
+	if _, err := engine.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("Run = %v, want a refusal for the symlink", err)
+	}
+}

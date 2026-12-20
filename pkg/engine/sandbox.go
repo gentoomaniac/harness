@@ -193,13 +193,19 @@ type containerPaths struct {
 // containerPaths works out the read-only and hidden paths of the workspace (design.md §14,
 // mounts): every .git of the workspace with a worktree's git dir, the pinned repository's, the config, the sheets, the fix lists, the
 // containerfile and the [mcp] sheets, those that exist; `harness/` and the deny paths hidden.
-// A path of them that is a symlink or lies behind one is refused, so is a protected or hidden
+// A path of them that is a symlink or lies behind one is refused, as is an extra mount that is
+// one or overlaps the workspace; so is a protected or hidden
 // file, or one below a protected or hidden folder, with more than one hard link.
 func (e *Engine) containerPaths() (containerPaths, error) {
 	root := e.opts.Config.Workspace.Root
 	tree, err := sandbox.NewTree(root)
 	if err != nil {
 		return containerPaths{}, err
+	}
+	for _, mount := range e.opts.Config.Sandbox.Mounts {
+		if err := tree.CheckMount(mount); err != nil {
+			return containerPaths{}, err
+		}
 	}
 	var readOnly []string
 	gitDirs, err := sandbox.FindGitDirs(root, sandbox.MaxGitWalk)
