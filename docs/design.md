@@ -2050,7 +2050,9 @@ to `off`.
   (and the detached and MCP resumes) refuses things before `Resume` is reached (a finished run,
   a sheet that cannot be read or changed, a config change), so the command line calls
   `Engine.ReconcileContainers` first, with an engine that has no sheet: the same locks and the
-  same reconcile, nothing else.
+  same reconcile, nothing else. What the run's state records decides whether it reconciles, not
+  the current `[sandbox] mode`: a run that used containers is cleaned up even when it is
+  resumed after the sandbox was turned off (the resume is then refused for the config change).
 - **CLI and image** (`pkg/cli/sandbox.go`, `images/`): `harness sandbox check` reads `podman
   info` (version, rootless, cgroup version, controllers, pasta), resolves the configured
   images and prints a per-step table; `build` writes the shipped `images/base/Containerfile`

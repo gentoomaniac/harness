@@ -186,3 +186,71 @@ func TestSandboxReconcileContainersRemovesALeftoverContainer(t *testing.T) {
 		t.Errorf("state = %+v, want the container forgotten and the run not finished", state)
 	}
 }
+
+// A run that used containers and is resumed after the sandbox was turned off still has its
+// containers cleaned up: what the run recorded decides, not the setting now.
+func TestSandboxReconcileContainersCleansUpAfterTheSandboxWasTurnedOff(t *testing.T) {
+	ws := sandboxWorkspace(t)
+	ws.script(`sleep 300`)
+	engine, run := ws.boxed(boxedSheet)
+	crash := errors.New("crash")
+	engine.hooks.afterContainerPhase = func(phase sandbox.Phase) error {
+		if phase == sandbox.PhaseRunning {
+			return crash
+		}
+		return nil
+	}
+	if _, err := engine.Run(context.Background()); !errors.Is(err, crash) {
+		t.Fatalf("Run = %v", err)
+	}
+	left := loadState(t, run).Sandbox.Container
+	if left == nil || left.ID == "" {
+		t.Fatalf("the state records %+v", left)
+	}
+	off := ws.boxedResume(run, boxedSheet)
+	off.opts.Config.Sandbox.Mode = config.SandboxOff
+	if err := off.ReconcileContainers(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sandbox.NewClient().Inspect(context.Background(), left.ID); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Errorf("the leftover container survived a resume with the sandbox off: %v", err)
+	}
+}
+
+// Resume with the sandbox turned off still cleans up the run's container, under the workspace
+// lock: a lock another process holds makes it refuse instead of touching active.json.
+func TestSandboxResumeWithTheSandboxOffTakesTheWorkspaceLock(t *testing.T) {
+	ws := sandboxWorkspace(t)
+	ws.script(`sleep 300`)
+	engine, run := ws.boxed(boxedSheet)
+	crash := errors.New("crash")
+	engine.hooks.afterContainerPhase = func(phase sandbox.Phase) error {
+		if phase == sandbox.PhaseRunning {
+			return crash
+		}
+		return nil
+	}
+	if _, err := engine.Run(context.Background()); !errors.Is(err, crash) {
+		t.Fatalf("Run = %v", err)
+	}
+	left := loadState(t, run).Sandbox.Container
+	held, err := rundir.LockWorkspace(ws.root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := ws.boxedResume(run, boxedSheet)
+	off.opts.Config.Sandbox.Mode = config.SandboxOff
+	if _, err := off.Resume(context.Background()); err == nil {
+		t.Fatal("Resume ran while another process held the workspace lock")
+	}
+	if _, err := sandbox.NewClient().Inspect(context.Background(), left.ID); err != nil {
+		t.Fatalf("Resume touched the container without the workspace lock: %v", err)
+	}
+	held.Unlock()
+	off = ws.boxedResume(run, boxedSheet)
+	off.opts.Config.Sandbox.Mode = config.SandboxOff
+	_, _ = off.Resume(context.Background()) // refused for the config change, after the reconcile
+	if _, err := sandbox.NewClient().Inspect(context.Background(), left.ID); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Errorf("the leftover container survived a resume with the sandbox off: %v", err)
+	}
+}

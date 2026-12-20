@@ -340,10 +340,14 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 	defer e.run.Unlock()
 	defer e.guard.Close() // the root fd the file tools opened
 	defer e.mcp.Close()   // the MCP servers this run started
-	if err := e.takeWorkspace(); err != nil {
-		return Outcome{}, err
+	// The reconcile below needs the workspace lock whenever the run recorded containers, even
+	// with the sandbox turned off since.
+	if e.sandboxOn() || e.recordedContainers() {
+		if err := e.lockWorkspace(); err != nil {
+			return Outcome{}, err
+		}
+		defer e.workspaceLock.Unlock()
 	}
-	defer e.workspaceLock.Unlock()
 	// What an earlier process of this run left running goes first, before any refusal below
 	// could end this one with a container still there.
 	if err := e.reconcileEarlier(ctx); err != nil {
@@ -383,29 +387,36 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 // before it gets to Resume (a sheet that changed, a run that is finished) calls it first, so the
 // refusal leaves no container behind.
 func (e *Engine) ReconcileContainers(ctx context.Context) error {
-	if !e.sandboxOn() {
+	if !e.sandboxOn() && !e.recordedContainers() {
 		return nil
 	}
 	if err := e.run.Lock(); err != nil {
 		return err
 	}
 	defer e.run.Unlock()
-	if err := e.takeWorkspace(); err != nil {
+	if err := e.lockWorkspace(); err != nil {
 		return err
 	}
 	defer e.workspaceLock.Unlock()
 	return e.reconcileEarlier(ctx)
 }
 
+// recordedContainers says whether the run's saved state records sandbox bookkeeping, so that
+// its containers are cleaned up even if the sandbox has been turned off since.
+func (e *Engine) recordedContainers() bool {
+	state, err := e.run.LoadState()
+	return err == nil && state.Sandbox != nil
+}
+
 // reconcileEarlier loads the run's state and removes the containers it records. The caller holds
 // the run and the workspace lock.
 func (e *Engine) reconcileEarlier(ctx context.Context) error {
-	if !e.sandboxOn() {
-		return nil
-	}
 	earlier, err := e.run.LoadState()
 	if err != nil {
 		return err
+	}
+	if !e.sandboxOn() && earlier.Sandbox == nil {
+		return nil
 	}
 	e.state = earlier
 	return e.reconcileOwnContainers(ctx)

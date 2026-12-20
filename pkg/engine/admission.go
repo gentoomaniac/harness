@@ -23,6 +23,12 @@ func (e *Engine) takeWorkspace() error {
 	if !e.sandboxOn() {
 		return nil
 	}
+	return e.lockWorkspace()
+}
+
+// lockWorkspace takes the workspace lock whatever the sandbox setting is now: cleaning up the
+// containers a run recorded needs it even when the sandbox has been turned off since.
+func (e *Engine) lockWorkspace() error {
 	lock, err := rundir.LockWorkspace(e.opts.Config.Workspace.Root, 0)
 	if err != nil {
 		return fmt.Errorf("sandbox_unavailable: %w", err)
@@ -67,7 +73,9 @@ func (e *Engine) admitOtherRuns(ctx context.Context) error {
 // state records, and any other container the active list names for it. Resume does this before
 // anything else, so that no refusal, triage or escalation leaves a container running.
 func (e *Engine) reconcileOwnContainers(ctx context.Context) error {
-	if !e.sandboxOn() || e.state.Sandbox == nil {
+	// What the run recorded decides, not the sandbox setting now: a run that used containers
+	// and was resumed after the sandbox was turned off still has them to clean up.
+	if e.state.Sandbox == nil {
 		return nil
 	}
 	if err := e.repairJournal(); err != nil {

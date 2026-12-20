@@ -957,3 +957,8 @@ machine, 2026-12-20):
   so a hung runtime could leave the command running until a resume. Not knowing the status is
   now a reason to stop, not to wait: the container is stopped by its recorded id before the
   outcome is given up (GPT Sol, third check).
+
+- **Turning the sandbox off hid a run's containers.** The reconcile on resume was gated on the
+  current `[sandbox] mode`, so a run that used containers and was resumed with the sandbox off
+  (refused for the changed config) left its container running. The gate is what the run's
+  state records now (GPT Sol, third check).
