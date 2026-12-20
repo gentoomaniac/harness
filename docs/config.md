@@ -107,6 +107,7 @@ and stopped when the run ends. One table per server.
 | Key | Default | Meaning |
 |---|---|---|
 | `mcp.call_timeout` | `1m` | the longest connecting to a server, listing its tools, and each tool call may take; a call that takes longer is a tool error for the model |
+| `mcp.sheets` | none | the run sheets `harness mcp` may start for a caller: globs relative to the workspace root (`sheets/*.yaml`; `*` does not match `/`). Empty: its `run` tool is refused. Files in the harness folder (runs, verdicts) and in the static part of `judge.verdict_dir` are refused whatever the list says |
 | `mcp.servers.name` | required | unique name; tools are called `<name>.<tool>` |
 | `mcp.servers.command` | none | program to start for a stdio server: no shell, in the workspace's working directory, in its own process group, which is killed at the end of the run |
 | `mcp.servers.args` | none | arguments of `command` |

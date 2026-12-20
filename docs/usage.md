@@ -277,8 +277,9 @@ closes its end. Standard output is the protocol; logs and warnings go to standar
 | `report` | `run_id` (default: the latest run) | the run's summary from its state and events; the full `report.md` is planned |
 | `submit_verdict` | `run_id`, `verdict` (`APPROVED` or `CHANGES REQUIRED`), optional `reasons`, optional `fixes` (the text of a `fixes.json`, only with `CHANGES REQUIRED`) | hands in the verdict for the judge round a run waits for (`status` shows `judge_wait`; judge mode `stop`), like `harness verdict`, then continues the run in the background |
 
-A tool that cannot do what was asked answers with an error that says what to do. Sheets must
-lie inside the workspace and outside its deny list; the config is the project's own and cannot
+A tool that cannot do what was asked answers with an error that says what to do. `run` starts
+only sheets the owner lists in `[mcp] sheets` of `harness.toml` (globs relative to the workspace;
+none listed means `run` is refused), inside the workspace and outside its deny list; the config is the project's own and cannot
 be chosen by the client.
 
 Register it with an MCP client by giving it the command. For Claude Code:

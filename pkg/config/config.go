@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -145,8 +146,11 @@ type Commands struct {
 // MCP lists the MCP servers whose tools a model may be offered.
 type MCP struct {
 	// CallTimeout bounds connecting to a server, listing its tools and each tool call.
-	CallTimeout Duration    `toml:"call_timeout"`
-	Servers     []MCPServer `toml:"servers"`
+	CallTimeout Duration `toml:"call_timeout"`
+	// Sheets are the run sheets `harness mcp` may start for a caller: globs (path.Match
+	// syntax, so * does not cross a /) relative to the workspace root. Empty means none.
+	Sheets  []string    `toml:"sheets"`
+	Servers []MCPServer `toml:"servers"`
 }
 
 // MCPServer is an MCP server started over stdio (Command, Args, Env) or reached by URL.
@@ -352,6 +356,11 @@ func (c *Config) validateMCP() []error {
 	var errs []error
 	if c.MCP.CallTimeout <= 0 {
 		errs = append(errs, errors.New("mcp.call_timeout: must be greater than 0"))
+	}
+	for _, pattern := range c.MCP.Sheets {
+		if _, err := path.Match(pattern, ""); err != nil {
+			errs = append(errs, fmt.Errorf("mcp.sheets: %q is not a valid pattern: %w", pattern, err))
+		}
 	}
 	seen := map[string]bool{}
 	for i, server := range c.MCP.Servers {

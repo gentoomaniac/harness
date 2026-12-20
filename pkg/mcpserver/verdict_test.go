@@ -32,7 +32,7 @@ steps:
 func judgeWorkspace(t *testing.T) *workspace {
 	t.Helper()
 	w := newWorkspace(t)
-	w.write("harness.toml", "[workspace]\nroot = \".\"\n[commands]\nallow = [[\"./packet.sh\"], [\"echo\", \"*\"]]\n[limits]\nfix_bytes = 2048\n")
+	w.write("harness.toml", "[workspace]\nroot = \".\"\n[commands]\nallow = [[\"./packet.sh\"], [\"echo\", \"*\"]]\n[limits]\nfix_bytes = 2048\n[mcp]\nsheets = [\"*.yaml\"]\n")
 	w.write("packet.sh", packetScript)
 	if err := os.Chmod(filepath.Join(w.root, "packet.sh"), 0o755); err != nil {
 		t.Fatal(err)

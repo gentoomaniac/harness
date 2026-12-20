@@ -970,8 +970,11 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   `report`, `submit_verdict`, `list_runs`, over the workspace of `--workspace` or the config
   found like for any command. Everything the client sends is untrusted: the SDK checks the
   arguments against each tool's schema first, then the tool checks sizes and paths itself.
-  - `run(sheet, vars)`: the sheet must be a regular file of at most 1 MB inside the workspace,
-    outside its deny list, with no symlink on the way (`pathguard`, the engine's own guard); at
+  - `run(sheet, vars)`: the sheet must match a glob of `[mcp] sheets` (empty list: `run` is
+    refused; the owner decides what a caller may start, because a workspace holds files that a
+    coordinator or a fix list wrote), and be a regular file of at most 1 MB inside the
+    workspace, outside its deny list and outside the harness folder and the static part of
+    `judge.verdict_dir`, with no symlink on the way (`pathguard`, the engine's own guard); at
     most 32 variables of at most 4 KB (their names are checked when the sheet loads). It starts a
     detached `harness run` (`cli.Env.Launch`, the machinery of `run --detach`, no shell) and
     answers with the run id, folder and log at once. The config is the project's own, never an

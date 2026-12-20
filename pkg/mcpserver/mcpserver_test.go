@@ -42,7 +42,7 @@ type workspace struct {
 }
 
 const (
-	configFile = "[workspace]\nroot = \".\"\n[commands]\nallow = [[\"cat\", \"*\"], [\"echo\", \"*\"]]\n"
+	configFile = "[workspace]\nroot = \".\"\n[commands]\nallow = [[\"cat\", \"*\"], [\"echo\", \"*\"]]\n[mcp]\nsheets = [\"hello.yaml\", \"look.yaml\", \"sub\", \"link.yaml\", \"nope.yaml\", \"harness/*/*.yaml\"]\n"
 	helloSheet = "name: hello\nvars:\n  who: world\nsteps:\n  - id: greet\n    kind: command\n    command: echo hello ${who}\n    expect: {last_line: '^hello'}\n"
 	lookSheet  = "name: look\nsteps:\n  - id: look\n    kind: command\n    command: cat marker\n    expect: {last_line: '^ok$'}\n"
 )
@@ -181,9 +181,20 @@ func TestResumeContinuesAStoppedRun(t *testing.T) {
 	}
 }
 
+func TestRunIsRefusedWithoutAnAllowedSheetList(t *testing.T) {
+	w := newWorkspace(t)
+	w.write("harness.toml", "[workspace]\nroot = \".\"\n")
+	_, errText := call(t, w.connect(), "run", map[string]any{"sheet": "hello.yaml"})
+	if !strings.Contains(errText, "[mcp] sheets") {
+		t.Errorf("error = %q, want it to tell the owner to list sheets", errText)
+	}
+}
+
 func TestInvalidInputsAreRefused(t *testing.T) {
 	w := newWorkspace(t)
 	w.write("sub/inner.yaml", helloSheet)
+	w.write("other.yaml", helloSheet)
+	w.write("harness/notes/fix.yaml", helloSheet)
 	if err := os.MkdirAll(filepath.Join(w.root, "harness", "runs"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -209,6 +220,8 @@ func TestInvalidInputsAreRefused(t *testing.T) {
 		{"sheet outside the workspace", "run", map[string]any{"sheet": outside}, "outside"},
 		{"sheet that climbs out", "run", map[string]any{"sheet": "../" + filepath.Base(outside)}, "outside"},
 		{"sheet that is a symlink", "run", map[string]any{"sheet": "link.yaml"}, "link"},
+		{"sheet the owner did not list", "run", map[string]any{"sheet": "other.yaml"}, "[mcp] sheets"},
+		{"sheet in the run folder", "run", map[string]any{"sheet": "harness/notes/fix.yaml"}, "where the harness"},
 		{"sheet that is a folder", "run", map[string]any{"sheet": "sub"}, "regular file"},
 		{"sheet that does not exist", "run", map[string]any{"sheet": "nope.yaml"}, "nope.yaml"},
 		{"empty sheet", "run", map[string]any{"sheet": ""}, "sheet"},

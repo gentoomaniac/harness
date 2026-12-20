@@ -215,6 +215,7 @@ func TestLoadErrors(t *testing.T) {
 			workspace + "[[mcp.servers]]\nname = \"a\"\ncommand = \"x\"\n[[mcp.servers]]\nname = \"a\"\ncommand = \"y\"\n",
 			[]string{"duplicate"},
 		},
+		{"mcp sheets with a bad pattern", workspace + "[mcp]\nsheets = [\"[\"]\n", []string{"mcp.sheets", "not a valid pattern"}},
 		{"mcp neither command nor url", workspace + "[[mcp.servers]]\nname = \"a\"\n", []string{"exactly one of command"}},
 		{"mcp both", workspace + "[[mcp.servers]]\nname = \"a\"\ncommand = \"x\"\nurl = \"u\"\n", []string{"exactly one of command"}},
 		{

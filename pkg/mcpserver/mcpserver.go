@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 
 	"github.com/gentoomaniac/harness/pkg/capout"
 	"github.com/gentoomaniac/harness/pkg/cli"
+	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/engine"
 	"github.com/gentoomaniac/harness/pkg/pathguard"
 	"github.com/gentoomaniac/harness/pkg/rundir"
@@ -92,7 +95,7 @@ func (s *Server) run(_ context.Context, _ *mcp.CallToolRequest, args RunArgs) (*
 	if err != nil {
 		return nil, Started{}, err
 	}
-	sheet, err := checkSheet(cfg.Workspace.Root, cfg.Workspace.Deny, cfg.Workspace.WorkDir(), args.Sheet)
+	sheet, err := checkSheet(cfg, args.Sheet)
 	if err != nil {
 		return nil, Started{}, err
 	}
@@ -111,23 +114,41 @@ func (s *Server) run(_ context.Context, _ *mcp.CallToolRequest, args RunArgs) (*
 	return nil, Started{RunID: id, Folder: run.Dir, Log: logPath, Next: "follow it with the status tool, run_id " + id}, nil
 }
 
-// checkSheet returns the absolute path of the sheet, which must be a regular file of a sane
-// size inside the workspace, outside its deny list, with no symlink on the way.
-func checkSheet(root string, deny []string, workDir, sheet string) (string, error) {
+// checkSheet returns the absolute path of the sheet. The sheet must be one the owner lists in
+// [mcp] sheets, a regular file of a sane size inside the workspace, outside its deny list, with
+// no symlink on the way, and not a file the harness or a judge writes: the run folder, the
+// verdict folder. Without that list a caller could run any file of the workspace as a sheet,
+// among them what a coordinator or a fix list wrote.
+func checkSheet(cfg *config.Config, sheet string) (string, error) {
+	if len(cfg.MCP.Sheets) == 0 {
+		return "", errors.New("run is refused: no sheets may be started over MCP; the owner lists them in harness.toml under [mcp] sheets (globs relative to the workspace)")
+	}
 	if sheet == "" || len(sheet) > maxPathBytes || strings.ContainsRune(sheet, 0) {
 		return "", fmt.Errorf("sheet: give the path of a run sheet (at most %d bytes)", maxPathBytes)
 	}
-	guard, err := pathguard.New(root, deny)
+	root := cfg.Workspace.Root
+	guard, err := pathguard.New(root, cfg.Workspace.Deny)
 	if err != nil {
 		return "", err
 	}
 	defer guard.Close()
-	rel, err := guard.RelNoSymlinks(workDir, sheet)
+	rel, err := guard.RelNoSymlinks(cfg.Workspace.WorkDir(), sheet)
 	if err != nil {
 		return "", fmt.Errorf("sheet %q is refused: %w; use a sheet inside the workspace %s", sheet, err, root)
 	}
-	path := filepath.Join(root, rel)
-	info, err := os.Lstat(path)
+	if !slices.ContainsFunc(cfg.MCP.Sheets, func(pattern string) bool { ok, _ := path.Match(pattern, filepath.ToSlash(rel)); return ok }) {
+		return "", fmt.Errorf("sheet %q is not in [mcp] sheets of harness.toml; the owner adds it there", sheet)
+	}
+	full := filepath.Join(root, rel)
+	for _, folder := range []string{rundir.HarnessFolder(root), verdictFolder(cfg)} {
+		if folder == "" {
+			continue
+		}
+		if inside, err := filepath.Rel(folder, full); err == nil && filepath.IsLocal(inside) {
+			return "", fmt.Errorf("sheet %q lies in %s, where the harness and judges write; it cannot be started over MCP", sheet, folder)
+		}
+	}
+	info, err := os.Lstat(full)
 	switch {
 	case err != nil:
 		return "", fmt.Errorf("sheet %q: %w", sheet, err)
@@ -136,7 +157,21 @@ func checkSheet(root string, deny []string, workDir, sheet string) (string, erro
 	case info.Size() > maxSheetBytes:
 		return "", fmt.Errorf("sheet %q is %d bytes, over the limit of %d", sheet, info.Size(), maxSheetBytes)
 	}
-	return path, nil
+	return full, nil
+}
+
+// verdictFolder is the part of judge.verdict_dir that does not depend on the round or the
+// run, as an absolute path; empty when the template starts with a placeholder.
+func verdictFolder(cfg *config.Config) string {
+	static, _, _ := strings.Cut(cfg.Judge.VerdictDir, "{")
+	static = static[:strings.LastIndex(static, "/")+1]
+	if static == "" {
+		return ""
+	}
+	if filepath.IsAbs(static) {
+		return filepath.Clean(static)
+	}
+	return filepath.Join(cfg.Workspace.WorkDir(), static)
 }
 
 // checkVars turns the variables into --var values. The name is checked when the sheet loads

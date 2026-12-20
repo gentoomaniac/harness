@@ -609,3 +609,16 @@ file is the mistake of round 2 again.
 - **Stdio servers are not under `commands.allow`.** The allowlist binds what a sheet or a model
   makes the harness start; an MCP server is started from the owner's config. Said in the docs so
   nobody reads the allowlist as a guarantee about MCP servers.
+
+## Task 5 fix round: who is trusted over MCP
+
+- **Threat model.** The people and programs that call `harness mcp`, and the answers of the MCP
+  servers a model uses, are untrusted. `harness.toml` and the sheets its owner wrote are trusted.
+  Everything below follows from that line, not from a list of attacks.
+- **A workspace is full of files the owner did not write.** The first version of `run` took any
+  workspace file as a sheet. A sheet is code (it names commands and edits), and the workspace
+  also holds what a coordinator wrote, what a fix list created and what a model edited. So the
+  owner names the sheets (`[mcp] sheets`, globs relative to the workspace); an empty list means
+  `run` is off, which is the safe default for a config written before MCP existed. The harness
+  folder and the verdict folder stay refused whatever the globs say, so a too wide glob such as
+  `**` cannot reach what the harness itself writes.
