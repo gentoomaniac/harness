@@ -98,6 +98,8 @@ func describeEvent(event map[string]any) string {
 		return line + fmt.Sprintf(", %d nudges, %d tool rounds", number(event, "nudges"), number(event, "tool_rounds"))
 	case rundir.EventEscalation:
 		return fmt.Sprintf("escalated: %s, incident %s", text(event, "reason"), text(event, "incident"))
+	case rundir.EventFixesApplied:
+		return fmt.Sprintf("  applied %d edits to %d files", number(event, "edits"), len(texts(event, "files")))
 	case rundir.EventResume:
 		return "run resumed, it was " + text(event, "from_status")
 	case rundir.EventRunEnd:

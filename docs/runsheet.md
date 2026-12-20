@@ -224,17 +224,24 @@ Builds a packet and hands it to a judge for a verdict.
 | `packet_path` | required; the file or folder the packet command makes, the judge is handed this path |
 | `checks` | list of file checks (`path`, `contains`, `not_contains`) on the packet, for example the PASS lines of its summary |
 
-### `apply_fixes` (planned)
+### `apply_fixes`
 
 Applies the fix list a judge returned: exact edits, all or none, then the step's `verify`, then
 an optional commit of the changed files.
+
+The edits are applied all or none: every `old` text must occur exactly once in its file (after
+the edits before it on the same file), and every path must pass the same checks as an `edit`
+step's. If one edit does not fit, no file is touched and the step fails as `edit_failed` (or
+`refused` for a path), naming the edit by number. If `verify` or the commit fails, the files
+are put back, so a retry starts clean. The commit holds exactly the changed files (the rules
+of the `commit` step apply, including that none of them may have staged changes).
 
 | Field | Meaning |
 |---|---|
 | `fixes` | path of a `fixes.json`; empty (the usual case) means the fix list of the last judge verdict, and a step with no fix list to apply passes without doing anything |
 | `verify` | a `command` with its `expect`, run after the edits; if it fails the edits are undone |
 | `commit_message` | commit exactly the changed files with this message; no message, no commit |
-| `then` | path of the follow-up run sheet (planned) |
+| `then` | path of the follow-up run sheet (planned; a sheet that sets it is refused for now) |
 
 #### `fixes.json`
 

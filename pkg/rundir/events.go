@@ -32,6 +32,8 @@ const (
 	EventEscalation  = "escalation"
 	EventResume      = "resume"
 	EventRunEnd      = "run_end"
+	// EventFixesApplied records the edits of a fix list that were applied (design.md §5).
+	EventFixesApplied = "fixes_applied"
 	// EventJournalRepaired records that a torn last line of events.jsonl was cut off.
 	EventJournalRepaired = "journal_repaired"
 	// EventJobLaunch is written before a long job is started (design.md §5, launch handshake).

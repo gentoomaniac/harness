@@ -299,7 +299,7 @@ for each step from state.current:
   `job_end` (`exit` and `ended_at`, or `reason` when it was stopped or killed), `expect` (`passed`,
   `failures`), `step_end` (`ok`, `reason`), `retry` (`retry`, `retries`, `why`), `triage`
   (`decision`, `fix_id`, `notes`), `escalation` (`reason`, `incident`), `resume`
-  (`from_status`, `job`), `run_end` (`status`, `reason`, `incident`).
+  (`from_status`, `job`), `fixes_applied` (`edits`, `files`), `run_end` (`status`, `reason`, `incident`).
 - **Incident file** `incidents/<nn>-<step>.md`: title (`step: title`), a list (run, step and
   kind, attempt, reason, on_fail, command, path of the full log), `## Failures` (one line each),
   `## Output` (capped to `limits.output_lines`/`output_bytes`, in a `~~~~` fence) and, if there
@@ -456,13 +456,20 @@ or wrongly typed required field is invalid.
 
 - A `judge` step that fails its `packet` expect or a `checks` file pattern **always escalates**,
   whatever its `on_fail` (AT 3): a failed check is never retried into success.
-- `apply_fixes` applies the `edit` entries itself, calls the model only for `edit_from_words`,
-  runs each `verify`, commits the files the fixes named with the step's `commit_message`
-  (through the `commit` kind, which runs `git add -- <files>` and `git commit` internally,
-  not through the allowlisted argv path where both are denied), then starts
-  the `then` sheet as a **new run** whose `state.json` names its `parent` run; the parent ends
-  `done` with `followup=<id>`. The judge round counter is carried over the chain. A `STALE`
-  status right after the commit is the expected pre-state of that follow-up run (rule 1 above).
+- `apply_fixes` (as built, task 4) reads the fix list (`fixes`), applies its exact edits with
+  `tools.ApplyEdits` (all or none, §6 `pkg/tools`), runs the step's `verify`, and, when the
+  step has a `commit_message`, commits exactly the changed files through the `commit` kind
+  (which runs `git add -- <files>` and `git commit` internally, not through the allowlisted
+  argv path where both are denied). Any failure after the edits (verify, commit) undoes them,
+  so a retry or a person starts from the files as they were. A missing `old` text, a text that
+  occurs twice, a path the guard refuses, a file over `limits.fix_bytes`, a list that is not
+  valid or longer than `limits.fixes_per_round` fail the step as `edit_failed` (or `refused`
+  for a path) before any file is touched, and the incident names the edit by number.
+  Planned: `then` starts a follow-up sheet as a **new run** whose `state.json` names its
+  `parent` run; the parent ends `done` with `followup=<id>`, the judge round counter is
+  carried over the chain, and a `STALE` status right after the commit is the expected
+  pre-state of that follow-up run (rule 1 above). Until then `then` is refused when the engine
+  starts.
 
 ## 6. Model calls (R2, R5-R7)
 
@@ -802,7 +809,7 @@ Details fixed in `pkg/rundir`:
   (RFC 3339, UTC), `type`, `step` and `attempt` where they apply, and the event's own fields.
   Types: `run_start`, `step_start`, `command`, `command_end`, `job_start`, `job_status`,
   `job_end`, `expect`, `step_end`, `retry`, `triage`, `escalation`, `resume`, `run_end`, plus
-  `job_launch` (before a job's wrapper starts), `job_abandoned` (`phase`, `pid`, `killed`) and
+  `fixes_applied` (an `apply_fixes` step changed its files), `job_launch` (before a job's wrapper starts), `job_abandoned` (`phase`, `pid`, `killed`) and
   `journal_repaired` (`dropped_bytes`); the fields each carries are listed in section 5
   (Events).
 - **Torn journal line:** a crash in the middle of an append can leave a last line without its

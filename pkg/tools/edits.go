@@ -78,6 +78,16 @@ func ApplyEdits(ctx context.Context, guard *pathguard.Guard, workDir string, edi
 	return undo, nil
 }
 
+// ReadFile returns file (relative to workDir), which must be a regular file of at most
+// maxBytes, read through the guard like an edit is.
+func ReadFile(guard *pathguard.Guard, workDir, file string, maxBytes int64) ([]byte, error) {
+	rel, err := guard.Rel(workDir, file)
+	if err != nil {
+		return nil, err
+	}
+	return readBeneath(guard, rel, maxBytes)
+}
+
 // readBeneath returns the content of rel, a path relative to the workspace root, which must be
 // a regular file of at most maxBytes.
 func readBeneath(guard *pathguard.Guard, rel string, maxBytes int64) ([]byte, error) {

@@ -124,6 +124,8 @@ func (e *Engine) execute(ctx context.Context, step runsheet.Step, attempt int, r
 		return e.runEditFromWordsStep(ctx, step, attempt)
 	case runsheet.KindCommit:
 		return e.runCommitStep(ctx, step, attempt)
+	case runsheet.KindApplyFixes:
+		return e.runApplyFixesStep(ctx, step, attempt)
 	}
 	return stepResult{}, fmt.Errorf("step %s: kind %s is not supported yet", step.ID, step.Kind)
 }

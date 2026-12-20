@@ -47,6 +47,17 @@ func (e *Engine) Plan() ([]PlannedAction, error) {
 			if resolved.Verify != nil {
 				action.Actions = append(action.Actions, "verify: "+resolved.Verify.Command)
 			}
+		case runsheet.KindApplyFixes:
+			action.Actions = []string{"apply the edits of " + resolved.Fixes + ", all or none"}
+			if resolved.Fixes == "" {
+				action.Actions = []string{"apply the edits of the last judge verdict, all or none"}
+			}
+			if resolved.Verify != nil {
+				action.Actions = append(action.Actions, "verify: "+resolved.Verify.Command)
+			}
+			if resolved.CommitMessage != "" {
+				action.Actions = append(action.Actions, fmt.Sprintf("commit the changed files: %q", resolved.CommitMessage))
+			}
 		case runsheet.KindCommit:
 			action.Actions = []string{
 				"git add -- " + strings.Join(resolved.Files, " "),
@@ -70,7 +81,7 @@ func (e *Engine) firstRefusal(step runsheet.Step) string {
 		commands = []string{step.Command}
 	case runsheet.KindLongCommand:
 		commands = []string{step.Status, step.Command}
-	case runsheet.KindEdit, runsheet.KindEditFromWords:
+	case runsheet.KindEdit, runsheet.KindEditFromWords, runsheet.KindApplyFixes:
 		if step.Verify != nil {
 			commands = []string{step.Verify.Command}
 		}

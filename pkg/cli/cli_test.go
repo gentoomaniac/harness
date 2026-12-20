@@ -51,6 +51,7 @@ func TestFormatEvent(t *testing.T) {
 		{"escape sequences in a model note", map[string]any{"type": "triage", "step": "build", "decision": "retry", "notes": "x\x1b[2Jy"}, `[build]   triage: retry (x\u001b[2Jy)`},
 		{"escape sequences in a command's last line", map[string]any{"type": "job_status", "step": "run", "verdict": "pending", "last_line": "a\rb\u202ec"}, `[run]   job status pending: "a\rb\u202ec"`},
 		{"escape sequences in the fields of an unknown event", map[string]any{"type": "odd", "x": "a\x1bb"}, `odd x=a\u001bb`},
+		{"fixes applied", map[string]any{"type": "fixes_applied", "step": "apply", "edits": 4.0, "files": []any{"/w/a", "/w/b"}}, "[apply]   applied 4 edits to 2 files"},
 		{"run end", map[string]any{"type": "run_end", "status": "stopped", "reason": "expect_failed"}, "run ended: stopped (expect_failed)"},
 		{"unknown type lists fields", map[string]any{"type": "journal_repaired", "dropped_bytes": 12.0}, "journal_repaired dropped_bytes=12"},
 	}
