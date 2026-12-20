@@ -1125,8 +1125,8 @@ that died) has a report too, marked as not ended.
 memory at a time, a line over 64 KiB or not JSON is skipped and counted, a torn last line is not
 read and counted too), so a journal of any size costs the same memory. It takes a context and
 looks at it every 256 lines; the MCP tool passes its request context with a 30 s deadline.
-`state.json` (4 MiB at most), the journal and the sheet (1 MiB) are read as regular files opened
-with `O_NOFOLLOW` (`rundir.ReadRegularFile`; a FIFO or a link is refused, not followed). The sheet
+`state.json` (4 MiB at most), the sheet (1 MiB) and the journal (64 MiB in total, then the rest is
+not read) are read as regular files opened with `O_NOFOLLOW` (`rundir.ReadRegularFile`; a FIFO or a link is refused, not followed). The sheet
 path is state-derived, so `BuildForRun` reads the sheet only if `pathguard` finds it inside the
 run's workspace without a symlink, and opens it with `OpenBeneath`; otherwise the report has no
 failure names and a note says why. It folds the events into a `Report` (the
@@ -1145,8 +1145,10 @@ JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rule
   start time; likewise a second `job_start` of a running job.
 - Unattended is `yes` when the journal has no `resume` event, `no` when it has one, and
   `unknown` when the evidence is incomplete and shows none.
-- **Incomplete evidence:** lines that were skipped (torn, over-long, not JSON) or an ended run
-  whose journal has no `run_end` set `Report.Incomplete`. Every count then prints as `≥ N`, and
+- **Incomplete evidence:** lines that were skipped (torn, over-long, not JSON), a journal that
+  is missing or empty, an ended run whose journal has no `run_end`, or a journal beyond the
+  64 MiB total the report reads (`rundir.EachEvent` stops there; the rest is not read) set
+  `Report.Incomplete`. Every count then prints as `≥ N`, and
   the report and the summary block (also the MCP fallback) carry a warning line.
 - **Caps** keep memory and output bounded however long the journal is: 500 step rows, 100
   incident files, 50 verdict rows, 64 failure types. What is beyond is only counted

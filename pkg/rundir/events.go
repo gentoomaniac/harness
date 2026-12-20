@@ -182,23 +182,30 @@ const eventsCancelCheck = 256
 // longer than maxEventLineBytes or not JSON are skipped and counted; a last line without its
 // newline is a torn write and is not read, and is counted as skipped too. A run without a
 // journal has no events. The journal must be a regular file that is not a symlink. It stops
-// with the context's error when ctx ends.
-func (r *Run) EachEvent(ctx context.Context, fn func(event map[string]any)) (skipped int, err error) {
+// with the context's error when ctx ends, and after maxBytes of journal: truncated says that
+// more of it was left unread.
+func (r *Run) EachEvent(ctx context.Context, maxBytes int64, fn func(event map[string]any)) (skipped int, truncated bool, err error) {
 	file, err := openRegular(r.Path(eventsFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer file.Close()
 	reader := bufio.NewReaderSize(file, maxEventLineBytes)
 	tooLong := false
+	var consumed int64
 	for lines := 0; ; lines++ {
 		if lines%eventsCancelCheck == 0 && ctx.Err() != nil {
-			return skipped, ctx.Err()
+			return skipped, false, ctx.Err()
+		}
+		if consumed >= maxBytes {
+			_, peekErr := reader.Peek(1)
+			return skipped, peekErr == nil, nil
 		}
 		line, err := reader.ReadSlice('\n')
+		consumed += int64(len(line))
 		if errors.Is(err, bufio.ErrBufferFull) {
 			tooLong = true
 			continue
@@ -207,7 +214,7 @@ func (r *Run) EachEvent(ctx context.Context, fn func(event map[string]any)) (ski
 			if len(line) > 0 && errors.Is(err, io.EOF) {
 				skipped++ // the torn last line
 			}
-			return skipped, ignoreEOF(err)
+			return skipped, false, ignoreEOF(err)
 		}
 		var event map[string]any
 		if tooLong || json.Unmarshal(line, &event) != nil {

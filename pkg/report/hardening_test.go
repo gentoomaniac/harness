@@ -165,6 +165,44 @@ func TestIncompleteJournalMakesCountsLowerBoundsAndUnattendedUnknown(t *testing.
 	}
 }
 
+func TestAMissingOrEmptyJournalIsIncompleteEvidenceNotAnUnattendedRun(t *testing.T) {
+	for _, name := range []string{"missing", "empty"} {
+		t.Run(name, func(t *testing.T) {
+			run := journalRun(t, rundir.State{Status: rundir.StatusRunning}, "0s run_start -")
+			if name == "missing" {
+				os.Remove(run.Path("events.jsonl"))
+			} else if err := os.WriteFile(run.Path("events.jsonl"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			rep, err := Build(context.Background(), run, nil, start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.Unattended != "unknown" || !strings.Contains(rep.Incomplete, "missing or empty") {
+				t.Errorf("unattended %q, incomplete %q", rep.Unattended, rep.Incomplete)
+			}
+		})
+	}
+}
+
+func TestAJournalBeyondTheBudgetIsReadInPartAndSaysSo(t *testing.T) {
+	defer func(budget int64) { journalBudget = budget }(journalBudget)
+	journalBudget = 600
+	run := journalRun(t, rundir.State{Status: rundir.StatusRunning}, "0s run_start -")
+	var events []map[string]any
+	for range 100 {
+		events = append(events, map[string]any{"type": "warning"})
+	}
+	writeEvents(t, run, events)
+	rep, err := Build(context.Background(), run, nil, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Warnings == 0 || rep.Warnings >= 100 || rep.Unattended != "unknown" || !strings.Contains(rep.Incomplete, "longer than the report reads") {
+		t.Errorf("warnings %d, unattended %q, incomplete %q", rep.Warnings, rep.Unattended, rep.Incomplete)
+	}
+}
+
 func TestAReattachedJobIsNotANewAttemptAndKeepsItsFirstStart(t *testing.T) {
 	end := start.Add(time.Minute)
 	run := journalRun(t, rundir.State{Status: rundir.StatusDone, EndedAt: &end}, `

@@ -730,3 +730,12 @@ file is the mistake of round 2 again.
   otherwise prints "live, not saved": a live report is a view, the file is the run's own record.
   The same pass made `--json` escape Unicode bidi and format characters, because Go's encoder
   leaves them raw, and a terminal shows them as something else.
+- **Read less, say what was not read (2026-12-20, second review of the report).** A per-line
+  cap did not bound the journal, so the report now stops after 64 MiB of it and says so; a
+  missing or empty journal is incomplete evidence, not an unattended run. Failure names used
+  to come from `runsheet.Parse`, which validates and expands variables: for a label that is
+  more work, and more allocation, than the sheet's size justifies, so only that one YAML field
+  is decoded. The lesson of the round is that every limit needs a visible trace: what the caps
+  cut is counted, and the summary block, the one thing an MCP client sees of a long report,
+  carries the count. The report also keeps the latest verdict past its cap, since the last
+  word of a judge loop is the one a reader needs most.

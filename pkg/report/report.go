@@ -167,13 +167,18 @@ func Build(ctx context.Context, run *rundir.Run, failureNames map[string]string,
 		Unattended: "yes", StepsTotal: state.Steps,
 	}
 	counting := newCounting(rep, failureNames)
-	rep.SkippedLines, err = run.EachEvent(ctx, counting.add)
+	var truncated bool
+	rep.SkippedLines, truncated, err = run.EachEvent(ctx, journalBudget, counting.add)
 	if err != nil {
 		return nil, err
 	}
 	switch {
+	case truncated:
+		rep.Incomplete = "the journal is longer than the report reads"
 	case rep.SkippedLines > 0:
 		rep.Incomplete = fmt.Sprintf("%d journal lines could not be read", rep.SkippedLines)
+	case counting.events == 0:
+		rep.Incomplete = "the journal is missing or empty"
 	case state.EndedAt != nil && !counting.sawRunEnd:
 		rep.Incomplete = "the run has ended but its journal has no run_end"
 	}
@@ -183,6 +188,10 @@ func Build(ctx context.Context, run *rundir.Run, failureNames map[string]string,
 	counting.finish(now)
 	return rep, nil
 }
+
+// journalBudget is how many bytes of the journal a report reads; the engine's journals are far
+// shorter. A variable so that a test can make it small.
+var journalBudget int64 = 64 << 20
 
 // maxSheetBytes is the largest sheet BuildForRun reads for the failure names.
 const maxSheetBytes = 1 << 20
@@ -272,6 +281,7 @@ type counting struct {
 	overflowFail FailedRow                  // takes the counts of failure types beyond maxFailureTypes; never shown
 	incidents    map[string]map[string]bool // failure type -> incident paths
 	incidentSeen int
+	events       int
 	sawRunEnd    bool
 }
 
@@ -312,6 +322,7 @@ func (c *counting) failure(reason string) *FailedRow {
 
 func (c *counting) add(event map[string]any) {
 	rep := c.rep
+	c.events++
 	stepID, at, attempt := text(event, "step"), eventTime(event), number(event, "attempt")
 	switch text(event, "type") {
 	case rundir.EventStepStart:
