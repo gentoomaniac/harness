@@ -1774,7 +1774,9 @@ sequenceDiagram
   link is refused at run start (a link elsewhere in the workspace would be a writable alias), and
   so is any file below a protected or hidden folder (`.git`, `harness/`, the deny folders, the
   sheet folders): the harness walks them (never following symlinks) and fails closed past
-  200 000 entries;
+  200 000 entries; the exception is a file without write bits below the `objects/` folder of
+  the pinned repository (or its common dir), which a clone made from a local path shares by
+  hard link;
   new hard links across mounts fail with `EXDEV`.
 - The harness's own git calls on the host also run with `core.hooksPath=/dev/null`,
   `core.fsmonitor=false` and without the system and global config (§7), as a second line.
@@ -1996,7 +1998,7 @@ to `off`.
   is mounted at its real path; deny entries are resolved the same way). A protected or hidden
   file with more than one hard link stops the run at its start; so does a file with one below
   a protected or hidden folder (`CheckLinksBelow`, bounded at 200 000 entries, past which the
-  run is refused). Not built yet: the identity file and `harness/violation`, protected paths that do
+  run is refused; read-only files below the pinned repository's `objects/` are exempt). Not built yet: the identity file and `harness/violation`, protected paths that do
   not exist yet, the socket walk; a repository whose top lies above `workspace.root` is not
   visible in the container at all.
 - **The engine's git** (`engine/sandbox.go`, `gitPin`): see §14 mounts; every host process the

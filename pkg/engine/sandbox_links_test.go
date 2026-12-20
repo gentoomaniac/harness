@@ -3,9 +3,12 @@ package engine
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gentoomaniac/harness/pkg/rundir"
 )
 
 // A hard link made before the run, anywhere in the writable workspace, is a writable alias of a
@@ -26,5 +29,23 @@ func TestSandboxRefusesAHardLinkToAFileBelowAProtectedOrHiddenFolder(t *testing.
 				t.Errorf("Run = %v, want a refusal for the hard link", err)
 			}
 		})
+	}
+}
+
+// A repository cloned from a local path shares its read-only objects with the original by hard
+// link; that must not stop a run in the original.
+func TestSandboxAcceptsSharedObjectsOfTheRepository(t *testing.T) {
+	ws := sandboxWorkspace(t)
+	ws.write("a.txt", "a\n")
+	ws.git("add", "a.txt")
+	ws.git("commit", "-q", "-m", "first")
+	clone := filepath.Join(t.TempDir(), "clone")
+	if out, err := exec.Command("git", "clone", "-q", "--local", ws.root, clone).CombinedOutput(); err != nil {
+		t.Fatalf("clone: %v\n%s", err, out)
+	}
+	ws.script("echo ok")
+	engine, _ := ws.boxed(boxedSheet)
+	if outcome := mustRun(t, engine); outcome.Status != rundir.StatusDone {
+		t.Fatalf("outcome = %+v", outcome)
 	}
 }

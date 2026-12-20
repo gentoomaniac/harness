@@ -213,8 +213,10 @@ const MaxLinkWalk = 200_000
 // CheckLinksBelow is CheckLinks for every regular file below the folders, which are protected or
 // hidden: a hard link to one of their files, made earlier in the writable part of the workspace,
 // would be a writable alias of it. The walk does not follow symlinks and stops with an error
-// past limit entries: a tree too big to check is not one to trust.
-func CheckLinksBelow(folders []string, limit int) error {
+// past limit entries: a tree too big to check is not one to trust. A file without write bits
+// below one of the objectStores is let through: git stores objects read-only, and a repository
+// cloned from a local path shares them by hard link.
+func CheckLinksBelow(folders, objectStores []string, limit int) error {
 	seen := 0
 	for _, folder := range folders {
 		err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
@@ -224,16 +226,23 @@ func CheckLinksBelow(folders []string, limit int) error {
 			if seen++; seen > limit {
 				return fmt.Errorf("%s has more than %d entries below the protected and hidden folders, too many to check for hard links; hide or move what does not need protecting", folder, limit)
 			}
-			if entry.Type().IsRegular() {
-				return CheckLinks([]string{path})
+			if !entry.Type().IsRegular() {
+				return nil
 			}
-			return nil
+			if info, err := entry.Info(); err == nil && info.Mode().Perm()&0o222 == 0 && underAny(objectStores, path) {
+				return nil
+			}
+			return CheckLinks([]string{path})
 		})
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func underAny(folders []string, path string) bool {
+	return slices.ContainsFunc(folders, func(folder string) bool { return Within(folder, path) })
 }
 
 // MaxGitWalk is how many entries FindGitDirs looks at before it gives up.

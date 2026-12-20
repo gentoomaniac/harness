@@ -914,3 +914,10 @@ machine, 2026-12-20):
   lies below the root and stays writable in the container: its `.git/config` can name a program
   that host git runs. The mounts now cover every `.git` found by a bounded walk of the workspace
   plus the pinned repository's dirs.
+- **Git objects are hard links on purpose.** The hard-link refusal below protected folders
+  broke a repository that had been cloned from a local path: git hard-links the read-only object
+  files between the two. Only regular files without write bits below the pinned repository's
+  `objects/` (and its common dir's) are exempt now. What remains possible: the owner can
+  `chmod` a link elsewhere and swap an object's content in both names; git notices only on
+  `git fsck`. Accepted as the price of cloning from a local path; objects hold data, not
+  programs the host runs.

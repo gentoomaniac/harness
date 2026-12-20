@@ -269,7 +269,14 @@ func (e *Engine) containerPaths() (containerPaths, error) {
 	if err := sandbox.CheckLinks(append(files, hiddenFiles...)); err != nil {
 		return containerPaths{}, err
 	}
-	if err := sandbox.CheckLinksBelow(slices.Concat(folders, hiddenDirs), sandbox.MaxLinkWalk); err != nil {
+	// Only the pinned repository's objects may be shared by hard link (a clone from a local path).
+	var objectStores []string
+	for _, dir := range e.state.Sandbox.Repository.Dirs() {
+		if store, inside, err := tree.Resolve(filepath.Join(dir, "objects")); err == nil && inside {
+			objectStores = append(objectStores, store)
+		}
+	}
+	if err := sandbox.CheckLinksBelow(slices.Concat(folders, hiddenDirs), objectStores, sandbox.MaxLinkWalk); err != nil {
 		return containerPaths{}, err
 	}
 	workDir, _, err := tree.Resolve(e.workDir)
