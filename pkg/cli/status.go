@@ -125,7 +125,7 @@ func BuildStatusFrom(run *rundir.Run, now time.Time, events []map[string]any) (S
 
 	if state.StepID != "" {
 		view.Step = &StepView{
-			Index: state.Step + 1, Total: stepTotal(events), ID: state.StepID,
+			Index: state.Step + 1, Total: stepTotal(state, events), ID: state.StepID,
 			Kind: stepKind(events, state.StepID), Attempt: state.Counters[state.StepID].Attempts,
 		}
 	}
@@ -142,8 +142,13 @@ func BuildStatusFrom(run *rundir.Run, now time.Time, events []map[string]any) (S
 	return view, nil
 }
 
-// stepTotal is the number of steps the sheet had when the run started (0 if unknown).
-func stepTotal(events []map[string]any) int {
+// stepTotal is the number of steps the sheet had when the run started (0 if unknown). The
+// state has it; a run from before that falls back on its first event, which a journal read
+// from its tail no longer holds.
+func stepTotal(state *rundir.State, events []map[string]any) int {
+	if state.Steps > 0 {
+		return state.Steps
+	}
 	for _, event := range events {
 		if text(event, "type") == rundir.EventRunStart {
 			return number(event, "steps")

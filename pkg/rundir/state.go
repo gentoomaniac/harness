@@ -97,6 +97,9 @@ type State struct {
 	// attempt number is in Counters, saved with it.
 	Step   int    `json:"step"`
 	StepID string `json:"step_id"`
+	// Steps is the number of steps the sheet had when the run started (0 for a run made before
+	// it was recorded, or one that has not saved its state yet).
+	Steps int `json:"steps,omitempty"`
 	// Counters are by step id.
 	Counters map[string]StepCounters `json:"counters"`
 	Captured map[string]string       `json:"captured"`

@@ -204,6 +204,9 @@ func TestReportReadsOnlyTheEndOfTheJournal(t *testing.T) {
 	if text, _ := report["report"].(string); errText != "" || !strings.Contains(text, "the very last event") {
 		t.Errorf("report = %q, %q", text, errText)
 	}
+	if status, errText := call(t, session, "status", map[string]any{"run_id": id}); errText != "" || status["status"] != "done" {
+		t.Errorf("status = %v, %q", status, errText)
+	}
 	if list, errText := call(t, session, "list_runs", nil); errText != "" || len(list["runs"].([]any)) != 1 {
 		t.Errorf("list_runs = %v, %q", list, errText)
 	}

@@ -69,6 +69,27 @@ func TestBuildStatusOfAWaitingRun(t *testing.T) {
 	}
 }
 
+// The number of steps comes from the state, so a status built from the tail of a long journal,
+// which no longer holds run_start, still shows 2/7.
+func TestBuildStatusTakesTheStepTotalFromTheState(t *testing.T) {
+	run := waitingRun(t)
+	state, err := run.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Steps = 7
+	if err := run.SaveState(state); err != nil {
+		t.Fatal(err)
+	}
+	view, err := BuildStatusFrom(run, fixtureStart.Add(time.Minute), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Step == nil || view.Step.Total != 7 {
+		t.Errorf("step = %+v, want a total of 7", view.Step)
+	}
+}
+
 func TestRenderStatusShowsTheOneScreen(t *testing.T) {
 	run := waitingRun(t)
 	view, err := BuildStatus(run, fixtureStart.Add(5*time.Minute))

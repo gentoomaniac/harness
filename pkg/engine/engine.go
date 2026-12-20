@@ -278,7 +278,7 @@ func (e *Engine) Run(ctx context.Context) (Outcome, error) {
 	}
 	e.state = &rundir.State{
 		RunID: e.run.ID, SheetPath: e.opts.SheetPath, SheetHash: hash, Vars: maps.Clone(e.vars), LiteralVars: e.opts.LiteralVars, ConfigHash: e.configHash,
-		Status: rundir.StatusRunning, Step: 0, StepID: e.stepIDAt(0),
+		Status: rundir.StatusRunning, Step: 0, StepID: e.stepIDAt(0), Steps: len(e.opts.Sheet.Steps),
 		Counters: map[string]rundir.StepCounters{}, Captured: map[string]string{},
 		StartedAt: e.clock.Now(), Version: e.opts.Version, Parent: e.opts.Parent,
 	}

@@ -1032,7 +1032,9 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     or does not load when `harness mcp` starts, it exits with that error (`mcpserver.New` fails
     closed) instead of serving and discovering a config later.
   - `status(run_id?)` answers with the `status --json` shape (`cli.StatusView`); the default is
-    the latest run. `list_runs(limit?)` lists the newest runs (0 or none: the default 20, at most 100)
+    the latest run. It reads only the last 256 KiB of the journal, like `report`; the number of
+    steps comes from `state.json` (`steps`, written when the run starts; a run from before that
+    falls back on its `run_start` event, which a long journal may no longer show in the tail). `list_runs(limit?)` lists the newest runs (0 or none: the default 20, at most 100)
     from each run's `state.json` alone, without reading a journal.
   - `resume(run_id)` starts a detached `harness resume` (`cli.Env.LaunchResume`); the engine's
     refusals (finished run, changed sheet or config, a run another process drives) come back as
@@ -1040,7 +1042,7 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   - `report(run_id?)`: the full `report.md` (planned) does not exist yet, so the answer is the
     run's summary from its state and the **last 256 KiB** of its events (`Run.ReadEventsTail`; the
     status screen and the last 15 events, capped at 16 KB), and says so. The number of steps
-    comes from the first event, so a long journal shows a step as `3` instead of `3/7`.
+    comes from `state.json`, so a long journal still shows `3/7`.
   - `submit_verdict(run_id, round, verdict, reasons?, fixes?)`: `round` is the number of the
     judge round the verdict answers (`status` `judge_wait.round`, named in `request.md`); under
     the run lock `engine.SubmitVerdict` compares it with the round the run waits for and refuses

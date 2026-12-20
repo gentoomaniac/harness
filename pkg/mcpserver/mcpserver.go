@@ -38,7 +38,7 @@ const (
 	maxRuns        = 100
 	maxReportBytes = 16 << 10
 	maxReasonBytes = 4 << 10
-	// maxJournalTail is how much of the end of events.jsonl report reads, whatever the journal's size.
+	// maxJournalTail is how much of the end of events.jsonl status and report read, whatever the journal's size.
 	maxJournalTail = 256 << 10
 	// reportEvents is how many of the last events the summary of a run shows.
 	reportEvents = 15
@@ -228,8 +228,22 @@ func (s *Server) status(_ context.Context, _ *mcp.CallToolRequest, args RunIDArg
 	if err != nil {
 		return nil, cli.StatusView{}, err
 	}
-	view, err := cli.BuildStatus(run, time.Now())
+	events, err := readEventsTail(run)
+	if err != nil {
+		return nil, cli.StatusView{}, err
+	}
+	view, err := cli.BuildStatusFrom(run, time.Now(), events)
 	return nil, view, err
+}
+
+// readEventsTail reads the end of the run's journal, whatever its size; a run that has no
+// journal yet has no events.
+func readEventsTail(run *rundir.Run) ([]map[string]any, error) {
+	events, err := run.ReadEventsTail(maxJournalTail)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return events, nil
 }
 
 // ListArgs are the arguments of list_runs.
@@ -320,8 +334,8 @@ func (s *Server) report(_ context.Context, _ *mcp.CallToolRequest, args RunIDArg
 	if err != nil {
 		return nil, Report{}, err
 	}
-	events, err := run.ReadEventsTail(maxJournalTail)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	events, err := readEventsTail(run)
+	if err != nil {
 		return nil, Report{}, err
 	}
 	view, err := cli.BuildStatusFrom(run, time.Now(), events)
