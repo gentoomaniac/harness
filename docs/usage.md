@@ -261,7 +261,7 @@ it prints the report marked "live, not saved". Texts that came from commands, mo
 are shown as cut code spans, so they cannot change the report's structure; `--json` writes
 control and bidi characters as `\uXXXX`. If the journal has unreadable lines, is missing or empty, is longer than the 64 MiB the report reads, or lacks the end of a finished run, the report
 says so and its counts read `≥ N`. Long lists are capped (500 steps, 100 incidents, 50 verdicts,
-64 failure types) and say `+N more`; the totals stay exact. The sheet's failure names (`report.failure_names`, at most 64) are read, without validating the sheet,
+64 failure types; of the verdicts the first 49 and the latest) and say `+N more`; the totals stay exact, and the summary block says what was left out. The sheet's failure names (`report.failure_names`, at most 64) are read, without validating the sheet,
 only when the sheet lies inside the workspace; otherwise a note says they are missing. Exit
 code 0, or 1 when the run cannot be found.
 

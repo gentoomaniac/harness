@@ -1155,7 +1155,11 @@ JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rule
 - **Caps** keep memory and output bounded however long the journal is: 500 step rows, 100
   incident files, 50 verdict rows, 64 failure types. What is beyond is only counted
   (`Report.Omitted`, `+N more` in the report, counts then `≥`); the totals (tokens, calls, time,
-  warnings) stay exact. Per-step state exists only for the kept steps.
+  warnings) stay exact. Per-step state exists only for the kept steps. The verdict rows are
+  the first 49 and always the latest verdict (the last row, replaced as later verdicts come),
+  and a verdict of a round that has a row replaces it, so an old approval never stands for the
+  end of a long judge loop. The summary block, which is the MCP answer when the report is too
+  long, has a "not listed" line with what was left out, next to the "incomplete evidence" line.
 - The sheet's `report.failure_names` come from the sheet in `state.json` (see above). Only that
   one field is decoded (a minimal YAML struct): the sheet is not validated and its variables
   are not expanded, so a sheet that `run` would refuse still gives its names, and a sheet

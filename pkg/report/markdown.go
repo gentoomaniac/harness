@@ -95,7 +95,7 @@ func (r *Report) Markdown() string {
 		line("  - round %d: %s%s", verdict.Round, clean(verdict.Verdict), fixes)
 	}
 	if r.Omitted.Verdicts > 0 {
-		line("  - +%d more verdicts beyond the first %d are not listed", r.Omitted.Verdicts, maxVerdicts)
+		line("  - +%d more verdicts are not listed: the first %d and the latest are", r.Omitted.Verdicts, maxVerdicts-1)
 	}
 	line("- fix rounds applied: %s (%s edits)", count(r.Judge.FixRounds), count(r.Judge.FixEdits))
 
@@ -142,6 +142,9 @@ func (r *Report) SummaryBlock() string {
 	if r.Incomplete != "" {
 		line("- **incomplete evidence:** %s; counts marked ≥ are lower bounds", safe(r.Incomplete))
 	}
+	if omitted := r.omissions(); omitted != "" {
+		line("- **not listed:** %s; the totals include them", omitted)
+	}
 	line("- run %s: %s%s, unattended: %s", clean(r.RunID), clean(r.Status), reasonSuffix(r.Reason), r.Unattended)
 	line("- steps: %s of %s passed, %s attempts, %s retries", count(passed), stepTotal(r.StepsTotal, r.stepsReachedCount()), count(attempts), count(retries))
 	line("- failures caught: %s", strings.Join(caught, ", "))
@@ -150,6 +153,20 @@ func (r *Report) SummaryBlock() string {
 	line("- model: %s calls, %s tokens in, %s out", count(r.Model.Calls), count(r.Model.TokensIn), count(r.Model.TokensOut))
 	line("- time: wall %s, model %s (%s), jobs %s (%s)", duration(r.Time.WallSeconds), duration(r.Time.ModelSeconds), percent(r.Time.ModelSeconds, r.Time.WallSeconds), duration(r.Time.JobSeconds), percent(r.Time.JobSeconds, r.Time.WallSeconds))
 	return out.String()
+}
+
+// omissions says what the caps left out of the lists, or is empty if they left out nothing.
+func (r *Report) omissions() string {
+	var parts []string
+	for _, omitted := range []struct {
+		count int
+		what  string
+	}{{r.Omitted.Steps, "step starts"}, {r.Omitted.Incidents, "incident files"}, {r.Omitted.FailureEvents, "failure counts"}, {r.Omitted.Verdicts, "verdicts"}} {
+		if omitted.count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", omitted.count, omitted.what))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // count prints a number, as a lower bound ("≥ 3") when the report is partial.

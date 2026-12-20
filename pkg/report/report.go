@@ -72,7 +72,7 @@ type Report struct {
 const (
 	maxSteps        = 500
 	maxIncidents    = 100
-	maxVerdicts     = 50
+	maxVerdicts     = 50 // the first 49 and the latest
 	maxFailureTypes = 64
 )
 
@@ -436,11 +436,7 @@ func (c *counting) add(event map[string]any) {
 	case rundir.EventJudgeRound:
 		rep.Judge.Rounds++
 	case rundir.EventVerdict:
-		if len(rep.Judge.Verdicts) >= maxVerdicts {
-			rep.Omitted.Verdicts++
-			return
-		}
-		rep.Judge.Verdicts = append(rep.Judge.Verdicts, VerdictRow{Round: number(event, "round"), Verdict: text(event, "verdict"), Fixes: text(event, "fixes")})
+		c.noteVerdict(VerdictRow{Round: number(event, "round"), Verdict: text(event, "verdict"), Fixes: text(event, "fixes")})
 	case rundir.EventFixesApplied:
 		rep.Judge.FixRounds++
 		rep.Judge.FixEdits += number(event, "edits")
@@ -448,6 +444,24 @@ func (c *counting) add(event map[string]any) {
 		rep.Warnings++
 	case rundir.EventResume:
 		rep.Unattended = "no"
+	}
+}
+
+// noteVerdict keeps the first maxVerdicts-1 verdicts and, in the last row, the latest one, so
+// that an old approval never stands for the end of a long judge loop. A verdict of a round that
+// has a row replaces it: the latest verdict of a round is the one that counts. What is
+// replaced or left out is counted as omitted.
+func (c *counting) noteVerdict(row VerdictRow) {
+	verdicts := &c.rep.Judge.Verdicts
+	switch i := slices.IndexFunc(*verdicts, func(kept VerdictRow) bool { return kept.Round == row.Round }); {
+	case i >= 0:
+		(*verdicts)[i] = row
+		c.rep.Omitted.Verdicts++
+	case len(*verdicts) < maxVerdicts:
+		*verdicts = append(*verdicts, row)
+	default:
+		(*verdicts)[maxVerdicts-1] = row
+		c.rep.Omitted.Verdicts++
 	}
 }
 

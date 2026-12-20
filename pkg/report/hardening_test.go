@@ -124,6 +124,32 @@ func TestJournalCapsKeepMemoryAndOutputBounded(t *testing.T) {
 	}
 }
 
+func TestTheLatestVerdictSurvivesTheCapAndTheSummaryBlockSaysWhatIsMissing(t *testing.T) {
+	run := journalRun(t, rundir.State{Status: rundir.StatusRunning}, "0s run_start -")
+	events := []map[string]any{{"type": "verdict", "round": 1, "verdict": "APPROVED"}}
+	for round := 2; round <= 60; round++ {
+		events = append(events, map[string]any{"type": "verdict", "round": round, "verdict": "CHANGES REQUIRED"})
+	}
+	// The same round again: the later verdict replaces the earlier one.
+	events = append(events, map[string]any{"type": "verdict", "round": 2, "verdict": "APPROVED"})
+	writeEvents(t, run, events)
+	rep, err := Build(context.Background(), run, nil, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdicts := rep.Judge.Verdicts
+	if len(verdicts) != maxVerdicts || verdicts[0].Round != 1 || verdicts[1] != (VerdictRow{Round: 2, Verdict: "APPROVED"}) || verdicts[maxVerdicts-1].Round != 60 {
+		t.Errorf("verdicts = %+v", verdicts)
+	}
+	if rep.Omitted.Verdicts != 60-maxVerdicts+1 {
+		t.Errorf("omitted %d verdicts, want %d", rep.Omitted.Verdicts, 60-maxVerdicts+1)
+	}
+	block := rep.SummaryBlock()
+	if !strings.Contains(block, "not listed") || !strings.Contains(block, "11 verdicts") {
+		t.Errorf("the summary block hides the omission:\n%s", block)
+	}
+}
+
 func TestJobTimeCountsLongJobsOfStepsBeyondTheRowCap(t *testing.T) {
 	run := journalRun(t, rundir.State{Status: rundir.StatusRunning}, "0s run_start -")
 	var events []map[string]any
