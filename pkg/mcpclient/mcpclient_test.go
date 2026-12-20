@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gentoomaniac/harness/pkg/config"
+	"github.com/gentoomaniac/harness/pkg/execx"
 )
 
 // serverEnv makes the test binary run as an MCP server on stdio (see TestMain).
@@ -68,6 +69,11 @@ func testServer() *mcp.Server {
 		os.Exit(3)
 		return nil, nil, nil
 	})
+	mcp.AddTool(server, &mcp.Tool{Name: "freeze"}, func(context.Context, *mcp.CallToolRequest, noArgs) (*mcp.CallToolResult, any, error) {
+		// Answers, then stops the whole process, so it reads nothing from its stdin any more.
+		time.AfterFunc(100*time.Millisecond, func() { _ = syscall.Kill(os.Getpid(), syscall.SIGSTOP) })
+		return text("frozen soon"), nil, nil
+	})
 	mcp.AddTool(server, &mcp.Tool{Name: "spawn"}, func(context.Context, *mcp.CallToolRequest, noArgs) (*mcp.CallToolResult, any, error) {
 		child := exec.Command("sleep", "60")
 		if err := child.Start(); err != nil {
@@ -82,7 +88,7 @@ func testServer() *mcp.Server {
 func inMemoryManager(t *testing.T, timeout time.Duration) *Manager {
 	t.Helper()
 	manager := New([]config.MCPServer{{Name: "docs", Command: "unused"}}, t.TempDir(), timeout)
-	manager.dial = func(config.MCPServer, string) (mcp.Transport, func(), error) {
+	manager.dial = func(config.MCPServer, string) (mcp.Transport, *execx.Service, error) {
 		serverSide, clientSide := mcp.NewInMemoryTransports()
 		go func() { _ = testServer().Run(context.Background(), serverSide) }()
 		return clientSide, nil, nil
@@ -250,5 +256,29 @@ func TestStreamableHTTPServer(t *testing.T) {
 	got, err := callTool(t, manager, "docs.echo", `{"text":"over http"}`)
 	if err != nil || got != "echo: over http" {
 		t.Fatalf("call = %q, %v", got, err)
+	}
+}
+
+func TestCallToAServerThatStoppedReadingDoesNotBlockForever(t *testing.T) {
+	manager := stdioManager(t, time.Second)
+	if _, err := callTool(t, manager, "docs.freeze", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	// Much more than a pipe holds: the SDK's write blocks until the server reads, which it never will.
+	start := time.Now()
+	_, err := callTool(t, manager, "docs.echo", `{"text":"`+strings.Repeat("x", 4<<20)+`"}`)
+	if err == nil || !strings.Contains(err.Error(), "did not answer within") {
+		t.Fatalf("the call gave %v", err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Errorf("the call took %s", time.Since(start))
+	}
+	started := time.Now()
+	if _, err := callTool(t, manager, "docs.echo", `{"text":"again"}`); err == nil || !strings.Contains(err.Error(), "stopped") {
+		t.Errorf("a call after the kill gave %v, want a fast refusal", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Errorf("the second call took %s", time.Since(started))
 	}
 }

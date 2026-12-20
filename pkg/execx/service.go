@@ -55,6 +55,14 @@ func StartService(argv []string, dir string, env []string) (*Service, error) {
 	return service, nil
 }
 
+// Kill ends the service at once: the whole group gets SIGKILL and stdin is closed, so a
+// write to a server that stopped reading fails instead of blocking for good. It does not wait;
+// Stop does.
+func (s *Service) Kill() {
+	s.leader.signal(syscall.SIGKILL)
+	_ = s.Stdin.Close()
+}
+
 // Stop ends the service: it closes stdin, which a well-behaved server takes as the end, then
 // sends SIGTERM and finally SIGKILL to the whole group, each after serviceGrace. It returns
 // when the leader is gone and its group killed.

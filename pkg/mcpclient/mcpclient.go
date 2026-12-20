@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -44,8 +45,9 @@ type Manager struct {
 	// dir is the working directory of stdio servers.
 	dir     string
 	timeout time.Duration
-	// dial makes the transport of a server and the function that ends it; tests replace it.
-	dial func(config.MCPServer, string) (mcp.Transport, func(), error)
+	// dial makes the transport of a server and the child process behind it (nil for an HTTP
+	// server); tests replace it.
+	dial func(config.MCPServer, string) (mcp.Transport, *execx.Service, error)
 
 	mu    sync.Mutex
 	conns map[string]*connection
@@ -55,8 +57,12 @@ type Manager struct {
 type connection struct {
 	session *mcp.ClientSession
 	tools   map[string]*mcp.Tool
-	// stop ends what runs the server (a child process); nil for an HTTP server.
-	stop func()
+	// service is the child process of a stdio server; nil for an HTTP server.
+	service *execx.Service
+	// dead is set when the server was killed because a call or the connecting did not finish
+	// in time: the SDK writes to the child's stdin without a deadline, so only killing the
+	// process unblocks a write to a server that stopped reading.
+	dead atomic.Bool
 }
 
 // New makes a Manager for servers. Nothing is started or connected. callTimeout bounds each of
@@ -129,9 +135,7 @@ func (m *Manager) Close() {
 	defer m.mu.Unlock()
 	for name, conn := range m.conns {
 		_ = conn.session.Close()
-		if conn.stop != nil {
-			conn.stop()
-		}
+		conn.stop()
 		delete(m.conns, name)
 	}
 }
@@ -147,21 +151,24 @@ func (m *Manager) connect(ctx context.Context, name string) (*connection, error)
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
 
-	transport, stop, err := m.dial(server, m.dir)
+	transport, service, err := m.dial(server, m.dir)
 	if err != nil {
 		return nil, fmt.Errorf("MCP server %q cannot be started: %w", name, err)
 	}
+	conn := &connection{service: service, tools: map[string]*mcp.Tool{}}
+	release := conn.killWhenDone(ctx)
+	defer release()
 	client := mcp.NewClient(&mcp.Implementation{Name: "harness", Version: "1"}, nil)
 	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
-		stopQuietly(stop)
+		conn.stop()
 		return nil, fmt.Errorf("MCP server %q did not answer: %s", name, model.RedactEndpoint(err.Error()))
 	}
-	conn := &connection{session: session, tools: map[string]*mcp.Tool{}, stop: stop}
+	conn.session = session
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {
 			_ = session.Close()
-			stopQuietly(stop)
+			conn.stop()
 			return nil, fmt.Errorf("MCP server %q: listing its tools failed: %w", name, err)
 		}
 		conn.tools[tool.Name] = tool
@@ -170,9 +177,33 @@ func (m *Manager) connect(ctx context.Context, name string) (*connection, error)
 	return conn, nil
 }
 
-func stopQuietly(stop func()) {
-	if stop != nil {
-		stop()
+// stop ends the child process of a stdio server, gracefully.
+func (c *connection) stop() {
+	if c.service != nil {
+		c.service.Stop()
+	}
+}
+
+// killWhenDone kills a stdio server if ctx ends before the returned release is called, and
+// marks the connection dead so that later calls fail at once. release waits for the watcher,
+// so a context cancelled after release never kills anything.
+func (c *connection) killWhenDone(ctx context.Context) (release func()) {
+	if c.service == nil {
+		return func() {}
+	}
+	done, exited := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(exited)
+		select {
+		case <-ctx.Done():
+			c.dead.Store(true)
+			c.service.Kill()
+		case <-done:
+		}
+	}()
+	return func() {
+		close(done)
+		<-exited
 	}
 }
 
@@ -224,12 +255,16 @@ func (c *connection) call(ctx context.Context, tool string, schema *jsonschema.R
 	if err := schema.Validate(args); err != nil {
 		return "", fmt.Errorf("the arguments do not fit the tool's input schema: %w", err)
 	}
+	if c.dead.Load() {
+		return "", errors.New("the MCP server was stopped after an earlier call did not finish in time; it is not started again in this run")
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	defer c.killWhenDone(ctx)() // runs before cancel
 	result, err := c.session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil {
-			return "", fmt.Errorf("the MCP server did not answer within %s", timeout)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("the MCP server did not answer within %s and was stopped", timeout)
 		}
 		return "", fmt.Errorf("the MCP server failed the call: %w", err)
 	}
@@ -262,7 +297,7 @@ func resultText(result *mcp.CallToolResult) string {
 }
 
 // dial makes the transport of a configured server: a child process on stdio, or streamable HTTP.
-func dial(server config.MCPServer, dir string) (mcp.Transport, func(), error) {
+func dial(server config.MCPServer, dir string) (mcp.Transport, *execx.Service, error) {
 	if server.URL != "" {
 		return &mcp.StreamableClientTransport{Endpoint: server.URL, DisableStandaloneSSE: true, MaxRetries: -1}, nil, nil
 	}
@@ -275,5 +310,5 @@ func dial(server config.MCPServer, dir string) (mcp.Transport, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return &mcp.IOTransport{Reader: service.Stdout, Writer: service.Stdin}, service.Stop, nil
+	return &mcp.IOTransport{Reader: service.Stdout, Writer: service.Stdin}, service, nil
 }

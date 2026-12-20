@@ -956,6 +956,13 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   - A server that fails, answers with `isError`, times out or dies is a **tool error** for the
     model ("error: ..."), never an error of the run. A dead server is not restarted within the
     run (its calls keep failing); the next run starts fresh.
+  - **A stdio server that stops reading cannot block the run:** the SDK writes a request to the
+    child's stdin with no deadline, and a server that stops reading (a large argument fills the
+    pipe) would hold the write for good, whatever the context says. So when connecting, listing or
+    a call runs into its deadline (or the run's context ends), the harness kills the server's
+    process group (`execx.Service.Kill`), which closes the pipes and ends the write, and marks
+    the connection dead: later calls to it fail at once as tool errors. An HTTP server needs
+    none of this, its requests honour the context.
   - The engine makes one `Manager` (`engine.mcp`), refuses a `model_tools` name that names no
     configured server when it is made (error naming the step), and closes the manager when
     `Run` or `Resume` ends. Triage and `edit_from_words` calls pass the step's tools to the
