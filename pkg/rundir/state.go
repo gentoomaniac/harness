@@ -69,6 +69,14 @@ type JobState struct {
 	BaselineID string `json:"baseline_id"`
 }
 
+// JudgeWait is the judge round a run waits for a verdict of (judge mode stop): the step, the
+// number of the round and its folder, judge/round-<n>.
+type JudgeWait struct {
+	StepID string `json:"step_id"`
+	Round  int    `json:"round"`
+	Dir    string `json:"dir"`
+}
+
 // State is state.json: everything needed to resume a run.
 type State struct {
 	RunID     string `json:"run_id"`
@@ -90,12 +98,19 @@ type State struct {
 	Captured map[string]string       `json:"captured"`
 	Job      *JobState               `json:"job,omitempty"`
 	// Parent and Followup are run ids of the chain of design.md §5 (apply_fixes).
-	Parent     string     `json:"parent,omitempty"`
-	Followup   string     `json:"followup,omitempty"`
-	JudgeRound int        `json:"judge_round"`
-	StartedAt  time.Time  `json:"started_at"`
-	EndedAt    *time.Time `json:"ended_at,omitempty"`
-	Version    string     `json:"version"`
+	Parent   string `json:"parent,omitempty"`
+	Followup string `json:"followup,omitempty"`
+	// JudgeRound is the number of judge rounds started; each has the folder judge/round-<n>.
+	JudgeRound int `json:"judge_round"`
+	// JudgeWait is set while the run waits for a verdict a person (or a tool) puts into the round
+	// folder.
+	JudgeWait *JudgeWait `json:"judge_wait,omitempty"`
+	// PendingFixes is the fix list of the last verdict that asked for changes: the path of its
+	// fixes.json. The next apply_fixes step without a `fixes` path applies it.
+	PendingFixes string     `json:"pending_fixes,omitempty"`
+	StartedAt    time.Time  `json:"started_at"`
+	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	Version      string     `json:"version"`
 }
 
 // LoadState reads state.json.

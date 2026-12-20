@@ -37,7 +37,7 @@ model never decides that a step passed: only `expect` does. See `[model]` in
 `report` has one field: `failure_names` maps a failure type (`expect_failed`,
 `stale_or_not_fresh`, `timeout`, `killed`, `limit`, `check_failed`, `refused`, `capture_failed`,
 `edit_failed`, `commit_failed`, `job_failed`, `status_unreliable`, `no_finish_step`,
-`invalid_answer`) to the sheet's own name, e.g. `expect_failed: F3`.
+`invalid_answer`, `awaiting_verdict`, `judge_failed`, `judge_rejected`, `judge_rounds_exhausted`) to the sheet's own name, e.g. `expect_failed: F3`.
 
 ## Variables
 
@@ -214,15 +214,52 @@ or `limits.tool_calls` calls. The model call may take as long as the step's `tim
 
 See `examples/triage` for a runnable sheet with a replay model.
 
-### `judge` (planned)
+### `judge`
 
-Builds a packet and hands it to a judge for a verdict.
+Builds a packet and gets a verdict on it: from a person or a tool (judge mode `stop`, the
+default) or from the judge command of the config (mode `call`, see [config.md](config.md)).
 
 | Field | Meaning |
 |---|---|
 | `packet` | required; a `command` (that produces the packet) with its `expect` |
 | `packet_path` | required; the file or folder the packet command makes, the judge is handed this path |
 | `checks` | list of file checks (`path`, `contains`, `not_contains`) on the packet, for example the PASS lines of its summary |
+
+A judge **round** is one pass through this step:
+
+1. The `packet` command runs and its `expect` must pass; then `checks` look into the packet's
+   summary for the lines that must be there. A packet command may print `OK` although a check
+   inside it failed, so the `OK` alone proves nothing. If either fails the run **escalates**
+   (exit 3), whatever the step's `on_fail`: a judge step is never retried, never stopped quietly
+   and never triaged.
+2. The round gets a folder, `<run>/judge/round-<n>/`, with `request.md`: the packet's path, the
+   end of each checked file and what to decide. The round counts against
+   `limits.judge_rounds`; a step that would start a round beyond it escalates as
+   `judge_rounds_exhausted`.
+3. Mode `stop`: the run ends as `escalated` (exit 3, reason `awaiting_verdict`) and `harness
+   status` says `waiting for a verdict in <folder>; then harness resume <id>`. The verdict is
+   handed in with `harness verdict <id> pass|fail [--fixes F]`, or by writing the files below
+   into the folder. `harness resume <id>` then reads it; a resume without a verdict waits
+   again, and does not build the packet a second time.
+   Mode `call`: the harness runs `judge.command` with the packet path and the round folder, and
+   reads what it wrote. A command that fails, times out or is not allowed escalates as
+   `judge_failed` (or `timeout`, `refused`), and so does one that writes no verdict.
+4. The verdict is `verdict.md` in the round folder. Its first line is `APPROVED` or `CHANGES
+   REQUIRED` (any case), the rest is free text for people. `fixes.json` (format below) comes
+   with `CHANGES REQUIRED`; an approval ignores it. The files are read through the same path
+   guard as every file, with size caps, and an unusable one (any other first line, an invalid
+   fix list) is `judge_failed`; in mode `stop` the run keeps waiting, so the file can be
+   corrected and the run resumed.
+
+| Verdict | What happens |
+|---|---|
+| `APPROVED` | the step passes; the next `apply_fixes` step has nothing to apply |
+| `CHANGES REQUIRED` with a valid `fixes.json` | the step passes and the list is kept for the next `apply_fixes` step |
+| `CHANGES REQUIRED` without `fixes.json` | escalates as `judge_rejected`; resuming starts a new round |
+
+Several rounds are several judge steps in the sheet (a judge, its `apply_fixes`, a judge again;
+see `examples/judge`), or a resume after an escalation. The round number lives in `state.json`
+(`harness status` shows it) and each round has its own folder.
 
 ### `apply_fixes`
 

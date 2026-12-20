@@ -37,10 +37,10 @@ const (
 	minOutputBytes = 512
 )
 
-// packetPlaceholder is replaced by the packet path in judge.command; RoundPlaceholder by the
+// PacketPlaceholder is replaced by the packet path in judge.command; RoundPlaceholder by the
 // folder of the judge round, where the judge writes verdict.md and fixes.json.
 const (
-	packetPlaceholder = "{packet}"
+	PacketPlaceholder = "{packet}"
 	RoundPlaceholder  = "{round}"
 )
 
@@ -298,8 +298,8 @@ func (c *Config) validateSimple() []error {
 	case JudgeModeCall:
 		if c.Judge.Command == "" {
 			bad("judge.command: required when judge.mode is %q", JudgeModeCall)
-		} else if !strings.Contains(c.Judge.Command, packetPlaceholder) {
-			bad("judge.command: must contain %s, where the packet path goes", packetPlaceholder)
+		} else if !strings.Contains(c.Judge.Command, PacketPlaceholder) {
+			bad("judge.command: must contain %s, where the packet path goes", PacketPlaceholder)
 		}
 	default:
 		bad("judge.mode: %q is not one of %s, %s", c.Judge.Mode, JudgeModeStop, JudgeModeCall)

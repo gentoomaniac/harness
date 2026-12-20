@@ -134,7 +134,7 @@ stateDiagram-v2
     running --> done: last step passed
     running --> stopped: on_fail stop
     running --> escalated: escalation
-    escalated --> running: resume (submit_verdict planned)
+    escalated --> running: resume (also after a judge verdict was handed in)
     stopped --> running: resume
     note right of waiting_job
         If the harness dies here, the job keeps running.
@@ -182,6 +182,36 @@ sequenceDiagram
 `harness run --detach` makes the run folder, starts a second `harness run --run-id <id>` in its
 own session with its output in `harness.log`, and returns once that process has written
 `state.json`.
+
+### A judge round
+
+A `judge` step never retries and never stops quietly: whatever fails in it escalates (AT 3). A
+round builds the packet, checks its summary, and then either waits for a verdict (mode `stop`)
+or asks the judge command (mode `call`). The verdict is read the same way in both; a run that
+waited comes back by `harness resume` and goes straight to the verdict, without building the
+packet again.
+
+```mermaid
+flowchart TD
+    J([judge step]) --> Wait{"state.json:<br/>judge_wait for this step?"}
+    Wait -- yes --> Read
+    Wait -- no --> Limit{"judge_round below<br/>limits.judge_rounds?"}
+    Limit -- no --> Esc
+    Limit -- yes --> Packet["run the packet command,<br/>check its expect and the<br/>summary's PASS lines (checks)"]
+    Packet -- failed --> Esc
+    Packet -- ok --> Round["judge/round-n/request.md,<br/>judge_round = n"]
+    Round --> Mode{"judge.mode"}
+    Mode -- stop --> Set["judge_wait = round n"] --> Esc
+    Mode -- call --> Call["run judge.command<br/>(no shell, {packet} {round})"]
+    Call -- "exit != 0" --> Esc
+    Call --> Read{"verdict.md in the round<br/>folder (and fixes.json)"}
+    Read -- "missing, stop mode" --> Esc
+    Read -- "missing (call) or unusable" --> Esc
+    Read -- APPROVED --> Pass(["next step"])
+    Read -- "CHANGES REQUIRED<br/>+ valid fixes.json" --> Fix["pending_fixes = path"] --> Pass2(["next step:<br/>apply_fixes applies them"])
+    Read -- "CHANGES REQUIRED,<br/>no fixes.json" --> Esc(["escalated, exit 3"])
+    Person(["person or tool:<br/>harness verdict, then<br/>harness resume"]) -.-> Read
+```
 
 ## 4. Long jobs: detached, crash-safe, never polled by the model
 
@@ -347,7 +377,7 @@ Everything a run does is on disk, so it can be resumed, inspected and measured.
 │   └── <step>-<n>.exit      exit code written by the _job wrapper
 ├── model/<step>-<n>.json    each model conversation
 ├── incidents/<nn>-<step>.md why a step stopped or escalated
-├── judge/                   packet, verdict.md, fixes.json (planned)
+├── judge/round-<n>/         request.md, verdict.md, fixes.json of each judge round
 └── report.md                metrics (planned)
 ```
 

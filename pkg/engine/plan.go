@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
@@ -47,6 +48,16 @@ func (e *Engine) Plan() ([]PlannedAction, error) {
 			if resolved.Verify != nil {
 				action.Actions = append(action.Actions, "verify: "+resolved.Verify.Command)
 			}
+		case runsheet.KindJudge:
+			action.Actions = []string{"packet: " + resolved.Packet.Command}
+			if len(resolved.Checks) > 0 {
+				action.Actions = append(action.Actions, fmt.Sprintf("check %d files of the packet", len(resolved.Checks)))
+			}
+			if e.opts.Config.Judge.Mode == config.JudgeModeCall {
+				action.Actions = append(action.Actions, "judge: "+e.opts.Config.Judge.Command)
+			} else {
+				action.Actions = append(action.Actions, "wait for a verdict in the round folder (judge mode stop)")
+			}
 		case runsheet.KindApplyFixes:
 			action.Actions = []string{"apply the edits of " + resolved.Fixes + ", all or none"}
 			if resolved.Fixes == "" {
@@ -81,6 +92,8 @@ func (e *Engine) firstRefusal(step runsheet.Step) string {
 		commands = []string{step.Command}
 	case runsheet.KindLongCommand:
 		commands = []string{step.Status, step.Command}
+	case runsheet.KindJudge:
+		commands = []string{step.Packet.Command}
 	case runsheet.KindEdit, runsheet.KindEditFromWords, runsheet.KindApplyFixes:
 		if step.Verify != nil {
 			commands = []string{step.Verify.Command}

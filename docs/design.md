@@ -286,7 +286,9 @@ for each step from state.current:
   needs a retry left (else escalate); `fix` runs the `known_fixes` entry, then retries once
   (counted as a retry); `escalate`, `done`, a failing Triager and an unknown fix all end the
   step. Then `on_fail: stop` stops the run (`stopped`, exit 2) and the others escalate.
-- **Failure reasons** (event `step_end.reason`, incident, `Outcome.Reason`): `expect_failed`,
+- **Failure reasons** (event `step_end.reason`, incident, `Outcome.Reason`): the judge's
+  `awaiting_verdict`, `judge_failed`, `judge_rejected` and `judge_rounds_exhausted` (see
+  "Judge and fix lists" below), `expect_failed`,
   `timeout`, `refused` (policy or parse error; the reason is in the incident),
   `capture_failed`, `edit_failed`, `commit_failed`, `job_failed` (a `fail` pattern, or the job
   ended without `done`), `stale_or_not_fresh`, `killed`. Output the harness could not read to
@@ -299,7 +301,8 @@ for each step from state.current:
   `job_end` (`exit` and `ended_at`, or `reason` when it was stopped or killed), `expect` (`passed`,
   `failures`), `step_end` (`ok`, `reason`), `retry` (`retry`, `retries`, `why`), `triage`
   (`decision`, `fix_id`, `notes`), `escalation` (`reason`, `incident`), `resume`
-  (`from_status`, `job`), `fixes_applied` (`edits`, `files`), `run_end` (`status`, `reason`, `incident`).
+  (`from_status`, `job`), `fixes_applied` (`edits`, `files`), `judge_round` (`round`, `dir`, `mode`), `verdict`
+  (`round`, `verdict`, `fixes`), `run_end` (`status`, `reason`, `incident`).
 - **Incident file** `incidents/<nn>-<step>.md`: title (`step: title`), a list (run, step and
   kind, attempt, reason, on_fail, command, path of the full log), `## Failures` (one line each),
   `## Output` (capped to `limits.output_lines`/`output_bytes`, in a `~~~~` fence) and, if there
@@ -432,7 +435,7 @@ for each step from state.current:
 | tool calls | model answer / model call | 8 / 24 | `limits.tool_calls_per_response`, `limits.tool_calls` | the call beyond the first 8 of an answer is not run and answered with an error; the 25th of a call ends it with `limit` |
 | time | model call | 5 min | `limits.model_call_timeout` (an `edit_from_words` step: its `timeout`) | the call ends with an error, the step escalates or fails |
 | model answer size | HTTP answer | 8 MiB | `model.max_response_bytes` | the answer is not read, the call fails |
-| judge rounds | run chain (a run and its follow-ups, see R9 below) | 3 | `limits.judge_rounds` | escalate to the user |
+| judge rounds | run (the chain of follow-up runs is planned with `then`) | 3 | `limits.judge_rounds` | escalate to the user |
 | output to the model | tool result or capped output | 40 lines, 4 KB | `limits.output_lines`, `limits.output_bytes` | cut with a marker |
 
 ### Triage decisions (R7)
@@ -455,7 +458,39 @@ or wrongly typed required field is invalid.
 ### Judge and fix lists (R8, R9)
 
 - A `judge` step that fails its `packet` expect or a `checks` file pattern **always escalates**,
-  whatever its `on_fail` (AT 3): a failed check is never retried into success.
+  whatever its `on_fail` (AT 3): a failed check is never retried into success. In general a
+  judge step skips retries and triage and `giveUp` escalates it, never stops it quietly.
+- **A judge round (as built, task 4).** `runJudgeStep` (`pkg/engine/judge.go`): when
+  `state.judge_wait` names this step, go straight to the verdict (resume). Else check
+  `limits.judge_rounds` (`judge_rounds_exhausted`), run the packet command and its `checks`
+  (`checkExpect` with the files of the step: the summary's PASS lines), check that
+  `packet_path` exists, number the round (`judge/round-<n>/`, `request.md` with the packet
+  path, the end of each checked file, what to decide and the `harness verdict` /
+  `harness resume` commands), and save `judge_round` (and, in mode `stop`, `judge_wait`) in
+  one write before anything else happens. Mode `stop` then ends the step with
+  `awaiting_verdict`, and the engine's usual escalation writes the incident (it holds the
+  line `waiting for a verdict in <dir>; then harness resume <id>`), exit 3. Mode `call` splits
+  `judge.command` into arguments first, then replaces `{packet}` and `{round}` inside each
+  argument (one `strings.Replacer` pass, so a value is never searched again), checks the
+  result against the allowlist and runs it under the step's `timeout`; an exit code other
+  than 0 is `judge_failed`.
+- **The verdict** is `verdict.md` in the round folder: first non-blank line `APPROVED` or
+  `CHANGES REQUIRED` (case does not matter; R8's words), then free text. It is read, and
+  `fixes.json` beside it, through `tools.ReadFile` (the guard; 64 KiB and `limits.fix_bytes`),
+  and a fix list is parsed with `ParseFixList` at once, so a bad one fails the judge step,
+  not the later `apply_fixes`. A file that is not there is "no verdict yet" (stop) or
+  `judge_failed` (call). In mode `stop` an unusable verdict leaves `judge_wait` in place so the
+  file can be corrected; a verdict that was read, whatever it says, ends the wait. `APPROVED`
+  clears `pending_fixes`; `CHANGES REQUIRED` with a fix list sets it to the file's path;
+  without one the step fails as `judge_rejected`. Resuming that run starts a new round.
+- **Why `fixes` of `apply_fixes` is optional:** the judge's fix list lives in a round folder
+  whose name the sheet cannot know, so an `apply_fixes` step without `fixes` applies
+  `pending_fixes`, and passes doing nothing when there is none (after an approval). With
+  `fixes` it applies that file and leaves `pending_fixes` alone.
+- **Handing in a verdict** is `engine.SubmitVerdict` (the CLI's `harness verdict`, later the MCP
+  tool `submit_verdict`, §8): it takes the run lock, needs `judge_wait` in the state, checks the
+  fix list, and writes `fixes.json` (or removes an older one) and then `verdict.md`. It does not
+  resume.
 - `apply_fixes` (as built, task 4) reads the fix list (`fixes`), applies its exact edits with
   `tools.ApplyEdits` (all or none, §6 `pkg/tools`), runs the step's `verify`, and, when the
   step has a `commit_message`, commits exactly the changed files through the `commit` kind
@@ -803,13 +838,16 @@ Details fixed in `pkg/rundir`:
   `attempts`, `retries`, `triage_calls`), `captured`,
   `job` (the `execx.Job` fields plus `phase` (`launching`, `started`, `releasing`, `running`), `step_id`, `attempt`,
   `log_path`, `exit_path`, `go_path`, `baseline_id`, and `abort`/`abort_detail` once the engine
-  decided to stop it; only while a job is running), `parent`, `followup`, `judge_round`,
+  decided to stop it; only while a job is running), `parent`, `followup`, `judge_round`
+  (rounds started), `judge_wait` (`step_id`, `round`, `dir`: set while a verdict is awaited),
+  `pending_fixes` (the fix list the next `apply_fixes` applies),
   `started_at`, `ended_at`, `version` (harness build).
 - `events.jsonl`: one flat JSON object per line, fsynced after each append, with `time`
   (RFC 3339, UTC), `type`, `step` and `attempt` where they apply, and the event's own fields.
   Types: `run_start`, `step_start`, `command`, `command_end`, `job_start`, `job_status`,
   `job_end`, `expect`, `step_end`, `retry`, `triage`, `escalation`, `resume`, `run_end`, plus
-  `fixes_applied` (an `apply_fixes` step changed its files), `job_launch` (before a job's wrapper starts), `job_abandoned` (`phase`, `pid`, `killed`) and
+  `fixes_applied` (an `apply_fixes` step changed its files), `judge_round` and `verdict` (a judge
+  round started, and how it was decided), `job_launch` (before a job's wrapper starts), `job_abandoned` (`phase`, `pid`, `killed`) and
   `journal_repaired` (`dropped_bytes`); the fields each carries are listed in section 5
   (Events).
 - **Torn journal line:** a crash in the middle of an append can leave a last line without its
@@ -827,7 +865,8 @@ Details fixed in `pkg/rundir`:
 Failure types in the report are the escalation reasons the harness knows (`expect_failed`,
 `stale_or_not_fresh`, `no_finish_step`, `invalid_answer`, `timeout`, `killed` (job ended
 without an exit file), `limit`, `check_failed`, `refused`, `capture_failed`, `edit_failed`,
-`commit_failed`, `job_failed`, `status_unreliable`; `runsheet.FailureTypes` is the
+`commit_failed`, `job_failed`, `status_unreliable`, `awaiting_verdict`, `judge_failed`,
+`judge_rejected`, `judge_rounds_exhausted`; `runsheet.FailureTypes` is the
 authoritative list).
 A sheet may map them to its own names (for example F1-F6 of [requirements.md](requirements.md) §3) with
 `report.failure_names`.

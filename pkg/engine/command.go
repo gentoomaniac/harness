@@ -33,27 +33,34 @@ func (e *Engine) runCommandLine(ctx context.Context, stepID string, attempt int,
 	if err != nil {
 		return execx.Result{}, err.Error(), nil
 	}
+	result, err = e.runLogged(ctx, stepID, attempt, argv, cmdline, timeout, logPath)
+	return result, "", err
+}
+
+// runLogged runs argv, which the caller has checked against the policy, with the command and
+// command_end events around it; cmdline is how the events name the command.
+func (e *Engine) runLogged(ctx context.Context, stepID string, attempt int, argv []string, cmdline string, timeout time.Duration, logPath string) (execx.Result, error) {
 	if err := e.event(rundir.EventCommand, stepID, attempt, map[string]any{"command": cmdline, "log": logPath}); err != nil {
-		return execx.Result{}, "", err
+		return execx.Result{}, err
 	}
 	var log io.Writer
 	if logPath != "" {
 		file, err := rundir.CreateFile(logPath)
 		if err != nil {
-			return execx.Result{}, "", fmt.Errorf("create log: %w", err)
+			return execx.Result{}, fmt.Errorf("create log: %w", err)
 		}
 		defer file.Close()
 		log = file
 	}
-	result, err = e.runArgv(ctx, argv, timeout, log, nil)
+	result, err := e.runArgv(ctx, argv, timeout, log, nil)
 	if err != nil {
-		return result, "", err
+		return result, err
 	}
 	err = e.event(rundir.EventCommandEnd, stepID, attempt, map[string]any{
 		"exit": result.ExitCode, "last_line": lastLine(logPath, result.Output), "duration_ms": result.Duration.Milliseconds(),
 		"timed_out": result.TimedOut, "incomplete": result.Incomplete, "group_not_cleaned": result.GroupNotCleaned,
 	})
-	return result, "", err
+	return result, err
 }
 
 // runArgv runs argv in the working directory without asking the policy: callers did that, or

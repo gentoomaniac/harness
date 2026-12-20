@@ -127,6 +127,33 @@ func TestBuildStatusOfAStoppedRunNamesTheIncident(t *testing.T) {
 	}
 }
 
+func TestStatusOfARunThatWaitsForAVerdictSaysWhereAndWhatNext(t *testing.T) {
+	run := waitingRun(t)
+	state, err := run.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := run.Path("judge", "round-2")
+	state.Status, state.Job, state.JudgeRound = rundir.StatusEscalated, nil, 2
+	state.JudgeWait = &rundir.JudgeWait{StepID: "full-run", Round: 2, Dir: dir}
+	if err := run.SaveState(state); err != nil {
+		t.Fatal(err)
+	}
+	view, err := BuildStatus(run, fixtureStart.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.JudgeWait == nil || *view.JudgeWait != (JudgeWaitView{Round: 2, Folder: dir}) {
+		t.Fatalf("judge wait = %+v", view.JudgeWait)
+	}
+	var out bytes.Buffer
+	RenderStatus(&out, view)
+	want := "judge     round 2: waiting for a verdict in " + dir + "; then harness resume " + run.ID
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("screen lacks %q:\n%s", want, out.String())
+	}
+}
+
 func TestBuildStatusOfARunWithoutStateIsStarting(t *testing.T) {
 	run, err := rundir.Create(t.TempDir(), nil)
 	if err != nil {

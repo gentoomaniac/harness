@@ -147,6 +147,7 @@ func New(opts Options) (*Engine, error) {
 	for _, step := range opts.Sheet.Steps {
 		switch step.Kind {
 		case runsheet.KindCommand, runsheet.KindLongCommand, runsheet.KindEdit, runsheet.KindCommit:
+		case runsheet.KindJudge:
 		case runsheet.KindApplyFixes:
 			if step.Then != "" {
 				return nil, fmt.Errorf("step %s: `then` (a follow-up run sheet) is not supported yet", step.ID)

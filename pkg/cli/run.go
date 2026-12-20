@@ -160,7 +160,13 @@ func (e Env) drive(ctx context.Context, run *rundir.Run, fromEnd bool, start fun
 		return 0, err
 	}
 	fmt.Fprintln(e.Stdout, summary(run, outcome, time.Since(began)))
-	if outcome.Status != rundir.StatusDone {
+	switch {
+	case outcome.Reason == engine.ReasonAwaitingVerdict:
+		if state, err := run.LoadState(); err == nil && state.JudgeWait != nil {
+			fmt.Fprintf(e.Stdout, "waiting for a verdict in %s\nread request.md there, then hand in the verdict with: harness verdict %s pass|fail [--fixes fixes.json]\nand continue with: harness resume %s\n",
+				state.JudgeWait.Dir, run.ID, run.ID)
+		}
+	case outcome.Status != rundir.StatusDone:
 		fmt.Fprintf(e.Stdout, "after fixing the cause, continue with: harness resume %s\n", run.ID)
 	}
 	return outcome.ExitCode(), nil

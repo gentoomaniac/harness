@@ -458,3 +458,37 @@ offered `done` and `escalate`: a role that is not asked "is it done?" gets no `d
   temporary" for a network error. One call proves little; if real runs show the same, the next
   thing to try is a worked example in the prompt, not more rules. The decision is advice either
   way: escalating is the safe answer.
+
+## Task 4: the judge and fix lists
+
+- **The fix list is not a run sheet.** The first design reused `edit` steps for `fixes.json` and
+  rejected unknown fields. But the file comes from a judge, a person or a tool, so strict
+  parsing is the wrong kind of strict: a field a newer judge adds (`reason`, `confidence`) should
+  not make the whole list useless, while a missing `old` or a wrong type must reject all of it.
+  So the fix list got its own tiny format (`edits` with `file`, `old`, `new`, `reason`) and only
+  exact edits: an `edit_from_words` entry would let an untrusted file steer a model, and the
+  commit message belongs to the sheet, not to the file.
+- **All or nothing needed a check phase.** Applying edit by edit and undoing on failure leaves a
+  window where the tree is half fixed, and an undo can fail too. `ApplyEdits` reads every file
+  once, applies its edits in memory (so two edits of one file compose, the second sees the
+  first) and only then writes; the undo exists for the later failures (verify, commit), and
+  refuses to overwrite a file somebody changed since.
+- **A failed verify must undo the edits.** Otherwise a retry fails on "old text not found",
+  which hides the real failure. The same goes for a failed commit.
+- **`fixes` of `apply_fixes` became optional.** The sheet cannot name a file in a round folder
+  that does not exist yet, and a variable would need a capture that the judge step does not
+  produce. "The last verdict's fix list" as the default, kept in `state.json`, needs nothing from
+  the sheet. The price: the step after an approval does nothing, and says so in its result.
+- **A judge step has no `on_fail`.** Retrying a packet whose summary says FAIL until it says
+  PASS is exactly what AT 3 forbids, and a model has nothing to advise on a verdict. All its
+  failures escalate (exit 3), `on_fail` is ignored for it.
+- **`stop` keeps waiting on a bad verdict.** A typo in `verdict.md` should not cost a round (and
+  one of only three): the run escalates with `judge_failed` and keeps `judge_wait`, so the file
+  is corrected and the run resumed. A verdict that was read ends the wait, also a rejection: the
+  next resume then starts a fresh round, which the limit counts.
+- **Placeholders fill arguments, not command lines.** `judge.command` is split first and
+  `{packet}`/`{round}` replaced inside the arguments, so a packet path with a space is still
+  one argument and nothing in a path can add one. The command also has to pass the allowlist.
+- **Open:** a judge, its `apply_fixes` and the next judge are three steps of the sheet. A loop
+  ("until approved, at most N rounds") would need `then` (the follow-up run) or a jump back;
+  deferred until a project needs it.

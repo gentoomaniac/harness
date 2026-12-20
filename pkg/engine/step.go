@@ -22,6 +22,12 @@ const (
 	ReasonEditFailed    = "edit_failed"
 	ReasonCommitFailed  = "commit_failed"
 	ReasonJobFailed     = "job_failed"
+	// The judge's: a verdict is awaited, the judge command or its verdict or fix list is
+	// unusable, the verdict asks for changes without a fix list, or no round is left.
+	ReasonAwaitingVerdict      = "awaiting_verdict"
+	ReasonJudgeFailed          = "judge_failed"
+	ReasonJudgeRejected        = "judge_rejected"
+	ReasonJudgeRoundsExhausted = "judge_rounds_exhausted"
 	// ReasonStatusUnreliable is a long job whose status output cannot be trusted before the start.
 	ReasonStatusUnreliable = "status_unreliable"
 )
@@ -126,6 +132,8 @@ func (e *Engine) execute(ctx context.Context, step runsheet.Step, attempt int, r
 		return e.runCommitStep(ctx, step, attempt)
 	case runsheet.KindApplyFixes:
 		return e.runApplyFixesStep(ctx, step, attempt)
+	case runsheet.KindJudge:
+		return e.runJudgeStep(ctx, step, attempt)
 	}
 	return stepResult{}, fmt.Errorf("step %s: kind %s is not supported yet", step.ID, step.Kind)
 }
@@ -133,6 +141,12 @@ func (e *Engine) execute(ctx context.Context, step runsheet.Step, attempt int, r
 // handleFailure decides what follows a failed attempt: again=true runs the step once more;
 // otherwise the run ends with the returned outcome.
 func (e *Engine) handleFailure(ctx context.Context, step runsheet.Step, attempt int, result stepResult) (again bool, outcome *Outcome, err error) {
+	if step.Kind == runsheet.KindJudge {
+		// A failed check is never retried into success (AT 3), and the judge decides nothing
+		// a model could advise on: a person has to look.
+		outcome, err = e.giveUp(step, attempt, result, "")
+		return false, outcome, err
+	}
 	counters := e.counters(step.ID)
 	if step.OnFail == runsheet.OnFailRetry && counters.Retries < step.Retries {
 		return true, nil, e.countRetry(step, attempt, "on_fail")
@@ -229,7 +243,8 @@ func (e *Engine) applyFix(ctx context.Context, step runsheet.Step, fixID string)
 	return true, "", nil
 }
 
-// giveUp ends the run for a failed step: stopped for on_fail stop, else escalated. Either way
+// giveUp ends the run for a failed step: stopped for on_fail stop, else escalated (a judge
+// step is always escalated). Either way
 // an incident file says why.
 func (e *Engine) giveUp(step runsheet.Step, attempt int, result stepResult, notes string) (*Outcome, error) {
 	incident, err := e.writeIncident(step, attempt, result, notes)
@@ -237,7 +252,7 @@ func (e *Engine) giveUp(step runsheet.Step, attempt int, result stepResult, note
 		return nil, err
 	}
 	outcome := Outcome{Status: rundir.StatusEscalated, Reason: result.Reason, Incident: incident}
-	if step.OnFail == runsheet.OnFailStop {
+	if step.OnFail == runsheet.OnFailStop && step.Kind != runsheet.KindJudge {
 		outcome.Status = rundir.StatusStopped
 	} else if err := e.event(rundir.EventEscalation, step.ID, attempt, map[string]any{"reason": result.Reason, "incident": incident}); err != nil {
 		return nil, err

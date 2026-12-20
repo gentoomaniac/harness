@@ -6,10 +6,10 @@ long jobs, checks every result against the real output and stops or escalates wh
 fails. This page is the quickstart and the reference of the commands. The formats are in
 [runsheet.md](runsheet.md) and [config.md](config.md).
 
-Sheets with `command`, `long_command`, `edit`, `edit_from_words` and `commit` steps run today.
+Sheets with `command`, `long_command`, `edit`, `edit_from_words`, `commit`, `judge` and `apply_fixes` steps run today.
 The model (a local one, by default Ollama) is asked in two places: what to do after a step
 failed (retry, apply a known fix, or escalate), and for `edit_from_words` steps. It never decides
-that a step passed. `judge`, `apply_fixes` and `report` are not built yet.
+that a step passed. `report` is not built yet.
 
 The harness does not connect to the model when a run starts. A run whose model is down fails at
 the first model call, with the server's address in the message: the step escalates (or, for
@@ -161,7 +161,7 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | the run is `done`; also `--dry-run` and `--detach` when they worked |
-| 1 | error: bad sheet, config or flags, a sheet the engine cannot run (a `judge`, `apply_fixes` or `report` step is "not supported yet"), a refused `--dry-run`, an internal error |
+| 1 | error: bad sheet, config or flags, a sheet the engine cannot run (a `report` step, or an `apply_fixes` step with `then`, is "not supported yet"), a refused `--dry-run`, an internal error |
 | 2 | a step failed and its `on_fail` is `stop` (status `stopped`); see the incident |
 | 3 | a step failed and the run escalated (status `escalated`); see the incident |
 | 4 | interrupted by SIGINT or SIGTERM; the run is not finished, `harness resume <id>` continues it |
@@ -181,6 +181,9 @@ counters  attempts 2, retries 0, triage calls 0, judge round 0
 time      started 2026-12-19 10:35:00, running for 2m15s
 ```
 
+A run that waits for a judge's verdict has one more row, `judge`, naming the round, its folder
+and the `harness resume` that goes on after the verdict.
+
 A run that says `running` or `waiting_job` but that no harness process drives (it was
 interrupted or killed) says so and names `harness resume`.
 
@@ -195,6 +198,7 @@ interrupted or killed) says so and names `harness resume`.
 | `elapsed_seconds` | age of the run, or its duration once it ended |
 | `step` | current step: `index` (from 1), `total`, `id`, `kind`, `attempt`; absent when all steps passed |
 | `job` | the long job awaited: `pid`, `alive`, `phase`, `elapsed_seconds`, `last_status` |
+| `judge_wait` | the judge round the run waits for a verdict of: `round`, `folder`; absent otherwise |
 | `counters` | sums over all steps: `attempts`, `retries`, `triage_calls`, `judge_round` |
 | `last_incident` | newest incident: `path`, `reason` |
 
@@ -218,6 +222,31 @@ recorded, and refuses, with exit 1 and a clear message, when
 - the config changed (a different `--model` counts),
 - another harness process drives the run (`locked by another harness process`).
 
+### `harness verdict <run-id> pass|fail [--fixes FILE] [--reason TEXT] [--config F]`
+
+Hands in the verdict for the judge round a run waits for (judge mode `stop`, see
+[runsheet.md](runsheet.md), kind `judge`). `pass` writes `APPROVED`, `fail` writes `CHANGES
+REQUIRED`, into `verdict.md` of the round folder; `--reason` adds text below it. `--fixes`
+(`-` reads standard input) is the `fixes.json` that goes with a `fail`. The fix list is checked
+first, with the same rules as when the run reads it: a list that is not valid, too long or too
+big is refused with exit 1 and nothing is written. A `pass` takes no fix list. Writing the two
+files into the folder by hand does the same without the check. The command does not resume the
+run: continue with `harness resume <run-id>`. It fails when the run does not wait for a verdict
+or another process drives it.
+
+A run that waits for a verdict ends with exit code 3, reason `awaiting_verdict`:
+
+```console
+$ harness run sheet.yaml
+...
+result: escalated, exit code 3, took 41ms, reason awaiting_verdict, incident /work/harness/runs/20261220-101500/incidents/01-judge-1.md
+waiting for a verdict in /work/harness/runs/20261220-101500/judge/round-1
+read request.md there, then hand in the verdict with: harness verdict 20261220-101500 pass|fail [--fixes fixes.json]
+and continue with: harness resume 20261220-101500
+$ harness verdict 20261220-101500 fail --fixes fixes.json --reason "title"
+$ harness resume 20261220-101500
+```
+
 ### `harness runs`
 
 One line per run, newest first: id, status (`running (no process)` marks one nobody drives),
@@ -238,4 +267,5 @@ sheet file, start time, duration.
 | `harness.log` | the output of a `--detach`ed run |
 | `lock` | held by the process that drives the run |
 | `model/<step>-<n>.json` | one model call: the tool definitions, the whole conversation (system prompt, every message and tool call), tokens and timings per answer, the model's name, digest and chat template if the server tells, nudges and the outcome. Kept as future training data |
-| `judge/`, `report.md` | for the judge and the report (later tasks) |
+| `judge/round-<n>/` | one judge round: `request.md` (what the judge decides), `verdict.md`, `fixes.json` |
+| `report.md` | the report (a later task) |

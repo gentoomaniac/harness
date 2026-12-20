@@ -29,10 +29,12 @@ type StatusView struct {
 	StartedAt time.Time  `json:"started_at"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
 	// ElapsedSeconds is the run's age, or its duration once it ended.
-	ElapsedSeconds float64     `json:"elapsed_seconds"`
-	Step           *StepView   `json:"step,omitempty"`
-	Job            *JobView    `json:"job,omitempty"`
-	Counters       CounterView `json:"counters"`
+	ElapsedSeconds float64   `json:"elapsed_seconds"`
+	Step           *StepView `json:"step,omitempty"`
+	Job            *JobView  `json:"job,omitempty"`
+	// JudgeWait is the judge round the run waits for a verdict of.
+	JudgeWait *JudgeWaitView `json:"judge_wait,omitempty"`
+	Counters  CounterView    `json:"counters"`
 	// LastIncident is the newest incident file, if the run has one.
 	LastIncident *IncidentView `json:"last_incident,omitempty"`
 }
@@ -55,6 +57,13 @@ type JobView struct {
 	ElapsedSeconds float64 `json:"elapsed_seconds"`
 	// LastStatus is the last line of the newest status reading of the job's step.
 	LastStatus string `json:"last_status,omitempty"`
+}
+
+// JudgeWaitView is a judge round that waits for its verdict: put verdict.md (and fixes.json)
+// into Folder or run `harness verdict`, then `harness resume`.
+type JudgeWaitView struct {
+	Round  int    `json:"round"`
+	Folder string `json:"folder"`
 }
 
 // CounterView sums the counters of all steps.
@@ -114,6 +123,9 @@ func BuildStatus(run *rundir.Run, now time.Time) (StatusView, error) {
 			PID: job.PID, Alive: execx.Alive(job.Job), Phase: string(job.Phase),
 			ElapsedSeconds: now.Sub(job.StartedAt).Seconds(), LastStatus: lastJobStatus(events, job.StepID),
 		}
+	}
+	if wait := state.JudgeWait; wait != nil {
+		view.JudgeWait = &JudgeWaitView{Round: wait.Round, Folder: wait.Dir}
 	}
 	view.LastIncident = lastIncident(run, events)
 	return view, nil
@@ -220,6 +232,9 @@ func RenderStatus(w io.Writer, view StatusView) {
 		if job.LastStatus != "" {
 			row("status:", "%s", job.LastStatus)
 		}
+	}
+	if wait := view.JudgeWait; wait != nil {
+		row("judge", "round %d: waiting for a verdict in %s; then harness resume %s", wait.Round, wait.Folder, view.RunID)
 	}
 	c := view.Counters
 	row("counters", "attempts %d, retries %d, triage calls %d, judge round %d", c.Attempts, c.Retries, c.TriageCalls, c.JudgeRound)

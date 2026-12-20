@@ -27,11 +27,12 @@ type app struct {
 	Workspace string            `help:"Workspace root; replaces workspace.root of harness.toml (and stands in for it when there is no harness.toml)." type:"path"`
 	Version   gocli.VersionFlag `short:"V" help:"Display version."`
 
-	Run    runCmd    `cmd:"" help:"Run a run sheet."`
-	Resume resumeCmd `cmd:"" help:"Continue an interrupted, stopped or escalated run."`
-	Status statusCmd `cmd:"" help:"Show where a run stands, on one screen."`
-	Tail   tailCmd   `cmd:"" help:"Print the events of a run as readable lines."`
-	Runs   runsCmd   `cmd:"" help:"List the runs of the workspace, newest first."`
+	Run     runCmd     `cmd:"" help:"Run a run sheet."`
+	Resume  resumeCmd  `cmd:"" help:"Continue an interrupted, stopped or escalated run."`
+	Verdict verdictCmd `cmd:"" help:"Hand in the verdict for the judge round a run waits for."`
+	Status  statusCmd  `cmd:"" help:"Show where a run stands, on one screen."`
+	Tail    tailCmd    `cmd:"" help:"Print the events of a run as readable lines."`
+	Runs    runsCmd    `cmd:"" help:"List the runs of the workspace, newest first."`
 
 	// Job is the wrapper that execx.StartJob runs around a detached command; not for people.
 	Job jobCmd `cmd:"" name:"_job" hidden:"" help:"Internal: run a detached job and record its exit code."`
@@ -79,6 +80,18 @@ type resumeCmd struct {
 func (c *resumeCmd) Run(ctx *kong.Context, a *app) error {
 	code, err := a.env().Resume(context.Background(), gocli.ResumeArgs{RunID: c.RunID, Config: c.Config, Model: c.Model})
 	return exit(ctx, code, err)
+}
+
+type verdictCmd struct {
+	RunID  string `arg:"" name:"run-id" help:"Run id of the run that waits for a verdict."`
+	Result string `arg:"" enum:"pass,fail" help:"pass (APPROVED) or fail (CHANGES REQUIRED)."`
+	Fixes  string `help:"fixes.json for a fail, or - for standard input; format: docs/runsheet.md." type:"path" placeholder:"FILE"`
+	Reason string `help:"Why, written under the verdict word in verdict.md."`
+	Config string `help:"Config file; default: harness.toml in the current directory or in --workspace." type:"path"`
+}
+
+func (c *verdictCmd) Run(a *app) error {
+	return a.env().Verdict(gocli.VerdictArgs{RunID: c.RunID, Approved: c.Result == "pass", Fixes: c.Fixes, Reason: c.Reason, Config: c.Config})
 }
 
 type statusCmd struct {

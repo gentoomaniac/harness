@@ -32,6 +32,10 @@ const (
 	EventEscalation  = "escalation"
 	EventResume      = "resume"
 	EventRunEnd      = "run_end"
+	// EventJudgeRound starts a judge round; EventVerdict records the verdict that ended it
+	// (design.md §5).
+	EventJudgeRound = "judge_round"
+	EventVerdict    = "verdict"
 	// EventFixesApplied records the edits of a fix list that were applied (design.md §5).
 	EventFixesApplied = "fixes_applied"
 	// EventJournalRepaired records that a torn last line of events.jsonl was cut off.
