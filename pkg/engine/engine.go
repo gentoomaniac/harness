@@ -315,28 +315,9 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 	defer e.run.Unlock()
 	defer e.guard.Close() // the root fd the file tools opened
 	defer e.mcp.Close()   // the MCP servers this run started
-	state, err := e.run.LoadState()
+	state, err := e.checkResumable()
 	if err != nil {
 		return Outcome{}, err
-	}
-	if state.Status.Finished() {
-		return Outcome{}, fmt.Errorf("run %s is %s and cannot be resumed; start a new run", e.run.ID, state.Status)
-	}
-	hash, err := e.sheetHash()
-	if err != nil {
-		return Outcome{}, err
-	}
-	if hash != state.SheetHash {
-		return Outcome{}, fmt.Errorf("the sheet %s changed since run %s started; resuming would mix two sheets", e.opts.SheetPath, e.run.ID)
-	}
-	if e.configHash != state.ConfigHash {
-		return Outcome{}, fmt.Errorf("the config changed since run %s started; resuming would mix two configs", e.run.ID)
-	}
-	if len(e.opts.Vars) > 0 && !maps.Equal(e.vars, state.Vars) {
-		return Outcome{}, fmt.Errorf("the --var values differ from the ones run %s started with; a resume uses the stored values (leave --var out)", e.run.ID)
-	}
-	if state.Step > len(e.opts.Sheet.Steps) || state.StepID != e.stepIDAt(state.Step) {
-		return Outcome{}, fmt.Errorf("run %s: step %d is not %q in this sheet", e.run.ID, state.Step, state.StepID)
 	}
 	e.vars = state.Vars
 	e.opts.LiteralVars = state.LiteralVars
@@ -355,6 +336,43 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 		return Outcome{}, err
 	}
 	return e.drive(ctx)
+}
+
+// CheckResume says whether Resume would take up the run, as far as it can be known without the
+// run lock: the run is not finished and its sheet, config, variables and cursor are the ones it
+// started with. A process that detaches a resume asks first, so it can tell the caller a refusal
+// itself. The answer is only as good as the moment: Resume checks again under the lock.
+func (e *Engine) CheckResume() error {
+	_, err := e.checkResumable()
+	return err
+}
+
+// checkResumable returns the run's state if the run can be resumed with this engine.
+func (e *Engine) checkResumable() (*rundir.State, error) {
+	state, err := e.run.LoadState()
+	if err != nil {
+		return nil, err
+	}
+	if state.Status.Finished() {
+		return nil, fmt.Errorf("run %s is %s and cannot be resumed; start a new run", e.run.ID, state.Status)
+	}
+	hash, err := e.sheetHash()
+	if err != nil {
+		return nil, err
+	}
+	if hash != state.SheetHash {
+		return nil, fmt.Errorf("the sheet %s changed since run %s started; resuming would mix two sheets", e.opts.SheetPath, e.run.ID)
+	}
+	if e.configHash != state.ConfigHash {
+		return nil, fmt.Errorf("the config changed since run %s started; resuming would mix two configs", e.run.ID)
+	}
+	if len(e.opts.Vars) > 0 && !maps.Equal(e.vars, state.Vars) {
+		return nil, fmt.Errorf("the --var values differ from the ones run %s started with; a resume uses the stored values (leave --var out)", e.run.ID)
+	}
+	if state.Step > len(e.opts.Sheet.Steps) || state.StepID != e.stepIDAt(state.Step) {
+		return nil, fmt.Errorf("run %s: step %d is not %q in this sheet", e.run.ID, state.Step, state.StepID)
+	}
+	return state, nil
 }
 
 // repairJournal cuts a torn last line off events.jsonl (a crash in the middle of an append)

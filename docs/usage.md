@@ -228,8 +228,11 @@ recorded, and refuses, with exit 1 and a clear message, when
 
 `--detach` continues the run in the background, like `run --detach`: it prints the run id, the
 folder and the log (`<run>/harness-<n>.log`) and returns. The parent cannot see the child take
-over (the run has a state already), so it waits one second for it to fail: a refusal like the
-ones above is reported with the child's log, with exit 1.
+over (the run has a state already), so it makes the refusals itself, before it starts anything: a
+finished run, a changed sheet or config, and a run another process drives are errors with exit 1
+and no background process. A resume that is started is confirmed with `status`, not by this
+command. The parent only waits one second for a crash: a child that ends sooner with a failure is
+reported as "exited early" with its log.
 
 ### `harness verdict <run-id> pass|fail [--round N] [--fixes FILE] [--reason TEXT] [--config F]`
 

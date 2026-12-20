@@ -145,3 +145,41 @@ func TestLaunchResumeContinuesAStoppedRunAndRefusesAFinishedOne(t *testing.T) {
 		t.Errorf("resuming a finished run: %v", err)
 	}
 }
+
+// The refusals of a detached resume come from the parent, before anything is launched: no
+// background process, no log.
+func TestLaunchResumeRefusesInTheParentWhatItCanSee(t *testing.T) {
+	env, root, sheet := launchEnv(t)
+	id, _, err := env.Launch(RunArgs{Sheet: sheet}) // no marker: the run stops
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := rundir.Open(root, nil, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, run, rundir.StatusStopped)
+	logsBefore, _ := filepath.Glob(run.Path("harness-*.log"))
+
+	holder, err := rundir.Open(root, nil, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.LaunchResume(ResumeArgs{RunID: id}); err == nil || !strings.Contains(err.Error(), "driven by another process") {
+		t.Errorf("resume of a driven run: %v", err)
+	}
+	holder.Unlock()
+
+	if err := os.WriteFile(sheet, []byte("name: changed\nsteps:\n  - id: look\n    kind: command\n    command: cat marker\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.LaunchResume(ResumeArgs{RunID: id}); err == nil || !strings.Contains(err.Error(), "changed since run") {
+		t.Errorf("resume of a run whose sheet changed: %v", err)
+	}
+	if logsAfter, _ := filepath.Glob(run.Path("harness-*.log")); len(logsAfter) != len(logsBefore) {
+		t.Errorf("a refused resume launched a process: logs %v, were %v", logsAfter, logsBefore)
+	}
+}

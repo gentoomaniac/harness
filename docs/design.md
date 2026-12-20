@@ -1162,8 +1162,11 @@ tests call it directly and the end-to-end tests run the built binary
   log. A detached run is never cancelled by the terminal; stop it with `kill <pid>` of the
   `harness run` process (SIGTERM; it leaves the run resumable).
   The same machinery starts `harness resume <id> --detach` (`Env.LaunchResume`; the parent
-  waits one second for the child to fail, since a run that has a state gives no sign of a
-  start; exit code 1 of the child is a refusal, 0, 2, 3 and 4 are run results), and `Env.Launch`
+  makes the refusals itself before it starts a child: `engine.CheckResume` (finished, sheet,
+  config, variables, cursor) and a probe of the run lock; a run that has a state gives no sign
+  of a start, so the caller confirms it with `status`, and the parent only waits one second for
+  a crash: a child that ends then with 0, 2, 3 or 4 had a quick run, any other end is "exited
+  early, see <log>", not a refusal), and `Env.Launch`
   is `run --detach` for callers that need the id and the log path instead of text (the MCP
   server, §8). `Env.Executable` names the binary to start (tests only).
 - **`resume <run-id> [--config F] [--model NAME]`**: opens the run in the workspace of the

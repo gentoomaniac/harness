@@ -51,7 +51,8 @@ func (e Env) LaunchResume(args ResumeArgs) (logPath string, err error) {
 	return e.detachResume(run, configPath, args)
 }
 
-// resumeEngine opens the run, checks that it can be resumed and makes the engine that would.
+// resumeEngine opens the run, checks that it can be resumed (not finished, nothing changed since
+// it started) and makes the engine that would.
 func (e Env) resumeEngine(args ResumeArgs) (*rundir.Run, *engine.Engine, string, error) {
 	configPath, err := e.findConfig(args.Config, "")
 	if err != nil {
@@ -85,6 +86,9 @@ func (e Env) resumeEngine(args ResumeArgs) (*rundir.Run, *engine.Engine, string,
 	}
 	eng, err := engine.New(engine.Options{Config: cfg, Sheet: sheet, SheetPath: state.SheetPath, ConfigPath: configPath, Run: run, StartFollowup: e.followupStarter(configPath, args.Model), Version: e.Version, Model: client})
 	if err != nil {
+		return nil, nil, "", err
+	}
+	if err := eng.CheckResume(); err != nil {
 		return nil, nil, "", err
 	}
 	return run, eng, configPath, nil

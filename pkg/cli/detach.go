@@ -57,11 +57,16 @@ func (e Env) detach(run *rundir.Run, configPath string, args RunArgs) (string, e
 	return e.startBackground(run, childArgs, run.HasState)
 }
 
-// detachResume is detach for `harness resume`: the run has a state already, so there is no
-// sign that the child took over. It is given resumeSettle to fail; a child that ends sooner
-// with a run result (exit code 0, 2, 3 or 4) is a quick resume, one that ends with 1 (refused:
-// finished, driven by another process, sheet or config changed) is reported with its log.
+// detachResume is detach for `harness resume`. The refusals are the parent's to give: the caller
+// has checked that the run is not finished and not changed (resumeEngine), and here that no
+// process drives it. The run has a state already, so there is no sign that the child took over;
+// the caller learns that from `status`. The child is given resumeSettle to crash: one that ends
+// sooner with a run result (exit code 0, 2, 3 or 4) is a quick resume, any other end is
+// "exited early" with its log (it can be a refusal that came up in between, too).
 func (e Env) detachResume(run *rundir.Run, configPath string, args ResumeArgs) (string, error) {
+	if run.Locked() {
+		return "", fmt.Errorf("run %s is driven by another process (`status` shows it); resume it when that process has ended", run.ID)
+	}
 	configPath, err := filepath.Abs(configPath)
 	if err != nil {
 		return "", err
@@ -113,7 +118,7 @@ func (e Env) startBackground(run *rundir.Run, childArgs []string, ready func() b
 				return logPath, nil // it started and ended in the time it took to look: a quick run, not a failed start
 			}
 			output, _ := os.ReadFile(logPath)
-			return "", fmt.Errorf("the background run ended before it started (%v); its output:\n%s", err, output)
+			return "", fmt.Errorf("the background process exited early (%v), see %s; its output:\n%s", err, logPath, output)
 		case <-deadline:
 			return "", fmt.Errorf("the background run did not start within %s; see %s", detachStartTimeout, logPath)
 		case <-time.After(20 * time.Millisecond):
