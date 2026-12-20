@@ -387,3 +387,22 @@ func TestCheckRefusesNamesThatCannotBeOfferedToTheModel(t *testing.T) {
 		t.Errorf("a name that is too long: %v", err)
 	}
 }
+
+func TestResultTextIsCappedAfterEscaping(t *testing.T) {
+	got := resultText(text(strings.Repeat("\x1b", maxResultBytes)))
+	if len(got) > maxResultBytes || strings.ContainsRune(got, 0x1b) {
+		t.Errorf("escaped result is %d bytes (cap %d)", len(got), maxResultBytes)
+	}
+}
+
+func TestConvertedToolsAreKeptPerConnection(t *testing.T) {
+	manager := inMemoryManager(t, 5*time.Second)
+	for range 3 {
+		if offered, problems := manager.Tools(context.Background(), []string{"docs.echo"}); len(offered) != 1 || len(problems) != 0 {
+			t.Fatalf("offered %d, problems %v", len(offered), problems)
+		}
+	}
+	if conn := manager.conns["docs"]; len(conn.made) != 1 {
+		t.Errorf("the connection kept %d converted tools, want 1", len(conn.made))
+	}
+}

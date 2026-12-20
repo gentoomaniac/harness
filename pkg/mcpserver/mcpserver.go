@@ -64,12 +64,12 @@ func New(env cli.Env) *mcp.Server {
 			"status and report show where it stands; list_runs lists runs; resume continues a run that stopped, " +
 			"escalated or was interrupted; submit_verdict hands in the verdict a run waits for in judge mode stop.",
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "run", Description: "Start a run sheet in the background and return the run id at once. The sheet must lie inside the workspace. Follow the run with status."}, s.run)
+	mcp.AddTool(server, &mcp.Tool{Name: "run", Description: "Start a run sheet in the background and return the run id at once. The config is the workspace's harness.toml, never an argument; the sheet must match a glob of its [mcp] sheets list (else the call is refused and the owner has to add it), and vars may only set names the sheet declares in its vars. Follow the run with status."}, s.run)
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Where a run stands: status, current step, job, counters, last incident, judge wait. Defaults to the latest run."}, s.status)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_runs", Description: "The runs of the workspace, newest first."}, s.listRuns)
-	mcp.AddTool(server, &mcp.Tool{Name: "resume", Description: "Continue a stopped, escalated or interrupted run in the background. Refused for a finished run, a changed sheet or config, or a run another process drives."}, s.resume)
+	mcp.AddTool(server, &mcp.Tool{Name: "resume", Description: "Continue a stopped, escalated or interrupted run in the background. Refused for a finished run, a changed sheet or config, or a run another process drives. Waits about a second for the background process to start; confirm that it runs with status."}, s.resume)
 	mcp.AddTool(server, &mcp.Tool{Name: "report", Description: "The report of a run (its summary from the run's state and events until the full report exists). Defaults to the latest run."}, s.report)
-	mcp.AddTool(server, &mcp.Tool{Name: "submit_verdict", Description: "Hand in the verdict for the judge round a run waits for (judge mode stop) and continue the run in the background. Read the round's request.md (status shows judge_wait) first."}, s.submitVerdict)
+	mcp.AddTool(server, &mcp.Tool{Name: "submit_verdict", Description: "Hand in the verdict for the judge round a run waits for (judge mode stop) and continue the run in the background; waits about a second for the background process to start, then confirm with status. Read the round's request.md (status shows judge_wait, with the round number) first. fixes, only with CHANGES REQUIRED, is the text of a fixes.json, for example: {\"steps\": [{\"id\": \"title\", \"kind\": \"edit\", \"file\": \"page.txt\", \"old\": \"draft\", \"new\": \"final\"}]}"}, s.submitVerdict)
 	return server
 }
 

@@ -205,6 +205,20 @@ func TestReportReadsOnlyTheEndOfTheJournal(t *testing.T) {
 	}
 }
 
+func TestToolDescriptionsSayWhatACallerNeedsToKnow(t *testing.T) {
+	session := newWorkspace(t).connect()
+	listed, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"run": "[mcp] sheets", "resume": "about a second", "submit_verdict": `"kind": "edit"`}
+	for _, tool := range listed.Tools {
+		if phrase, ok := want[tool.Name]; ok && !strings.Contains(tool.Description, phrase) {
+			t.Errorf("the description of %s lacks %q: %s", tool.Name, phrase, tool.Description)
+		}
+	}
+}
+
 func TestResumeContinuesAStoppedRun(t *testing.T) {
 	w := newWorkspace(t)
 	session := w.connect()

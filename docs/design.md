@@ -1037,6 +1037,9 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     `verdict.md`. Then it starts a detached `harness resume` and answers with the folder and
     log. If only that second step fails, the error says the verdict is written and that the
     `resume` tool continues the run.
+  - A harness that is SIGKILLed cannot stop its stdio servers: they are left to end on their own
+    when their stdin closes (the pipe's other end goes with the process), which a server that
+    follows the protocol does. Only a clean end (the run's end, SIGINT, SIGTERM) kills the group.
   - `harness mcp` (`mcpserver.Serve`, stdio) takes standard output for the protocol, so the
     `cli.Env` it hands the tools prints to standard error; logs already go there. SIGINT and
     SIGTERM end it; so does the client closing stdin. The tests run the built binary through the

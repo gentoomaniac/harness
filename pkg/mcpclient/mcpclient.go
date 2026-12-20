@@ -77,6 +77,11 @@ type connection struct {
 	// in time: the SDK writes to the child's stdin without a deadline, so only killing the
 	// process unblocks a write to a server that stopped reading.
 	dead atomic.Bool
+
+	// made are the model tools converted so far, by the server's name for the tool: a step's
+	// every model call asks for them again, and converting parses and resolves a schema.
+	madeMu sync.Mutex
+	made   map[string]tools.Tool
 }
 
 // New makes a Manager for servers. Nothing is started or connected. callTimeout bounds each of
@@ -197,7 +202,7 @@ func (m *Manager) connect(ctx context.Context, name string) (conn *connection, n
 	if err != nil {
 		return nil, nil, fmt.Errorf("MCP server %q cannot be started: %s", name, errorSayer(server)(err))
 	}
-	conn = &connection{service: service, tools: map[string]*mcp.Tool{}, say: errorSayer(server)}
+	conn = &connection{service: service, tools: map[string]*mcp.Tool{}, made: map[string]tools.Tool{}, say: errorSayer(server)}
 	release := conn.killWhenDone(ctx)
 	defer release()
 	client := mcp.NewClient(&mcp.Implementation{Name: "harness", Version: "1"}, nil)
@@ -328,6 +333,11 @@ func (c *connection) toolNames() []string {
 
 // makeTool wraps one server tool as a model tool called name (its modelName).
 func (c *connection) makeTool(name string, tool *mcp.Tool, timeout time.Duration) (tools.Tool, error) {
+	c.madeMu.Lock()
+	defer c.madeMu.Unlock()
+	if made, ok := c.made[tool.Name]; ok {
+		return made, nil
+	}
 	schemaJSON, err := json.Marshal(tool.InputSchema)
 	if err != nil {
 		return tools.Tool{}, fmt.Errorf("its input schema cannot be read: %s", c.say(err))
@@ -344,13 +354,15 @@ func (c *connection) makeTool(name string, tool *mcp.Tool, timeout time.Duration
 		return tools.Tool{}, fmt.Errorf("its input schema cannot be used: %s", c.say(err))
 	}
 	description := capout.OneLine(tool.Description, maxDescription)
-	return tools.Tool{
+	made := tools.Tool{
 		Def: model.ToolDef{Name: name, Description: description, Parameters: schemaJSON},
 		Run: func(ctx context.Context, arguments json.RawMessage) (string, error) {
 			return c.call(ctx, tool.Name, resolved, arguments, timeout)
 		},
 		External: true,
-	}, nil
+	}
+	c.made[tool.Name] = made
+	return made, nil
 }
 
 // call checks the arguments against the schema, calls the tool within the timeout and turns the
@@ -386,7 +398,7 @@ func (c *connection) call(ctx context.Context, tool string, schema *jsonschema.R
 }
 
 // resultText joins the text of a result, escaped so control characters cannot reach the
-// terminal or the model's formatting, and cut to maxResultBytes. Content that is not text is
+// terminal or the model's formatting, and at most maxResultBytes long. Content that is not text is
 // named, not passed on.
 func resultText(result *mcp.CallToolResult) string {
 	var parts []string
@@ -402,8 +414,10 @@ func resultText(result *mcp.CallToolResult) string {
 			parts = append(parts, string(data))
 		}
 	}
+	// Escaping makes a control character six bytes, so the cap is applied again after it; the
+	// first cut only keeps a huge answer from being escaped whole.
 	text := capout.TruncateBytes(strings.Join(parts, "\n"), maxResultBytes)
-	return capout.Escape(text, "\n\t")
+	return capout.TruncateBytes(capout.Escape(text, "\n\t"), maxResultBytes)
 }
 
 // dial makes the transport of a configured server: a child process on stdio, or streamable HTTP.

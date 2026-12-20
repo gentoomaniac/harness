@@ -277,9 +277,9 @@ closes its end. Standard output is the protocol; logs and warnings go to standar
 | `run` | `sheet` (path inside the workspace), `vars` (name to value, at most 32) | starts the sheet in a background process (like `run --detach`) and answers at once with `run_id`, `folder` and `log` |
 | `status` | `run_id` (default: the latest run) | the fields of `status --json` (listed under `harness status`) |
 | `list_runs` | `limit` (0 or none: 20, at most 100) | the newest runs: id, status, whether a process drives it, sheet, start, age |
-| `resume` | `run_id` | continues a stopped, escalated or interrupted run in the background (like `resume --detach`); the refusals of `resume` come back as the error |
+| `resume` | `run_id` | continues a stopped, escalated or interrupted run in the background (like `resume --detach`); the refusals of `resume` come back as the error; it waits about a second for the process to start, and `status` confirms that it runs |
 | `report` | `run_id` (default: the latest run) | the run's summary from its state and events; the full `report.md` is planned |
-| `submit_verdict` | `run_id`, `round` (the judge round the verdict is for, as `status` shows it), `verdict` (`APPROVED` or `CHANGES REQUIRED`), optional `reasons`, optional `fixes` (the text of a `fixes.json`, only with `CHANGES REQUIRED`) | hands in the verdict for the judge round a run waits for (`status` shows `judge_wait`; judge mode `stop`), like `harness verdict`, then continues the run in the background |
+| `submit_verdict` | `run_id`, `round` (the judge round the verdict is for, as `status` shows it), `verdict` (`APPROVED` or `CHANGES REQUIRED`), optional `reasons`, optional `fixes` (the text of a `fixes.json`, only with `CHANGES REQUIRED`) | hands in the verdict for the judge round a run waits for (`status` shows `judge_wait`; judge mode `stop`), like `harness verdict`, then continues the run in the background (waits about a second, then `status` confirms) |
 
 A tool that cannot do what was asked answers with an error that says what to do. `run` starts
 only sheets the owner lists in `[mcp] sheets` of `harness.toml` (globs relative to the workspace;
