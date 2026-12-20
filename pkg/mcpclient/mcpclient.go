@@ -35,8 +35,13 @@ const (
 	// maxResultBytes is how much of a tool's answer is looked at before the agent caps it
 	// further to limits.output_lines and limits.output_bytes.
 	maxResultBytes = 64 << 10
-	// maxDescriptionRunes cuts a tool's description, which is part of every request.
-	maxDescriptionRunes = 500
+	// The catalog of a server is untrusted too: how much of it is looked at. A tool over a
+	// limit is left out of the catalog and said so; it is never cut.
+	maxToolsPerServer = 256
+	maxToolPages      = 16
+	maxSchemaBytes    = 16 << 10
+	maxDescription    = 1 << 10
+	maxToolNameBytes  = 128
 )
 
 // Manager connects to the configured servers on demand and makes their tools. Make it with
@@ -102,7 +107,8 @@ func (m *Manager) split(name string) (server, tool string, ok bool) {
 
 // Tools returns the tools of the allowed names (the step's model_tools), connecting to their
 // servers if that has not happened yet. A name whose server cannot be reached or does not have
-// the tool is left out and told in problems, so the call goes on without it.
+// the tool is left out and told in problems, so the call goes on without it; so are the tools
+// a server's catalog left out when it was read (once per server).
 func (m *Manager) Tools(ctx context.Context, allowed []string) (offered []tools.Tool, problems []string) {
 	for _, name := range allowed {
 		serverName, toolName, ok := m.split(name)
@@ -110,7 +116,8 @@ func (m *Manager) Tools(ctx context.Context, allowed []string) (offered []tools.
 			problems = append(problems, fmt.Sprintf("%s: no such MCP server", name))
 			continue
 		}
-		conn, err := m.connect(ctx, serverName)
+		conn, notes, err := m.connect(ctx, serverName)
+		problems = append(problems, notes...)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
 			continue
@@ -141,12 +148,13 @@ func (m *Manager) Close() {
 	}
 }
 
-// connect returns the connection to a server, opening it the first time.
-func (m *Manager) connect(ctx context.Context, name string) (*connection, error) {
+// connect returns the connection to a server, opening it the first time; notes tell what
+// the catalog it read left out, and are only given then.
+func (m *Manager) connect(ctx context.Context, name string) (conn *connection, notes []string, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if conn, ok := m.conns[name]; ok {
-		return conn, nil
+		return conn, nil, nil
 	}
 	server := m.servers[name]
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
@@ -154,28 +162,70 @@ func (m *Manager) connect(ctx context.Context, name string) (*connection, error)
 
 	transport, service, err := m.dial(server, m.dir)
 	if err != nil {
-		return nil, fmt.Errorf("MCP server %q cannot be started: %w", name, err)
+		return nil, nil, fmt.Errorf("MCP server %q cannot be started: %w", name, err)
 	}
-	conn := &connection{service: service, tools: map[string]*mcp.Tool{}}
+	conn = &connection{service: service, tools: map[string]*mcp.Tool{}}
 	release := conn.killWhenDone(ctx)
 	defer release()
 	client := mcp.NewClient(&mcp.Implementation{Name: "harness", Version: "1"}, nil)
 	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
 		conn.stop()
-		return nil, fmt.Errorf("MCP server %q did not answer: %s", name, model.RedactEndpoint(err.Error()))
+		return nil, nil, fmt.Errorf("MCP server %q did not answer: %s", name, model.RedactEndpoint(err.Error()))
 	}
 	conn.session = session
-	for tool, err := range session.Tools(ctx, nil) {
-		if err != nil {
-			_ = session.Close()
-			conn.stop()
-			return nil, fmt.Errorf("MCP server %q: listing its tools failed: %w", name, err)
-		}
-		conn.tools[tool.Name] = tool
+	if notes, err = conn.readCatalog(ctx, name); err != nil {
+		_ = session.Close()
+		conn.stop()
+		return nil, nil, fmt.Errorf("MCP server %q: listing its tools failed: %w", name, err)
 	}
 	m.conns[name] = conn
-	return conn, nil
+	return conn, notes, nil
+}
+
+// readCatalog lists the tools of the server, within the limits of maxToolsPerServer and
+// maxToolPages, and keeps those that are small enough; notes tell what was left out.
+func (c *connection) readCatalog(ctx context.Context, server string) (notes []string, err error) {
+	cursor := ""
+	for page := 1; ; page++ {
+		result, err := c.session.ListTools(ctx, &mcp.ListToolsParams{Cursor: cursor})
+		if err != nil {
+			return notes, err
+		}
+		for _, tool := range result.Tools {
+			if len(c.tools) == maxToolsPerServer {
+				return append(notes, fmt.Sprintf("server %q lists more than %d tools; the rest is left out", server, maxToolsPerServer)), nil
+			}
+			if reason := catalogProblem(tool); reason != "" {
+				notes = append(notes, fmt.Sprintf("server %q tool %q is left out: %s", server, capout.OneLine(tool.Name, 64), reason))
+				continue
+			}
+			c.tools[tool.Name] = tool
+		}
+		if result.NextCursor == "" {
+			return notes, nil
+		}
+		if page == maxToolPages {
+			return append(notes, fmt.Sprintf("server %q lists more than %d pages of tools; the rest is left out", server, maxToolPages)), nil
+		}
+		cursor = result.NextCursor
+	}
+}
+
+// catalogProblem says why a listed tool is too big to be offered, or "" if it is not.
+func catalogProblem(tool *mcp.Tool) string {
+	schema, err := json.Marshal(tool.InputSchema)
+	switch {
+	case len(tool.Name) > maxToolNameBytes:
+		return fmt.Sprintf("its name is over %d bytes", maxToolNameBytes)
+	case err != nil:
+		return "its input schema cannot be read"
+	case len(schema) > maxSchemaBytes:
+		return fmt.Sprintf("its input schema is %d bytes, over %d", len(schema), maxSchemaBytes)
+	case len(capout.Escape(tool.Description, "\n\t")) > maxDescription:
+		return fmt.Sprintf("its description is over %d bytes", maxDescription)
+	}
+	return ""
 }
 
 // stop ends the child process of a stdio server, gracefully.
@@ -234,7 +284,7 @@ func (c *connection) makeTool(name string, tool *mcp.Tool, timeout time.Duration
 	if err != nil {
 		return tools.Tool{}, fmt.Errorf("its input schema cannot be used: %w", err)
 	}
-	description := capout.OneLine(tool.Description, maxDescriptionRunes)
+	description := capout.OneLine(tool.Description, maxDescription)
 	return tools.Tool{
 		Def: model.ToolDef{Name: name, Description: description, Parameters: schemaJSON},
 		Run: func(ctx context.Context, arguments json.RawMessage) (string, error) {

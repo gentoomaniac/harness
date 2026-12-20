@@ -116,6 +116,10 @@ and stopped when the run ends. One table per server.
 
 Exactly one of `command` and `url` is required.
 
+A server's tool list is untrusted: at most 256 tools in 16 pages are read, and a tool whose
+input schema is over 16 KiB or whose description is over 1 KiB is left out with a warning in
+the run's events.
+
 A server comes from this file, which its owner wrote, so it is trusted to run: a stdio server is
 **not** held to `commands.allow`, which binds what a run sheet and a model may start. What the
 server answers is untrusted text and treated like command output (`docs/design.md` section 8).

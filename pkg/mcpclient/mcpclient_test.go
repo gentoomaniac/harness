@@ -282,3 +282,55 @@ func TestCallToAServerThatStoppedReadingDoesNotBlockForever(t *testing.T) {
 		t.Errorf("the second call took %s", time.Since(started))
 	}
 }
+
+// catalogManager serves a server that lists tools named t000, t001, ... as many as asked, with
+// pageSize tools per page, and one tool of each kind that is too big.
+func catalogManager(t *testing.T, count, pageSize int, extra ...*mcp.Tool) *Manager {
+	t.Helper()
+	manager := New([]config.MCPServer{{Name: "docs", Command: "unused"}}, t.TempDir(), 5*time.Second)
+	manager.dial = func(config.MCPServer, string) (mcp.Transport, *execx.Service, error) {
+		server := mcp.NewServer(&mcp.Implementation{Name: "catalog", Version: "1"}, &mcp.ServerOptions{PageSize: pageSize})
+		handler := func(context.Context, *mcp.CallToolRequest, noArgs) (*mcp.CallToolResult, any, error) {
+			return text("ok"), nil, nil
+		}
+		for i := 0; i < count; i++ {
+			mcp.AddTool(server, &mcp.Tool{Name: fmt.Sprintf("t%03d", i)}, handler)
+		}
+		for _, tool := range extra {
+			mcp.AddTool(server, tool, handler)
+		}
+		serverSide, clientSide := mcp.NewInMemoryTransports()
+		go func() { _ = server.Run(context.Background(), serverSide) }()
+		return clientSide, nil, nil
+	}
+	t.Cleanup(manager.Close)
+	return manager
+}
+
+func TestCatalogLimitsCountPagesAndSizes(t *testing.T) {
+	hugeSchema := map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"description": strings.Repeat("d", maxSchemaBytes)}}}
+	t.Run("too many tools", func(t *testing.T) {
+		manager := catalogManager(t, maxToolsPerServer+10, 1000)
+		offered, problems := manager.Tools(context.Background(), []string{"docs.t000", "docs.t255", "docs.t256"})
+		if len(offered) != 2 || len(problems) != 2 || !strings.Contains(problems[0], "more than 256 tools") || !strings.Contains(problems[1], "no such tool") {
+			t.Errorf("offered %d, problems %v", len(offered), problems)
+		}
+	})
+	t.Run("too many pages", func(t *testing.T) {
+		manager := catalogManager(t, maxToolPages+4, 1)
+		offered, problems := manager.Tools(context.Background(), []string{"docs.t000", "docs.t020"})
+		if len(offered) != 1 || len(problems) < 1 || !strings.Contains(problems[0], "pages of tools") {
+			t.Errorf("offered %d, problems %v", len(offered), problems)
+		}
+	})
+	t.Run("too big a schema or description", func(t *testing.T) {
+		manager := catalogManager(t, 1, 1000,
+			&mcp.Tool{Name: "big_schema", InputSchema: hugeSchema},
+			&mcp.Tool{Name: "big_description", Description: strings.Repeat("d", maxDescription+1)},
+		)
+		offered, problems := manager.Tools(context.Background(), []string{"docs.t000", "docs.big_schema", "docs.big_description"})
+		if len(offered) != 1 || len(problems) != 4 || !strings.Contains(strings.Join(problems, "\n"), "input schema is") || !strings.Contains(strings.Join(problems, "\n"), "description is over") {
+			t.Errorf("offered %d, problems %v", len(offered), problems)
+		}
+	})
+}

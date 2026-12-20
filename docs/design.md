@@ -944,6 +944,10 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   longest configured server name that fits is the server), and the model is offered only the ones
   named. `Check` refuses a name whose server is not configured; `Tools` leaves out a name whose
   server cannot be started or does not have the tool and says why, so the call goes on without it.
+  - **The catalog is budgeted too:** a server's tool list is read in at most 16 pages and at most
+    256 tools are kept; a tool whose name is over 128 bytes, whose input schema is over 16 KiB
+    serialized or whose description is over 1 KiB (escaped) is left out, not cut. Each omission
+    is a `warning` event ("MCP tool left out: ..."), told once, when the server is connected.
   - Arguments are validated against the tool's input schema (JSON Schema, 2020-12) before the
     call; a mismatch is the tool's error answer and nothing is sent. Each call has the
     `mcp.call_timeout` deadline.
