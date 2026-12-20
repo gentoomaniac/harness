@@ -1025,7 +1025,9 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     argument, and it is found **once**, when `harness mcp` starts (`cli.Env.Config`, the
     absolute path of the `harness.toml` of the current directory or `--workspace`): every tool
     validates, launches (`--config`) and resumes with that file, because a sheet's own adjacent
-    `harness.toml` would otherwise replace it in the child that runs the sheet.
+    `harness.toml` would otherwise replace it in the child that runs the sheet. If the config is not found
+    or does not load when `harness mcp` starts, it exits with that error (`mcpserver.New` fails
+    closed) instead of serving and discovering a config later.
   - `status(run_id?)` answers with the `status --json` shape (`cli.StatusView`); the default is
     the latest run. `list_runs(limit?)` lists the newest runs (0 or none: the default 20, at most 100)
     from each run's `state.json` alone, without reading a journal.

@@ -53,10 +53,17 @@ type Server struct {
 // command (`harness.toml` in the current directory or the --workspace folder, or next to a
 // sheet). The config is resolved once, here, and every tool uses that file: a sheet's own
 // adjacent harness.toml must not replace the config the sheet was checked against. A run or
-// resume starts a detached process of env.Executable, or of this binary.
-func New(env cli.Env) *mcp.Server {
-	if path, err := env.FindConfig(); err == nil {
-		env.Config = path
+// resume starts a detached process of env.Executable, or of this binary. A config that is not
+// found or does not load is an error here: serving on and looking again at each call could pick
+// up a config that appeared later, or an adjacent one the allowlist was never meant for.
+func New(env cli.Env) (*mcp.Server, error) {
+	path, err := env.FindConfig()
+	if err != nil {
+		return nil, err
+	}
+	env.Config = path
+	if _, err := env.LoadConfig(path); err != nil {
+		return nil, err
 	}
 	s := &Server{env: env}
 	server := mcp.NewServer(&mcp.Implementation{Name: "harness", Version: env.Version}, &mcp.ServerOptions{
@@ -70,7 +77,7 @@ func New(env cli.Env) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{Name: "resume", Description: "Continue a stopped, escalated or interrupted run in the background. Refused for a finished run, a changed sheet or config, or a run another process drives. Waits about a second for the background process to start; confirm that it runs with status."}, s.resume)
 	mcp.AddTool(server, &mcp.Tool{Name: "report", Description: "The report of a run (its summary from the run's state and events until the full report exists). Defaults to the latest run."}, s.report)
 	mcp.AddTool(server, &mcp.Tool{Name: "submit_verdict", Description: "Hand in the verdict for the judge round a run waits for (judge mode stop) and continue the run in the background; waits about a second for the background process to start, then confirm with status. Read the round's request.md (status shows judge_wait, with the round number) first. fixes, only with CHANGES REQUIRED, is the text of a fixes.json, for example: {\"steps\": [{\"id\": \"title\", \"kind\": \"edit\", \"file\": \"page.txt\", \"old\": \"draft\", \"new\": \"final\"}]}"}, s.submitVerdict)
-	return server
+	return server, nil
 }
 
 // Serve is `harness mcp`: it serves the tools to the MCP client on this process's standard
@@ -78,7 +85,11 @@ func New(env cli.Env) *mcp.Server {
 // protocol, so what the harness would print there goes to standard error.
 func Serve(ctx context.Context, env cli.Env) error {
 	env.Stdout = os.Stderr
-	return New(env).Run(ctx, &mcp.StdioTransport{})
+	server, err := New(env)
+	if err != nil {
+		return fmt.Errorf("harness mcp cannot start: %w", err)
+	}
+	return server.Run(ctx, &mcp.StdioTransport{})
 }
 
 // RunArgs are the arguments of the run tool.

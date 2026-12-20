@@ -270,7 +270,9 @@ sheet file, start time, duration.
 Serves the harness to an MCP client over standard input and output (a "stdio" server), so a
 coordinator can start runs, follow them and hand in judge verdicts. It works in the workspace
 of `--workspace`, or of the `harness.toml` in the current directory, and ends when the client
-closes its end. Standard output is the protocol; logs and warnings go to standard error.
+closes its end. It needs a `harness.toml` that loads: without one it exits at once with an error,
+rather than looking again at each call. Standard output is the protocol; logs and warnings go to
+standard error.
 
 | Tool | Arguments | What it does |
 |---|---|---|

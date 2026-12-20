@@ -78,7 +78,11 @@ func (w *workspace) connect() *mcp.ClientSession {
 	env := cli.Env{Workspace: w.root, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Executable: binaryPath}
 	serverSide, clientSide := mcp.NewInMemoryTransports()
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { _ = New(env).Run(ctx, serverSide) }()
+	server, err := New(env)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	go func() { _ = server.Run(ctx, serverSide) }()
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, clientSide, nil)
 	if err != nil {
 		w.t.Fatal(err)
@@ -328,5 +332,19 @@ func TestSheetInTheTargetOfASymlinkedVerdictFolderIsRefused(t *testing.T) {
 	_, errText := call(t, w.connect(), "run", map[string]any{"sheet": "real/judge.yaml"})
 	if !strings.Contains(errText, "where the harness and judges write") {
 		t.Errorf("error = %q", errText)
+	}
+}
+
+func TestServerDoesNotStartWithoutALoadableConfig(t *testing.T) {
+	empty := t.TempDir()
+	if _, err := New(cli.Env{Workspace: empty, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}); err == nil {
+		t.Error("New without a harness.toml succeeded")
+	}
+	broken := t.TempDir()
+	if err := os.WriteFile(filepath.Join(broken, "harness.toml"), []byte("[mcp\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(cli.Env{Workspace: broken, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}); err == nil {
+		t.Error("New with a harness.toml that does not parse succeeded")
 	}
 }
