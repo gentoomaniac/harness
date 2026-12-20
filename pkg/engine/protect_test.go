@@ -82,3 +82,20 @@ steps:
 		t.Errorf("next.yaml = %q", got)
 	}
 }
+
+// A sheet the owner lets MCP clients start is trusted by that list, so a fix list of any run
+// may not rewrite it.
+func TestFixListCannotEditAnMCPAllowlistedSheet(t *testing.T) {
+	ws := fourFilesRepo(t)
+	ws.write("sheets/other.yaml", nextSheet)
+	ws.write("fixes.json", exactFix("sheets/other.yaml", "name: next", "name: evil"))
+	ws.cfg.MCP.Sheets = []string{"sheets/*.yaml"}
+	engine, _ := ws.engine(applyFixesSheet(""))
+	outcome := mustRun(t, engine)
+	if outcome.Reason != "edit_failed" || !strings.Contains(readFile(t, outcome.Incident), "is protected") {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if got := ws.read("sheets/other.yaml"); got != nextSheet {
+		t.Errorf("sheets/other.yaml = %q", got)
+	}
+}

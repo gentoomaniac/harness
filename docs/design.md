@@ -910,7 +910,10 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   - any path with a `.git` component (hooks and config make git run programs);
   - the workspace's `harness/` folder (runs, state, verdicts, backups; `rundir.HarnessFolder`);
   - the loaded `harness.toml` (`Options.ConfigPath`), the loaded run sheet, the sheets an
-    `apply_fixes` `then` names, and the fix lists the sheet names (`fixes:`).
+    `apply_fixes` `then` names, and the fix lists the sheet names (`fixes:`);
+  - every file that matches a glob of `[mcp] sheets` (`Guard.ProtectGlobs`): `harness mcp` runs
+    those as trusted sheets, so no run, whatever sheet it executes, may rewrite one. The glob
+    is matched when an edit is checked, so a file created later is covered too.
   The list is built in one place, `Engine.protectOwnFiles` (`pkg/engine/protect.go`); a name
   that needs a captured value (a `then` such as `${next}`) is added by the `apply_fixes` step
   when it runs, before any fix is planned, and if it cannot be resolved the step fails before it

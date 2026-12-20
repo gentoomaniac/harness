@@ -642,3 +642,8 @@ file is the mistake of round 2 again.
   call, or answered an older `request.md`, would have approved a round it never read. The round
   number is now part of the call (required over MCP, optional with `harness verdict --round`)
   and is compared with the waiting round under the same lock that writes the verdict.
+- **The allowlist is only as good as the files it names.** `[mcp] sheets` makes a sheet
+  trusted for callers, but a run (its fix list or the model) could still rewrite that sheet,
+  and the next `run` call would start the edited text with the owner's authority. Protection
+  is now by glob, checked at edit time in every run, because the list names files that may not
+  exist yet and the run that edits is not the run that starts them.

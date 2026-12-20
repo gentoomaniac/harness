@@ -2,6 +2,7 @@ package pathguard
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +30,15 @@ func (g *Guard) Protect(paths ...string) error {
 	return nil
 }
 
+// ProtectGlobs is Protect for every file that matches one of the patterns (path.Match syntax,
+// relative to the root). The match is made when an edit is checked, so it covers files that
+// do not exist yet, which a protected path list taken at the start would miss.
+func (g *Guard) ProtectGlobs(patterns ...string) {
+	g.protectMu.Lock()
+	defer g.protectMu.Unlock()
+	g.protectedGlobs = append(g.protectedGlobs, patterns...)
+}
+
 // RelUntrustedEdit is Rel for a path that a source the owner does not control wants to edit (a
 // fix list, a model): on top of the root and the deny list it refuses any path with a .git
 // component and every protected path (see Protect).
@@ -49,6 +59,11 @@ func (g *Guard) CheckUntrustedEdit(rel string) error {
 	absolute := filepath.Join(g.root, rel)
 	g.protectMu.Lock()
 	defer g.protectMu.Unlock()
+	for _, pattern := range g.protectedGlobs {
+		if ok, _ := path.Match(pattern, filepath.ToSlash(rel)); ok {
+			return fmt.Errorf("%s is protected: it matches %q, which the owner lets MCP clients start as a run sheet", rel, pattern)
+		}
+	}
 	for _, protected := range g.protected {
 		if isInside(protected, absolute) {
 			return fmt.Errorf("%s is protected: the harness's own folder, its config, a run sheet or a verdict is not edited from a fix list or by the model", rel)

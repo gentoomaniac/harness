@@ -24,9 +24,10 @@ type Guard struct {
 	rootMu  sync.Mutex
 	rootDir *os.File
 
-	// protected are the paths of Protect.
-	protectMu sync.Mutex
-	protected []string
+	// protected are the paths of Protect, protectedGlobs the patterns of ProtectGlobs.
+	protectMu      sync.Mutex
+	protected      []string
+	protectedGlobs []string
 }
 
 // New returns a Guard for root (an existing directory) and deny paths, which stay forbidden

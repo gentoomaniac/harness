@@ -57,3 +57,25 @@ func TestRelUntrustedEditRefusesGitAndProtectedPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestProtectGlobsRefuseMatchingFilesAlsoWhenCreatedLater(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard, err := New(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard.ProtectGlobs("sheets/*.yaml")
+	for path, wantErr := range map[string]bool{
+		"sheets/new.yaml":  true,
+		"sheets/a/b.yaml":  false,
+		"other/new.yaml":   false,
+		"sheets/notes.txt": false,
+	} {
+		if _, err := guard.RelUntrustedEdit(root, path); (err != nil) != wantErr {
+			t.Errorf("%s: error = %v, want error: %v", path, err, wantErr)
+		}
+	}
+}
