@@ -1922,6 +1922,14 @@ to `off`.
   label is this run's owner and it is still `created`; anything else with that name is left
   alone and the error says so. Plain steps are not continued after a crash: the step starts
   a new attempt (a new name, a new log).
+- **`DecodeLog`** (`logdecode.go`) turns the conmon log into the plain text that `expect`,
+  capping, incidents and the model see: records are `<time> <stream> <P|F> <text>`, `P`
+  records are joined into their line until an `F`, a line is kept to 64 KiB (the rest is
+  dropped up to its end), the plain text stops at the budget (`log_max`), and a malformed or
+  over-long record is skipped. Each of these marks the result incomplete, with the first
+  reason; so does a log the harness stopped for passing `log_max`. The engine rewrites
+  `outputs/<step>-<n>.log` with the plain text (mode 0600) and fails the step's check on an
+  incomplete one.
 - **`pkg/sandbox/sandboxtest`** builds the test image `localhost/harness-test:<hash>` from a
   Containerfile in the package, `FROM` an image already present locally (`alpine` or
   `busybox`; with `--pull=never`, so nothing is ever downloaded), and removes the containers a

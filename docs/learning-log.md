@@ -809,3 +809,9 @@ machine, 2026-12-20):
   a job because a job is worth keeping; a plain step is cheap to run again, and a half-run
   command can have changed the workspace in ways the log does not show. So `Abandon` removes
   the container (stopping it first when it still runs) and the step makes a new attempt.
+- **The log format is simple, and silence is the risk.** conmon's k8s-file records are
+  `<time> <stream> <F|P> <text>`, one per write of the process, `P` for a piece of a line. A
+  decoder that lets a line grow without bound, or quietly drops a record it cannot read, would
+  turn a hostile or merely chatty process into a memory problem or a passing check. So the
+  decoder holds one line (64 KiB), counts everything it drops and reports `Incomplete` with
+  the reason; `expect` then fails instead of passing on part of the output.
