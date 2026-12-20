@@ -26,7 +26,10 @@ func (t cappedTransport) RoundTrip(request *http.Request) (*http.Response, error
 	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	response.Body = &cappedBody{
 		body: response.Body, limit: maxHTTPBodyBytes, name: t.name,
-		perEvent: mediaType == "text/event-stream", // a stream lives long; one message of it must not be big
+		// A stream lives long, so one message of it is what must be small. Only a successful
+		// response is a stream the SDK reads event by event; it reads the body of any other
+		// whole, whatever its content type says.
+		perEvent: mediaType == "text/event-stream" && response.StatusCode/100 == 2,
 	}
 	return response, nil
 }

@@ -68,3 +68,32 @@ func TestCappedBodyCountsAServerSentEventsStreamPerEvent(t *testing.T) {
 		t.Error("a plain body over the limit in all was read")
 	}
 }
+
+// The SDK reads the body of an error status whole, so a content type that earns a stream its
+// per-event budget must not do so for an error.
+func TestAnErrorResponseLabelledAsAStreamIsCappedInAll(t *testing.T) {
+	lowerBodyLimit(t, 1<<10)
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, strings.Repeat("data: x\n\n", 1<<10))
+	}))
+	defer httpServer.Close()
+	response, err := cappedTransport{name: "docs", next: http.DefaultTransport}.RoundTrip(mustRequest(t, httpServer.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if _, err := io.ReadAll(response.Body); err == nil || !strings.Contains(err.Error(), "longer than") {
+		t.Errorf("reading the body: error = %v", err)
+	}
+}
+
+func mustRequest(t *testing.T, url string) *http.Request {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return request
+}

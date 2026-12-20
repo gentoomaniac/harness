@@ -985,7 +985,8 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     wraps every response body, error statuses too, in a reader that fails past 8 MiB (like
     `model.max_response_bytes` for the model clients). For a server-sent event stream the limit
     counts per event (a blank line ends one), since a stream may be long and its messages are
-    what must be small.
+    what must be small. That holds only for a 2xx response: the SDK reads any other body whole,
+    so an error status gets the total cap whatever its content type says.
   - **A stdio server that stops reading cannot block the run:** the SDK writes a request to the
     child's stdin with no deadline, and a server that stops reading (a large argument fills the
     pipe) would hold the write for good, whatever the context says. So when connecting, listing or
