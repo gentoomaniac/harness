@@ -1,0 +1,36 @@
+name: judge
+steps:
+  # Round 1: build the packet, check its summary for the PASS lines that must be there (the
+  # packet command printing OK is not enough), and ask the judge.
+  - id: judge-1
+    title: First judge round
+    kind: judge
+    packet:
+      command: ./packet.sh
+      expect: {last_line: '^OK .* missing=\[\]$'}
+    packet_path: out/packet
+    checks:
+      - path: out/summary.txt
+        contains: '^build: PASS$'
+
+  # The judge asked for changes: apply its exact edits, all or none, check the result, undo
+  # everything if the check fails. Add `commit_message: ...` to commit the changed files (the
+  # workspace must be a git repository then). After an approval this step does nothing.
+  - id: fixes
+    title: Apply the judge's fixes
+    kind: apply_fixes
+    verify:
+      command: cat page.txt
+      expect: {not_contains: draft}
+
+  # Round 2: the same packet again; the judge approves now.
+  - id: judge-2
+    title: Second judge round
+    kind: judge
+    packet:
+      command: ./packet.sh
+      expect: {last_line: '^OK .* missing=\[\]$'}
+    packet_path: out/packet
+    checks:
+      - path: out/summary.txt
+        contains: '^build: PASS$'

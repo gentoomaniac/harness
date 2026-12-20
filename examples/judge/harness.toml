@@ -1,0 +1,18 @@
+# Run from this folder: `harness run sheet.yaml`. Runs are kept in ./harness/runs/.
+[workspace]
+root = "."
+
+# Only these commands may start, the judge command too.
+[commands]
+allow = [
+  ["./packet.sh"],
+  ["./judge.sh", "*"],
+  ["cat", "*"],
+]
+
+# Mode "call" runs the judge command by itself. The default, "stop", ends the run as escalated
+# and waits until a person (or a tool) puts verdict.md into the round folder:
+# `harness verdict <run-id> pass|fail`, then `harness resume <run-id>`.
+[judge]
+mode = "call"
+command = "./judge.sh {packet} {round}"
