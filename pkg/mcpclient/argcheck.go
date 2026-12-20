@@ -89,7 +89,10 @@ func (w *argumentWalk) checkObject(schema map[string]any, object map[string]any,
 		}
 	}
 	properties, _ := schema["properties"].(map[string]any)
-	closed := schema["additionalProperties"] == false
+	// patternProperties is not checked, so a closed object that has it may admit names this
+	// check cannot see: then no name is refused for being unlisted.
+	_, patterns := schema["patternProperties"]
+	closed := schema["additionalProperties"] == false && !patterns
 	// Sorted, so the same arguments always get the same error.
 	names := make([]string, 0, len(object))
 	for name := range object {

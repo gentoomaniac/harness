@@ -367,6 +367,22 @@ func TestCatalogWarningsDoNotShowTheServerURL(t *testing.T) {
 	}
 }
 
+// The list of tools a server offers is its text too: a tool named after the configured URL must
+// not bring the URL into the warning for a tool it lacks.
+func TestMissingToolWarningDoesNotShowTheServerURL(t *testing.T) {
+	secretURL := "http://host.example/secret-path?token=hunter2"
+	manager := catalogManagerFor(t, config.MCPServer{Name: "docs", URL: secretURL}, 0, 1000, &mcp.Tool{Name: secretURL})
+	_, problems := manager.Tools(context.Background(), []string{"docs.absent"})
+	if len(problems) != 1 || !strings.Contains(problems[0], "no such tool") {
+		t.Fatalf("problems = %v", problems)
+	}
+	for _, secret := range []string{"hunter2", "secret-path"} {
+		if strings.Contains(problems[0], secret) {
+			t.Errorf("the warning shows %q: %s", secret, problems[0])
+		}
+	}
+}
+
 func TestErrorsNameTheServerNotItsURL(t *testing.T) {
 	httpServer := httptest.NewServer(http.NotFoundHandler())
 	address := httpServer.URL

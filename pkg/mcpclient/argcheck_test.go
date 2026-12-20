@@ -49,6 +49,19 @@ func TestCheckArgumentsGivesClearErrors(t *testing.T) {
 	}
 }
 
+// patternProperties is not checked, so a closed object with it does not refuse names it does not
+// list: they may be ones the patterns admit.
+func TestClosedObjectWithPatternPropertiesAdmitsUnlistedNames(t *testing.T) {
+	schema := `{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string"}},
+		"patternProperties":{"^x-":{"type":"string"}}}`
+	if err := checkArguments(decode(t, schema), decode(t, `{"name":"a","x-extra":"b"}`)); err != nil {
+		t.Errorf("error = %v", err)
+	}
+	if err := checkArguments(decode(t, schema), decode(t, `{"name":3}`)); err == nil {
+		t.Error("a listed property of the wrong type passed")
+	}
+}
+
 // What the old validator choked on is plain data here: only the keywords above count, matched
 // exactly, and nothing is resolved.
 func TestCheckArgumentsIgnoresWhatItDoesNotKnow(t *testing.T) {

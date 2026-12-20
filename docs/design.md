@@ -961,7 +961,8 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     not with a JSON Schema library: the tool's input schema comes from the server, and a
     full validator follows `$ref` and the combinators with no depth or step limit, so a few bytes
     of schema can crash it or keep it busy. The check knows `type` (a name or a list),
-    `properties`, `required`, `items` (one schema), `enum` and `additionalProperties: false`,
+    `properties`, `required`, `items` (one schema), `enum` and `additionalProperties: false`
+    (not applied when the object also has `patternProperties`, which the check cannot see),
     matches keys exactly (`$REF` is just an unknown key) and ignores the rest, `$ref` included:
     the server validates its own input, ours only gives the model a clear error early
     ("arguments.count must be integer, not number"), and a mismatch is the tool's error answer

@@ -162,7 +162,8 @@ func (m *Manager) Tools(ctx context.Context, allowed []string) (offered []tools.
 		}
 		tool, found := conn.tools[toolName]
 		if !found {
-			problems = append(problems, fmt.Sprintf("%s: server %q has no such tool (it offers %s)", name, serverName, capout.OneLine(strings.Join(conn.toolNames(), ", "), maxErrorRunes)))
+			// Tool names come from the server: redacted, escaped and capped like any of its text.
+			problems = append(problems, name+": "+conn.say(fmt.Errorf("server %q has no such tool (it offers %s)", serverName, strings.Join(conn.toolNames(), ", "))))
 			continue
 		}
 		made, err := conn.makeTool(modelName(serverName, toolName), tool, m.timeout)
