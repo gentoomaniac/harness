@@ -152,6 +152,8 @@ func TestParseErrors(t *testing.T) {
 		{"negative duration", "name: n\nsteps: [{id: a, kind: command, command: c, timeout: -5m}]", []string{"timeout: must not be negative"}},
 		{"sandbox value", "name: n\nsteps: [{id: a, kind: command, command: c, sandbox: on}]", []string{`sandbox: "on" is not allowed`}},
 		{"bad network", "name: n\nsteps: [{id: a, kind: command, command: c, network: lan}]", []string{`network: "lan" is not one of`}},
+		{"image that is an option", "name: n\nsteps: [{id: a, kind: command, command: c, image: --privileged}]", []string{"image: "}},
+		{"device with a way up", "name: n\nsteps: [{id: a, kind: command, command: c, devices: [/dev/../etc]}]", []string{"devices[0]"}},
 		{"bad device", "name: n\nsteps: [{id: a, kind: command, command: c, devices: [/etc/passwd]}]", []string{"devices[0]"}},
 		{"bad memory", "name: n\nsteps: [{id: a, kind: command, command: c, memory_max: lots}]", []string{"memory_max: invalid size"}},
 		{"negative pids", "name: n\nsteps: [{id: a, kind: command, command: c, pids_max: -1}]", []string{"pids_max: must not be negative"}},

@@ -885,3 +885,10 @@ machine, 2026-12-20):
   checked only by a 250 ms poll can be far over `log_max` when the command ends in between,
   and a decoder that budgets the plain text still scans an endless partial record: the budget
   is raw bytes now.
+- **Values that end up in podman's argv were validated too loosely.** An image reference of
+  `--privileged` in a sheet would have been an option to `podman create`; a device of
+  `/dev/../etc` or `/dev/x:/etc/y` passed the `/dev/` prefix check; a mount that contains the
+  workspace would carry the folders around it into the container. All are checked at load now,
+  and an image id read from podman must be 64 hex digits. The `[sandbox]` section is in the
+  config hash (the config is hashed whole), so changing it makes a started run unresumable:
+  that is intended, a resume must not mix two sandbox configurations.

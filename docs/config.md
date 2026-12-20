@@ -87,6 +87,12 @@ Sizes are a number with an optional `K`, `M`, `G` or `T` (powers of 1024). With 
 every `mcp.sheets` glob must start with a folder (`sheets/*.yaml`, not `*.yaml`): those folders
 are mounted read-only, so a command cannot create a sheet that `harness mcp` would later run.
 
+`image` must be an image reference (it may not start with `-`), `devices` clean paths below
+`/dev` without a `:` or `..`, and a `mounts` entry may not lie inside the workspace or contain
+it. The whole `[sandbox]` section is part of the config hash, like the rest of the config: a
+run started before a change of it cannot be resumed after (the resume says the config
+changed).
+
 Inside the container the workspace is writable at the same path; `.git` (and a worktree's git
 dir), the config, the sheets, the fix lists, the containerfile and the other protected paths
 are read-only; the workspace's `harness/` folder is hidden; `workspace.deny` paths are hidden;

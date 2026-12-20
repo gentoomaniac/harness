@@ -218,5 +218,9 @@ func (c Client) ImageID(ctx context.Context, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimPrefix(id, "sha256:"), nil
+	id = strings.TrimPrefix(id, "sha256:")
+	if !fullID.MatchString(id) {
+		return "", fmt.Errorf("podman image inspect printed %q for %s, not an image id", id, ref)
+	}
+	return id, nil
 }

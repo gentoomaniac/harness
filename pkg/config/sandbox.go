@@ -98,8 +98,8 @@ func (c *Config) resolveSandbox() []error {
 	if !ValidNetwork(s.Network) {
 		bad("network: %q is not one of %s, %s, %s", s.Network, NetworkNone, NetworkPasta, NetworkHost)
 	}
-	if s.Image == "" {
-		bad("image: must not be empty")
+	if err := sandbox.CheckImageRef(s.Image); err != nil {
+		bad("image: %v", err)
 	}
 	if s.Containerfile != "" && s.Image != DefaultSandboxImage {
 		bad("image: set either image or containerfile, not both")
@@ -137,10 +137,15 @@ func (c *Config) resolveSandbox() []error {
 			bad("mounts[%d]: %q must be an absolute path", i, mount)
 		}
 		s.Mounts[i] = filepath.Clean(s.Mounts[i])
+		// Mounted read-only over the workspace, a mount would hide part of it; one that contains
+		// the workspace would put the folders around it (and the workspace's own protections) in the container.
+		if sandbox.Within(c.Workspace.Root, s.Mounts[i]) || sandbox.Within(s.Mounts[i], c.Workspace.Root) {
+			bad("mounts[%d]: %q is inside the workspace or contains it", i, mount)
+		}
 	}
 	for i, device := range s.Devices {
-		if !strings.HasPrefix(device, "/dev/") {
-			bad("devices[%d]: %q must be a path below /dev", i, device)
+		if err := sandbox.CheckDevice(device); err != nil {
+			bad("devices[%d]: %v", i, err)
 		}
 	}
 	if s.Enabled() {

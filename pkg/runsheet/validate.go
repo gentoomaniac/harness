@@ -205,9 +205,14 @@ func validateSandboxFields(where string, s Step) []string {
 	if s.Network != "" && !config.ValidNetwork(s.Network) {
 		bad("network", "%q is not one of %s, %s, %s", s.Network, config.NetworkNone, config.NetworkPasta, config.NetworkHost)
 	}
+	if s.Image != "" {
+		if err := sandbox.CheckImageRef(s.Image); err != nil {
+			bad("image", "%v", err)
+		}
+	}
 	for i, device := range s.Devices {
-		if !strings.HasPrefix(device, "/dev/") {
-			bad(fmt.Sprintf("devices[%d]", i), "%q must be a path below /dev", device)
+		if err := sandbox.CheckDevice(device); err != nil {
+			bad(fmt.Sprintf("devices[%d]", i), "%v", err)
 		}
 	}
 	if s.MemoryMax != "" {

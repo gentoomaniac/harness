@@ -1788,7 +1788,11 @@ sequenceDiagram
   `filter.*.clean|smudge|process`, `diff.*.textconv`, `diff.*.command`, `merge.*.driver` or
   an `include.path`/`includeIf` that points into the workspace, unless the config lists them
   in `[sandbox] git_drivers` (owner-approved, e.g. git-lfs).
-- Each `[sandbox] mounts` entry read-only; each device with `--device`.
+- Each `[sandbox] mounts` entry read-only; each device with `--device`. Both are validated
+  when the config loads: a mount may not lie inside the workspace or contain it, a device is a
+  clean path below `/dev` without `:` or `..`, an image reference does not start with `-` and
+  an image id is 64 hex digits (it ends up in argv of podman calls). `[sandbox]` is part of
+  the config hash, so a resume after a change of it is refused like any config change.
 - **Deny paths** (`workspace.deny`, §7) are hidden inside the workspace mount as well: each
   path and each glob, expanded at run start, gets an empty read-only tmpfs over it (a
   folder) or `/dev/null` (a file). A denied file with more than one hard link is refused at

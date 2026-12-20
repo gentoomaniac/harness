@@ -339,6 +339,11 @@ func TestSandboxErrors(t *testing.T) {
 		{"zero pids", "pids_max = 0", "sandbox.pids_max"},
 		{"relative mount", "mounts = [\"opt\"]", "sandbox.mounts[0]"},
 		{"device", "devices = [\"/etc\"]", "sandbox.devices[0]"},
+		{"device with a way up", "devices = [\"/dev/../etc\"]", "sandbox.devices[0]"},
+		{"device with a colon", "devices = [\"/dev/sda:/etc/x\"]", "sandbox.devices[0]"},
+		{"mount inside the workspace", "mounts = [\"WORKSPACE/data\"]", "inside the workspace or contains it"},
+		{"mount that contains the workspace", "mounts = [\"/\"]", "inside the workspace or contains it"},
+		{"image that is an option", "image = \"--privileged\"", "not an image reference"},
 		{"image and containerfile", "image = \"localhost/x:1\"\ncontainerfile = \"C\"", "either image or containerfile"},
 		{"sheet glob without folder", "mode = \"on\"\n[mcp]\nsheets = [\"*.yaml\"]", "static folder prefix"},
 	}
