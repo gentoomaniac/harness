@@ -1896,7 +1896,7 @@ A step may set `image`, `network`, `devices`, `memory_max`, `pids_max` and `cpus
 
 ### As built: part 1 (`pkg/sandbox`, task 4b)
 
-Part 1 of three covers plain `command` steps. **Not built yet:** long jobs and their status
+Part 1 of three covers plain `command` steps (task 4b stays open). **Not built yet:** long jobs and their status
 commands in containers, the watcher, the disk watch, the socket walk, the identity file and
 `harness/violation`, the git driver check, `harness run --dry-run`; `mode` therefore defaults
 to `off`.
@@ -1967,6 +1967,15 @@ to `off`.
   `command` steps).
 - **Resume** of a plain attempt: the next step start calls `Lifecycle.Abandon` on the
   recorded container (event `container_abandoned`), then runs as a new attempt.
+- **CLI and image** (`pkg/cli/sandbox.go`, `images/`): `harness sandbox check` reads `podman
+  info` (version, rootless, cgroup version, controllers, pasta), resolves the configured
+  images and prints a per-step table; `build` writes the shipped `images/base/Containerfile`
+  (embedded in the binary by `images/embed.go`) to a folder under the user's cache and runs
+  `podman build -t <repo>:<content hash> -t <repo>:latest`, or builds `[sandbox]
+  containerfile` with its folder as the context; `clean` goes through the runs of the
+  workspace, skips a run whose lock is held, and for the others calls `Lifecycle.Abandon` on
+  the container the state records and clears the record. The base image is Alpine 3.22 with
+  bash, coreutils, git and CA certificates.
 - **`pkg/sandbox/sandboxtest`** builds the test image `localhost/harness-test:<hash>` from a
   Containerfile in the package, `FROM` an image already present locally (`alpine` or
   `busybox`; with `--pull=never`, so nothing is ever downloaded), and removes the containers a

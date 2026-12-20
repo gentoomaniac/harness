@@ -829,3 +829,13 @@ machine, 2026-12-20):
   turn a hostile or merely chatty process into a memory problem or a passing check. So the
   decoder holds one line (64 KiB), counts everything it drops and reports `Incomplete` with
   the reason; `expect` then fails instead of passing on part of the output.
+- **Never let the empty field be the last (`podman info`).** `harness sandbox check` read five
+  tab-separated fields from `podman info --format`; the client trims trailing whitespace, so a
+  machine without `pasta` (an empty last field) lost the tab and the whole line looked broken,
+  reported as "podman is not installed". The fake-runner test with an empty field found it; the
+  empty-able field now sits in the middle.
+- **Timings of a one-step run on this machine** (alpine-based test image, `network none`,
+  64 MiB `/tmp`): a boxed `command` step from `harness run` to `done` took 0.9 s in all, a
+  resource-limit stop by the log budget 0.7 s, a timeout stop with `--time 10` 1.5 s, a crash
+  resume that has to stop and remove a running container about 2 s. `harness sandbox clean`
+  of a workspace with no leftovers is instant.

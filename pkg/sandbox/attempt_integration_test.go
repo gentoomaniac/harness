@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,21 @@ func (a *liveAttempt) run() (sandbox.Result, time.Duration) {
 		a.t.Fatalf("Run: %v", err)
 	}
 	return result, time.Since(started)
+}
+
+func TestLiveInfo(t *testing.T) {
+	_, imageID := sandboxtest.Require(t)
+	client := sandbox.NewClient()
+	info, err := client.Info(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Version == "" || !info.Rootless || info.CgroupVersion != "v2" || !slices.Contains(info.Controllers, "memory") {
+		t.Errorf("info = %+v", info)
+	}
+	if id, err := client.ImageID(context.Background(), imageID); err != nil || id != imageID {
+		t.Errorf("ImageID(%q) = %q, %v", imageID, id, err)
+	}
 }
 
 func TestLiveAttemptExitCodeAndLog(t *testing.T) {

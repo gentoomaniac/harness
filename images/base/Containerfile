@@ -1,0 +1,6 @@
+# The harness's base image: a shell, GNU coreutils, git and CA certificates on a small
+# distribution. A project's own image is usually FROM this one with its tools added.
+# `harness sandbox build` builds it (this downloads the distribution image and packages once)
+# and tags it localhost/harness-base:<hash of this file> and :latest.
+FROM docker.io/library/alpine:3.22
+RUN apk add --no-cache bash coreutils git ca-certificates

@@ -12,6 +12,7 @@ import (
 	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 	"github.com/gentoomaniac/harness/pkg/runsheet"
+	"github.com/gentoomaniac/harness/pkg/sandbox"
 )
 
 // Env is what every command shares: the global flags and where output goes. Human output goes
@@ -30,6 +31,9 @@ type Env struct {
 	// Executable is the binary that detached runs start; empty means this process's binary.
 	// Only tests set it.
 	Executable string
+	// SandboxRunner runs podman for the `sandbox` commands; nil means the podman of PATH. Only
+	// tests set it.
+	SandboxRunner sandbox.Runner
 }
 
 // ParseVars turns --var values "k=v" into a map. The last of a repeated name wins.

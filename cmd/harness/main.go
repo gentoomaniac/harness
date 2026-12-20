@@ -38,6 +38,7 @@ type app struct {
 	Report  reportCmd  `cmd:"" help:"Write report.md of a run (steps, failures caught, tokens, time) and print it."`
 	Runs    runsCmd    `cmd:"" help:"List the runs of the workspace, newest first."`
 	MCP     mcpCmd     `cmd:"" name:"mcp" help:"Serve the harness to an MCP client over stdin and stdout."`
+	Sandbox sandboxCmd `cmd:"" help:"Check, build and clean up the podman sandbox that commands run in."`
 
 	// Job is the wrapper that execx.StartJob runs around a detached command; not for people.
 	Job jobCmd `cmd:"" name:"_job" hidden:"" help:"Internal: run a detached job and record its exit code."`
@@ -137,6 +138,42 @@ func (c *mcpCmd) Run(a *app) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	return mcpserver.Serve(ctx, a.env())
+}
+
+// sandboxCmd groups the commands that look after the sandbox (design.md section 14).
+type sandboxCmd struct {
+	Check sandboxCheckCmd `cmd:"" help:"Show what podman and this machine offer, the images, and what each step of a sheet would get."`
+	Build sandboxBuildCmd `cmd:"" help:"Build the base image, or the project's [sandbox] containerfile (downloads what it needs)."`
+	Clean sandboxCleanCmd `cmd:"" help:"Remove the containers that runs of this workspace left behind, by the ids their state recorded."`
+}
+
+type sandboxCheckCmd struct {
+	Sheet  string `arg:"" optional:"" help:"Run sheet to summarise, step by step." type:"path"`
+	Config string `help:"Config file; default: harness.toml in the current directory, next to the sheet, or in --workspace." type:"path"`
+}
+
+func (c *sandboxCheckCmd) Run(ctx *kong.Context, a *app) error {
+	code, err := a.env().SandboxCheck(context.Background(), gocli.SandboxArgs{Config: c.Config, Sheet: c.Sheet})
+	return exit(ctx, code, err)
+}
+
+type sandboxBuildCmd struct {
+	Config string `help:"Config file; default: harness.toml in the current directory or in --workspace." type:"path"`
+	Base   bool   `help:"Build the base image even when the config names a containerfile."`
+}
+
+func (c *sandboxBuildCmd) Run(ctx *kong.Context, a *app) error {
+	code, err := a.env().SandboxBuild(context.Background(), gocli.SandboxArgs{Config: c.Config, Base: c.Base})
+	return exit(ctx, code, err)
+}
+
+type sandboxCleanCmd struct {
+	Config string `help:"Config file; default: harness.toml in the current directory or in --workspace." type:"path"`
+}
+
+func (c *sandboxCleanCmd) Run(ctx *kong.Context, a *app) error {
+	code, err := a.env().SandboxClean(context.Background(), gocli.SandboxArgs{Config: c.Config})
+	return exit(ctx, code, err)
 }
 
 type jobCmd struct {

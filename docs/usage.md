@@ -316,6 +316,29 @@ $ harness resume 20261220-101500
 One line per run, newest first: id, status (`running (no process)` marks one nobody drives),
 sheet file, start time, duration.
 
+### `harness sandbox check|build|clean`
+
+The commands that look after the podman sandbox (`[sandbox]` in `docs/config.md`, design.md
+section 14). The sandbox is **not complete yet** and `mode` defaults to `off`.
+
+- `harness sandbox check [<sheet.yaml>] [--config F]`: lists what podman and this machine
+  offer (podman and its version, rootless, cgroup v2, the `cpu memory pids` controllers
+  delegated to you, `pasta`), the configured images with their ids, and, with a sheet, a
+  table of what each step would get (container or host, image, network, memory, pids, CPUs).
+  Exit code 1 when something the configuration needs is missing; it never installs anything.
+- `harness sandbox build [--config F] [--base]`: builds the image `[sandbox] containerfile`
+  names, or the base image shipped in the binary (`images/base/Containerfile`: bash, GNU
+  coreutils, git and CA certificates on Alpine), and tags it `<repo>:<hash of the file>` and
+  `<repo>:latest`. The base is `localhost/harness-base`, a project's is
+  `localhost/harness-<workspace folder>`. This is the one command that downloads (the
+  Containerfile's `FROM` image and its packages); a run never pulls or builds. Run it once
+  before the first run with `mode = "on"`; `--base` builds the base even when the config has
+  a containerfile (a project's file is usually `FROM` the base).
+- `harness sandbox clean [--config F]`: removes the containers that runs of this workspace
+  left behind (a crash, a failed removal), by the ids their `state.json` recorded, for runs
+  nobody drives right now (a run with a live lock is skipped), and clears the records. A
+  container that no state records is never touched, whatever its labels say.
+
 ### `harness mcp`
 
 Serves the harness to an MCP client over standard input and output (a "stdio" server), so a
@@ -363,7 +386,7 @@ Global flags such as `--workspace` may stand before or after `mcp`.
 |---|---|
 | `state.json` | where the run is: status, current step, counters, the job it waits for. Written atomically after every change; `resume` starts from it |
 | `events.jsonl` | one JSON object per event, in order; what `tail` prints |
-| `outputs/<step>-<attempt>.log` | the full output of a command, or of a job's wrapper |
+| `outputs/<step>-<attempt>.log` | the full output of a command, or of a job's wrapper; for a command in a container the plain text decoded from the container's log (0600) |
 | `outputs/<step>-<attempt>.exit` | a long job's exit code and end time |
 | `incidents/<n>-<step>.md` | why a run stopped or escalated: step, command, reason, capped output |
 | `harness-<n>.log` | the output of a `--detach`ed run; a run that is launched again (a follow-up that died at start) gets the next free number |
