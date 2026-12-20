@@ -253,6 +253,10 @@ func (c *connection) readCatalog(ctx context.Context, server string) (notes []st
 // catalogProblem says why a listed tool is too big to be offered, or "" if it is not.
 func catalogProblem(tool *mcp.Tool) string {
 	schema, err := json.Marshal(tool.InputSchema)
+	var unsafe string
+	if err == nil {
+		unsafe = unsafeSchema(schema)
+	}
 	switch {
 	case len(tool.Name) > maxToolNameBytes:
 		return fmt.Sprintf("its name is over %d bytes", maxToolNameBytes)
@@ -260,6 +264,8 @@ func catalogProblem(tool *mcp.Tool) string {
 		return "its input schema cannot be read"
 	case len(schema) > maxSchemaBytes:
 		return fmt.Sprintf("its input schema is %d bytes, over %d", len(schema), maxSchemaBytes)
+	case unsafe != "":
+		return unsafe
 	case len(capout.Escape(tool.Description, "\n\t")) > maxDescription:
 		return fmt.Sprintf("its description is over %d bytes", maxDescription)
 	}

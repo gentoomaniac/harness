@@ -647,3 +647,8 @@ file is the mistake of round 2 again.
   and the next `run` call would start the edited text with the owner's authority. Protection
   is now by glob, checked at edit time in every run, because the list names files that may not
   exist yet and the run that edits is not the run that starts them.
+- **A schema is code for the validator.** The tool's input schema comes from the server, and
+  the JSON Schema library follows `$ref` with no depth limit, so `{"$ref":"#"}` exhausts the
+  stack, which is a crash, not an error, and happens before any timeout can apply. Catching it
+  needs a static check; refusing what cannot be checked (`$id`, dynamic references) is cheaper
+  than modelling it. Cost: a tool with such a schema is left out, with a warning.

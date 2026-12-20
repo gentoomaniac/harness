@@ -955,6 +955,14 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     256 tools are kept; a tool whose name is over 128 bytes, whose input schema is over 16 KiB
     serialized or whose description is over 1 KiB (escaped) is left out, not cut. Each omission
     is a `warning` event ("MCP tool left out: ..."), told once, when the server is connected.
+  - **A schema must be safe to validate with** (`pkg/mcpclient/schemacheck.go`): the validator
+    has no recursion or step limit, and a schema of a few bytes can send it round a `$ref`
+    cycle that consumes no input (`{"$ref":"#"}`, or definitions that refer to each other
+    through `allOf`/`anyOf`/...) or fan out to billions of checks. At catalog time the schema is
+    walked: a cycle through keywords that apply to the same value, a value checked against
+    more than 4096 subschemas, `$dynamicRef`, `$id` and references other than `#/...` into the
+    schema itself leave the tool out. A cycle through `properties`/`items` is fine: it ends
+    with the arguments, which are small.
   - Arguments are validated against the tool's input schema (JSON Schema, 2020-12) before the
     call; a mismatch is the tool's error answer and nothing is sent. Each call has the
     `mcp.call_timeout` deadline.
