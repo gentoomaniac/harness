@@ -20,6 +20,7 @@ import (
 
 	"github.com/gentoomaniac/harness/pkg/capout"
 	"github.com/gentoomaniac/harness/pkg/cli"
+	"github.com/gentoomaniac/harness/pkg/engine"
 	"github.com/gentoomaniac/harness/pkg/pathguard"
 	"github.com/gentoomaniac/harness/pkg/rundir"
 )
@@ -33,6 +34,7 @@ const (
 	defaultRuns    = 20
 	maxRuns        = 100
 	maxReportBytes = 16 << 10
+	maxReasonBytes = 4 << 10
 	// reportEvents is how many of the last events the summary of a run shows.
 	reportEvents = 15
 )
@@ -50,13 +52,14 @@ func New(env cli.Env) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "harness", Version: env.Version}, &mcp.ServerOptions{
 		Instructions: "Drive harness runs: run starts a run sheet in the background and returns its id; " +
 			"status and report show where it stands; list_runs lists runs; resume continues a run that stopped, " +
-			"escalated or was interrupted.",
+			"escalated or was interrupted; submit_verdict hands in the verdict a run waits for in judge mode stop.",
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "run", Description: "Start a run sheet in the background and return the run id at once. The sheet must lie inside the workspace. Follow the run with status."}, s.run)
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Where a run stands: status, current step, job, counters, last incident, judge wait. Defaults to the latest run."}, s.status)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_runs", Description: "The runs of the workspace, newest first."}, s.listRuns)
 	mcp.AddTool(server, &mcp.Tool{Name: "resume", Description: "Continue a stopped, escalated or interrupted run in the background. Refused for a finished run, a changed sheet or config, or a run another process drives."}, s.resume)
 	mcp.AddTool(server, &mcp.Tool{Name: "report", Description: "The report of a run (its summary from the run's state and events until the full report exists). Defaults to the latest run."}, s.report)
+	mcp.AddTool(server, &mcp.Tool{Name: "submit_verdict", Description: "Hand in the verdict for the judge round a run waits for (judge mode stop) and continue the run in the background. Read the round's request.md (status shows judge_wait) first."}, s.submitVerdict)
 	return server
 }
 
@@ -261,4 +264,62 @@ func (s *Server) report(_ context.Context, _ *mcp.CallToolRequest, args RunIDArg
 	}
 	text.WriteString("\nThis is the summary from the run's state and events; the full report (harness report) is planned.\n")
 	return nil, Report{RunID: run.ID, Report: capout.Escape(capout.TruncateBytes(text.String(), maxReportBytes), "\n\t")}, nil
+}
+
+// VerdictArgs are the arguments of submit_verdict.
+type VerdictArgs struct {
+	RunID   string `json:"run_id" jsonschema:"the run that waits for a verdict"`
+	Verdict string `json:"verdict" jsonschema:"APPROVED or CHANGES REQUIRED, exactly"`
+	Reasons string `json:"reasons,omitempty" jsonschema:"why; written under the verdict word in verdict.md"`
+	Fixes   string `json:"fixes,omitempty" jsonschema:"the text of a fixes.json (format: docs/runsheet.md), only with CHANGES REQUIRED"`
+}
+
+// Verdict is the answer of submit_verdict.
+type Verdict struct {
+	RunID string `json:"run_id"`
+	// Folder is the verdict folder the verdict was written to.
+	Folder string `json:"verdict_dir"`
+	Log    string `json:"log"`
+	Next   string `json:"next"`
+}
+
+// submitVerdict writes the verdict through engine.SubmitVerdict, the code of `harness verdict`
+// (it validates the fix list and takes the run lock, so a run that is driven refuses), and then
+// resumes the run in the background.
+func (s *Server) submitVerdict(_ context.Context, _ *mcp.CallToolRequest, args VerdictArgs) (*mcp.CallToolResult, Verdict, error) {
+	var approved bool
+	switch args.Verdict {
+	case engine.VerdictApproved:
+		approved = true
+	case engine.VerdictChangesRequired:
+	default:
+		return nil, Verdict{}, fmt.Errorf("verdict: must be exactly %q or %q", engine.VerdictApproved, engine.VerdictChangesRequired)
+	}
+	if args.RunID == "" {
+		return nil, Verdict{}, errors.New("run_id: required; list_runs shows the runs, status shows judge_wait")
+	}
+	if len(args.Reasons) > maxReasonBytes {
+		return nil, Verdict{}, fmt.Errorf("reasons: at most %d bytes", maxReasonBytes)
+	}
+	cfg, err := s.env.LoadConfig("")
+	if err != nil {
+		return nil, Verdict{}, err
+	}
+	if len(args.Fixes) > cfg.Limits.FixBytes {
+		return nil, Verdict{}, fmt.Errorf("fixes: %d bytes, over limits.fix_bytes (%d)", len(args.Fixes), cfg.Limits.FixBytes)
+	}
+	run, err := s.env.OpenRun(args.RunID)
+	if err != nil {
+		return nil, Verdict{}, err
+	}
+	reasons := capout.Escape(args.Reasons, "\n\t")
+	dir, err := engine.SubmitVerdict(run, cfg, approved, reasons, []byte(args.Fixes))
+	if err != nil {
+		return nil, Verdict{}, err
+	}
+	logPath, err := s.env.LaunchResume(cli.ResumeArgs{RunID: run.ID})
+	if err != nil {
+		return nil, Verdict{}, fmt.Errorf("the verdict is written to %s but the run did not continue: %w; continue it with the resume tool", dir, err)
+	}
+	return nil, Verdict{RunID: run.ID, Folder: dir, Log: logPath, Next: "follow the run with the status tool, run_id " + run.ID}, nil
 }

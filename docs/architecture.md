@@ -394,8 +394,8 @@ flowchart LR
   process group, killed at the end of the run. Each call is an `mcp_call` event.
 - **Server:** a coordinator starts runs (detached, gets the run id back), reads status and
   the run list, resumes runs and reads their summary. Inputs are validated and paths stay inside
-  the workspace. Handing in a judge verdict while a run waits in judge mode `stop` comes next
-  to these (`submit_verdict`); all writers take the run lock.
+  the workspace. `submit_verdict` hands in the judge verdict of a run that waits in judge mode
+  `stop` and resumes it in the background; all writers take the run lock.
 
 ## 8. The run folder
 

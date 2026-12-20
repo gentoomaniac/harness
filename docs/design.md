@@ -984,6 +984,16 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   - `report(run_id?)`: the full `report.md` (planned) does not exist yet, so the answer is the
     run's summary from its state and events (the status screen and the last 15 events,
     capped at 16 KB), and says so.
+  - `submit_verdict(run_id, verdict, reasons?, fixes?)`: `verdict` is exactly `APPROVED` or
+    `CHANGES REQUIRED`; `reasons` at most 4 KB (control characters escaped); `fixes` is the
+    text of a `fixes.json`, at most `limits.fix_bytes`, only with `CHANGES REQUIRED`. It calls
+    `engine.SubmitVerdict`, the code of `harness verdict`: the fix list is parsed and checked,
+    the verdict folder is the one `state.json` recorded for the round (never a client's path)
+    and must lie inside the workspace without a link, the run lock is taken (so a run that is
+    driven, or a run that waits for no verdict, refuses) and `fixes.json` is written before
+    `verdict.md`. Then it starts a detached `harness resume` and answers with the folder and
+    log. If only that second step fails, the error says the verdict is written and that the
+    `resume` tool continues the run.
   - A tool that cannot do what was asked answers with an error text (`isError`), not a protocol
     error; run ids go through `rundir.Open`, which refuses anything but a folder of the
     workspace's runs.

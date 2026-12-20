@@ -595,6 +595,13 @@ file is the mistake of round 2 again.
   person. Getting there meant splitting `Env.Run` (options, engine, detach) and giving
   `resume` a `--detach`. The server's own tests start the real binary: a mocked launcher would
   not have caught that a detached child needs the config next to the sheet.
+- **One code path for verdicts.** `submit_verdict` does not write files itself: it calls
+  `engine.SubmitVerdict`, so the MCP route has exactly the checks of `harness verdict` (fix list
+  parsed, round folder from `state.json` and inside the workspace, run lock). The only things it
+  adds are the ones a remote, untrusted caller needs: the exact verdict words, size caps and
+  escaped reasons. The verdict is written *before* the resume starts, so a failing resume leaves
+  a valid verdict and an error that names the `resume` tool; the opposite order would resume a
+  run that finds no verdict.
 - **Stdio servers are not under `commands.allow`.** The allowlist binds what a sheet or a model
   makes the harness start; an MCP server is started from the owner's config. Said in the docs so
   nobody reads the allowlist as a guarantee about MCP servers.
