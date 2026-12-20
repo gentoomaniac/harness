@@ -42,7 +42,7 @@ type workspace struct {
 }
 
 const (
-	configFile = "[workspace]\nroot = \".\"\n[commands]\nallow = [[\"cat\", \"*\"], [\"echo\", \"*\"]]\n[mcp]\nsheets = [\"hello.yaml\", \"look.yaml\", \"sub\", \"link.yaml\", \"nope.yaml\", \"harness/*/*.yaml\"]\n"
+	configFile = "[workspace]\nroot = \".\"\n[commands]\nallow = [[\"cat\", \"*\"], [\"echo\", \"*\"]]\n[limits]\ntriage = 0\n[mcp]\nsheets = [\"hello.yaml\", \"look.yaml\", \"sub\", \"link.yaml\", \"nope.yaml\", \"harness/*/*.yaml\"]\n"
 	helloSheet = "name: hello\nvars:\n  who: world\nsteps:\n  - id: greet\n    kind: command\n    command: echo hello ${who}\n    expect: {last_line: '^hello'}\n"
 	lookSheet  = "name: look\nsteps:\n  - id: look\n    kind: command\n    command: cat marker\n    expect: {last_line: '^ok$'}\n"
 )

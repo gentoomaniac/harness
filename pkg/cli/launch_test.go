@@ -63,7 +63,7 @@ func launchEnv(t *testing.T) (env Env, root, sheet string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := "[workspace]\nroot = \".\"\n[commands]\nallow = [[\"cat\", \"*\"]]\n"
+	config := "[workspace]\nroot = \".\"\n[commands]\nallow = [[\"cat\", \"*\"]]\n[limits]\ntriage = 0\n"
 	sheet = "name: launch\nsteps:\n  - id: look\n    kind: command\n    command: cat marker\n    expect: {last_line: '^ok$'}\n"
 	for name, content := range map[string]string{"harness.toml": config, "sheet.yaml": sheet} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {

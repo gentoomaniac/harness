@@ -168,6 +168,9 @@ author = "Test <test@example.com>"
 [commands]
 allow = [["./packet.sh"], ["./judge.sh", "*"], ["cat", "*"]]
 
+[limits]
+triage = 0
+
 [judge]
 mode = "call"
 command = "./judge.sh {packet} {verdict_dir}"
