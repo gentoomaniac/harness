@@ -926,9 +926,20 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   - The other users of `pathguard` (the run folder, `commit`) still check and use later. That
     race needs **another local process writing in the workspace at the same time**. The model
     can't win it: it has no shell and writes only through the file tools. The sheet's own
-    commands can write in the workspace, but they come from the sheet and the allowlist, which
-    the owner wrote and trusts. Running the harness next to hostile local writers needs a
-    container or a separate user, not more path checks.
+    commands can write in the workspace, and what they do is not trusted (see the trust
+    statement below). Without the sandbox that race stays open. With it (§14), a plain step's
+    container has ended before the harness touches the workspace again, so the only concurrent
+    writer is a long job still running, and while it runs the engine only waits (a
+    `long_command` step ends before the next step starts) and reads its own run folder, which
+    the container doesn't see. Another run in the same workspace would be a second writer, so
+    with the sandbox on a **workspace lock** (`harness/workspace.lock`, taken by every run,
+    resume and `harness mcp` launch) allows one active run per workspace. The lock alone ends
+    with the process, but a long job's container doesn't, so admission also reads
+    `harness/active.json` (the ids of every container of this workspace that may still run,
+    long jobs and plain attempts alike, written and fsynced before `podman start`, removed
+    only after its outcome is saved) and asks podman about each (an inspect that fails is
+    treated as still running: fail closed): while one still runs, only a resume of the run that owns it is
+    admitted; every other run, resume or `harness mcp` launch is refused with the job named.
 - **Protected paths for untrusted edits.** Two sources write files and are not the project's
   owner: a `fixes.json` (from a person, a remote judge, later MCP) and the model's `edit` tool.
   The owner's own `edit` steps are unaffected. Both go through `Guard.RelUntrustedEdit` /
@@ -939,7 +950,10 @@ answers with it). Without a model nothing changes: a failed step goes straight t
     `apply_fixes` `then` names, and the fix lists the sheet names (`fixes:`);
   - every file that matches a glob of `[mcp] sheets` (`Guard.ProtectGlobs`): `harness mcp` runs
     those as trusted sheets, so no run, whatever sheet it executes, may rewrite one. The glob
-    is matched when an edit is checked, so a file created later is covered too.
+    is matched when an edit is checked, so a file created later is covered too;
+  - the `[sandbox] containerfile` (task 4b): it is built into the image later commands run in.
+  The sandbox (§14) enforces the same list at the filesystem for commands: inside a container
+  every protected path is mounted read-only and `harness/` is hidden.
   The list is built in one place, `Engine.protectOwnFiles` (`pkg/engine/protect.go`); a name
   that needs a captured value (a `then` such as `${next}`) is added by the `apply_fixes` step
   when it runs, before any fix is planned, and if it cannot be resolved the step fails before it
@@ -958,9 +972,12 @@ answers with it). Without a model nothing changes: a failed step goes straight t
 - **Known limit:** descendants that leave the process group (`setsid`, daemonizing) are not
   tracked or killed; only cgroups would catch them, and they need system tooling (root or a
   delegated cgroup) that a plain user binary cannot assume.
-- **Known limit:** an allowed command (`make check`, a project script) can itself write
-  anywhere. R15 binds what the harness and the model do; the project's scripts are trusted as
-  written by their authors.
+- **Known limit (until the sandbox, §14):** an allowed command (`make check`, a project
+  script) can itself write anywhere. R15 binds what the harness and the model do. **Trust,
+  stated once:** the sheet is owner-trusted as instructions (which commands, in which order,
+  with which checks); what a command *does* is not, because the files it runs may have been
+  changed by a fix list or a model edit, and its output is untrusted text. The sandbox
+  (§14) is what enforces that; without it the gap stays.
 - The harness never installs software and never pushes.
 
 ## 8. MCP (R16)
@@ -1630,10 +1647,258 @@ not finished and `harness resume` continues it; chosen in task 2b because no oth
 Today the safety of commands rests on argv allowlists and deny lists (§7), process groups and
 `openat2` for the harness's own file access. That leaves known limits: a process that calls
 `setsid` escapes the group, a "no network" rule is a list of denied programs, and a path check
-can lose a race against another writer. A sandbox built from kernel features closes them, and
-it needs neither root nor a container runtime.
+can lose a race against another writer. A container closes them. **Decision (marco,
+2026-12-20):** commands run in containers of rootless podman, from an image the project
+chooses, never on the host root; the kernel-feature design below stays as the fallback for
+machines without a container runtime.
 
-### What this machine class offers (checked 2026-12-20 on a Linux 6.18 desktop)
+### Why images, not the host root
+
+A container that shares the host root would hand every command the whole host's tools, and
+podman can't do it cleanly anyway (`--rootfs /` needs a writable `/run/.containerenv`; an
+overlay over `/` is refused; both *checked* 2026-12-20). An image makes the toolbox explicit:
+what a step can run is what the image holds, the same on every machine, and pinned by image id.
+Where a project needs something on the host (a large toolchain, a data set), it lists the
+path as a **read-only mount**, a bridge that is visible in the config.
+
+### This machine (checked 2026-12-20)
+
+podman 6.1.4, rootless, cgroup v2 (`cpu memory pids` delegated to the user's service
+manager), `pasta` for user-mode networking. Other containers run here (a model server):
+the harness must never touch them.
+
+### Containers: one per attempt
+
+Every attempt of every step runs in a **container of its own**, plain commands included.
+Starting one costs about the same as an exec into a running container (0.15-0.27 s against
+0.18 s with rootless podman here, *checked* 2026-12-20), and a shared work container would
+leave holes the per-attempt container doesn't have (found by the design review, with probes):
+a killed `podman exec` client leaves its process running, a `setsid` escapee would live on
+and change the workspace under later steps, a resume would inherit a crashed run's
+processes, and per-step limits and OOM reports would not apply.
+
+```mermaid
+sequenceDiagram
+    participant E as engine
+    participant S as state.json
+    participant P as podman
+    participant C as container (podman-init as PID 1)
+    E->>S: phase launching: name, owner id, step, attempt
+    E->>P: create (pinned image id, mounts, flags, labels, k8s-file log under the run folder)
+    E->>S: phase started: full container id
+    E->>P: init (the runtime creates the container and its cgroup; no process runs yet)
+    E->>E: read memory.max, pids.max, cpu.max of its cgroup: all as requested, or stop here
+    E->>S: phase releasing
+    E->>P: start
+    P->>C: init starts the argv (no shell)
+    E->>S: phase running
+    C-->>P: command exits; init exits; every process left in the container dies
+    E->>P: inspect: ExitCode, FinishedAt, OOMKilled
+    E->>S: outcome saved (exit code, end time, oom)
+    E->>P: rm by full id
+```
+
+- **Phases** map onto the long-job handshake (§5): `launching` (name and owner id saved, no
+  container yet or one in `Created` state), `started` (full id saved), `releasing` (about to
+  start), `running`. On resume: no container, or one still in `Created`, never ran: remove it
+  (by id) and abandon the attempt as today; `running` or `exited` follow the existing
+  `releasing`/`running` rules; a container that is gone, or was reset by a reboot (created or
+  configured again), is `killed`. A crash in `launching` can leave a container whose id was
+  never saved: resume looks it up by its exact name, removes it only if its `harness.owner`
+  label is this run's owner id **and** it is still `Created` (it never ran), by the id just
+  found; anything else with that name is left alone and the attempt stops with an incident. The end time for the timeout ruling is `State.FinishedAt`.
+- **Plain and long steps differ only in waiting:** a plain step waits for the exit (with its
+  timeout); a long job is left running and waited on by the same `podman inspect` (PID file
+  and exit file are replaced by the container's state). A long job's container outlives the
+  harness; its status command runs in a container of its own, from the job's image.
+- **A watcher per long job:** the log and disk limits must hold while the harness is down, so
+  each long job gets `harness _watch <id>`, outside the container, run as a **transient
+  systemd user service** (`systemd-run --user --unit harness-watch-<owner>-<step>-<n>
+  --property Restart=always --property RestartSec=5 --property StartLimitIntervalSec=0`):
+  the user's service manager restarts it whenever it dies, without a limit, so the unit
+  never stays failed and a watcher is back within seconds even while no harness runs; without a reachable user manager the job doesn't start
+  (fail closed, `sandbox_unavailable`). It is started **before** the container: the
+  engine waits for the watcher's ready file (fsynced, with its PID) and only then runs
+  `podman start`; no ready file in time removes the container and fails the attempt. The
+  watcher polls the log's size and the workspace's free space every few seconds, stops the
+  container by its id when a limit is crossed and writes why into the run folder, and exits
+  when the container has ended (a clean exit, which `Restart=always` doesn't restart because
+  the watcher then removes its own unit with `systemctl --user stop`). The waiting engine and
+  every resume also check the unit is active and start it again if not. A resume
+  also checks the log size first.
+- **Stop and timeout:** save the abort intent, `podman stop -t 10 <id>` (SIGTERM to the init,
+  which forwards it; SIGKILL after 10 s), inspect, save the outcome, then remove. Evidence is
+  always saved before `rm`.
+- **Output:** conmon, outside the container, writes the k8s-file log to
+  `outputs/<step>-<n>.log`; the run folder is never mounted. **No `max-size`:** conmon cuts
+  an over-long log silently, keeping only the end with nothing that marks the cut
+  (*checked*: 200 lines with `max-size=2k` left lines 185-199, every record complete), so a
+  check like "no FAIL line" could pass on output whose failures were dropped. The harness
+  enforces `log_max` (default 64 MiB) itself: it watches the file's size while it waits and
+  stops the attempt when it grows past the limit, ending it as `resource_limit` with the log
+  marked incomplete. The 0700 run folder keeps conmon's 0640 log private; the harness sets it
+  to 0600 after the attempt. The log's lines carry a timestamp, the stream and a partial flag;
+  the harness decodes them with bounds: a line is joined from partial records up to 64 KiB
+  and cut there, and reading stops at the log budget. A cut or over-budget log is incomplete
+  evidence: `expect` fails rather than passing on part of the output.
+
+### Mounts and environment
+
+- The workspace at the same path as on the host, read-write (paths in logs and edits match).
+- On top, **read-only**: `.git` (hooks and config make the harness's own git run programs on
+  the host; a `.git` file of a worktree is followed and its git dir mounted read-only too),
+  the loaded `harness.toml`, the sheets, the fix lists, the `containerfile`, every protected
+  path of §7. **Identity, not only the mount:** a read-only file mount doesn't stop a
+  command from renaming the folder around it and putting another file at the same path, so
+  at run start the harness records device and inode of every protected path and of each
+  folder on the way to it in `harness/identities.json` (hidden from containers, kept across
+  runs), and checks them after every attempt, before `commit`, and **first thing** at every
+  run start, resume and `harness mcp` launch, under the workspace lock, so a crash between a
+  swap and its detection doesn't let a later run use the swapped file; a change
+  stops the run as a protected-path violation and **locks the workspace**: the harness
+  writes `harness/violation` (what changed, which run), and while it exists `harness mcp`
+  refuses to run any sheet and every `harness run` asks the owner to check the files and
+  clear it with `harness sandbox clear-violation`. So a swapped sheet can't be picked up by a
+  later run. `[mcp] sheets` globs must have a static folder
+  prefix (`sheets/*.yaml`, not `*.yaml` or `**/x.yaml`) when the sandbox is on, and those
+  folders are mounted read-only, so a command can't create a file that `harness mcp` would
+  later run as trusted. A protected path that doesn't exist yet (a `then` sheet named by a capture)
+  can't be bind-mounted: its parent folder is mounted read-only when it lies outside the
+  folders steps write, and otherwise the name is checked after every attempt, and a file
+  created there stops the run as a protected-path violation. `harness/` is **hidden** under an empty read-only tmpfs, so no command reads
+  another run's state, outputs or model records. A protected file with more than one hard
+  link is refused at run start (a link elsewhere in the workspace would be a writable alias);
+  new hard links across mounts fail with `EXDEV`.
+- The harness's own git calls on the host also run with `core.hooksPath=/dev/null`,
+  `core.fsmonitor=false` and without the system and global config (§7), as a second line.
+  What stays in effect is the repository's own `.git/config`, read-only inside; but
+  `.gitattributes` files in the tree are writable and select drivers that config defines.
+  So before `commit` the harness refuses to run git when the repository config defines
+  `filter.*.clean|smudge|process`, `diff.*.textconv`, `diff.*.command`, `merge.*.driver` or
+  an `include.path`/`includeIf` that points into the workspace, unless the config lists them
+  in `[sandbox] git_drivers` (owner-approved, e.g. git-lfs).
+- Each `[sandbox] mounts` entry read-only; each device with `--device`.
+- **Deny paths** (`workspace.deny`, §7) are hidden inside the workspace mount as well: each
+  path and each glob, expanded at run start, gets an empty read-only tmpfs over it (a
+  folder) or `/dev/null` (a file). A denied file with more than one hard link is refused at
+  run start, since its other name would show the same content. A deny-glob match that a command creates later is visible
+  only to commands, which made it; the harness's own file access keeps refusing it.
+- `/tmp`, `$HOME`, `XDG_CACHE_HOME` and `TMPDIR`: the container's own size-limited `/tmp`
+  (below), never the host's tmpfs; `keep-id` would otherwise point `$HOME` at a path that
+  doesn't exist on a read-only root.
+- Nothing else of the host: no `$HOME`, no `/run/user/<uid>`, no podman socket. **Unix
+  sockets:** a read-only mount does not stop `connect()`, so the workspace and every listed
+  mount are walked once at run start and a socket file in them stops the run with
+  `sandbox_unavailable` (naming it); the walk has a cap (`socket_walk_max`, default 200 000
+  entries), and a tree beyond it fails closed with a message to list its big folders in
+  `[sandbox] skip_walk` (folders the owner vouches for, such as `node_modules`; listed
+  next to the other waivers in every report); a socket a host process creates there later is outside
+  the threat model (the owner's own processes).
+
+### Flags, limits, network
+
+- `--init` (podman-init as PID 1: reaps, forwards signals; when the command exits it exits,
+  and the kernel ends everything left), `--userns keep-id`, `--cap-drop all`,
+  `--security-opt no-new-privileges`, `--read-only` root with `--tmpfs /run`, `--pull never`.
+- `--memory`, `--pids-limit`, `--cpus` per attempt, from the step or `[sandbox]`, so a step's
+  own limits apply and `OOMKilled` is that step's: `resource_limit`. Every requested control
+  must be in effect **before the command runs**: `podman init` has the runtime create the
+  container and its cgroup without starting the process; the harness reads the cgroup files
+  (`memory.max`, `pids.max`, `cpu.max` under the cgroup path `podman inspect` reports) and
+  only then starts it. A value that doesn't hold removes the container (by id) and stops the
+  step with `sandbox_unavailable`; the configuration of a created container alone doesn't
+  prove the runtime applied it.
+- **Disk:** the private `/tmp` is a `tmpfs` inside the container (`--tmpfs /tmp:size=<tmp_max>`,
+  default 1 GiB); its pages count against the container's memory limit, not the host's
+  `/tmp`. The writable workspace can't get a quota under rootless podman, so the harness
+  watches the free space of its filesystem while an attempt runs and stops it as
+  `resource_limit` when free space drops below `disk_min_free` (default 10 GiB) or the
+  workspace's filesystem use grew by more than `disk_max` (default 20 GiB) during the
+  attempt; both approximate, and stated as such. **Accepted limit:** without a quota, a fast
+  writer can pass the threshold by what it writes between two polls; a hard bound needs a
+  filesystem the owner sets up with a quota (a project-quota XFS or a size-limited volume for
+  the workspace), which the docs describe but the harness can't create. `--group-add keep-groups` only when devices are listed.
+- **Network:** `none` by default. `pasta`: user-mode networking that reaches the LAN, the
+  internet and host services bound to non-loopback addresses, but not the host's
+  `127.0.0.1` (*checked*: 127.0.0.1, 169.254.1.2 and the gateway closed for a server bound to
+  loopback). `host`: the host network including loopback, so the model server; a boundary
+  waiver, reported in the events and the report.
+
+### Ownership: only our containers
+
+- Each run gets a random **owner id** (`state.json`). Containers are named
+  `harness-<owner id>-<step>-<n>` and labelled `harness.owner=<owner id>` and
+  `harness.workspace=<hash of the workspace path>`.
+- The harness stops and removes containers **only by the full container id recorded in this
+  workspace's `state.json`**. Labels and names only narrow a listing: an image can carry any
+  label (image labels are copied into its containers; *checked*), so a label is never proof.
+- `harness sandbox clean` removes containers of this workspace's runs whose state says they
+  ended and whose run lock is free, again by recorded id.
+
+### Images
+
+- **Base image:** `images/base/Containerfile` in this repo: a small distribution image with
+  a shell, coreutils, `git` and `ca-certificates`. `harness sandbox build` builds it and tags
+  it `localhost/harness-base:<content hash>` and `:latest`. The user runs that once (it
+  downloads the distribution image); a run never pulls or builds.
+- **Project image:** `[sandbox] image` names any local image, or `[sandbox] containerfile`
+  (a protected path) is built by `harness sandbox build` into
+  `localhost/harness-<name>:<content hash>` and `:latest`. A step can set `image:`.
+- **Pinned:** at run start every image a sheet uses is resolved to its **image id**;
+  containers are created from that id, never from the tag, and with `--pull never`. The ids
+  go into `state.json` and the report; a resume creates new attempts from the same ids and
+  checks that a container it re-attaches to has the recorded image. A missing image is
+  `sandbox_unavailable` with the build command to run.
+
+### What stays outside
+
+The harness itself, its git commands (with the settings above), the model's file tools
+(`openat2`), and conmon. The harness talks to podman through the `podman` command (argv, no
+shell, output capped); no API socket is opened.
+
+### Rollout and the escape hatch
+
+- `harness sandbox check` lists: podman found and rootless, cgroup v2 with `cpu memory pids`
+  delegated, `pasta`, the configured images and their ids, and what each step would get;
+  `harness run --dry-run` shows the container of each step.
+- **Default on, fail closed:** a missing runtime, image or control stops the step with
+  `sandbox_unavailable` and what to do. `[sandbox] mode = "off"` turns it off for all steps,
+  a step's `sandbox: off` for one; either is reported in every run's events and summary.
+- Tests that need podman skip with a clear message where it is missing; they use a tiny test
+  image built from the repo and never pull from a registry.
+
+### Config
+
+```toml
+[sandbox]
+mode = "on"                 # on | off   (a step may set `sandbox: off`)
+backend = "podman"          # podman | native (the fallback below, when built)
+image = "localhost/harness-base:latest"   # or:
+# containerfile = "Containerfile.harness" # built by `harness sandbox build`; protected
+network = "none"            # none | pasta | host (a step may set its own)
+tmp_max = "1G"              # the container's own /tmp (tmpfs, counts against memory_max)
+disk_min_free = "10G"       # stop an attempt when the workspace's filesystem gets this full
+disk_max = "20G"            # or when it grew this much during one attempt
+git_drivers = []            # owner-approved git filters/drivers, e.g. ["lfs"]
+mounts = []                 # read-only host paths, e.g. ["/opt/toolchain"]
+devices = []                # e.g. ["/dev/dri", "/dev/kfd"] for GPU jobs
+memory_max = "8G"
+pids_max = 512
+cpus = 4
+log_max = "64M"             # log size per attempt, enforced by the harness (not conmon)
+socket_walk_max = 200000    # entries walked for unix sockets at run start
+skip_walk = []              # folders the socket walk skips, e.g. ["node_modules"]
+```
+
+A step may set `image`, `network`, `devices`, `memory_max`, `pids_max` and `cpus` for itself.
+
+### Fallback: the native backend (kernel features, no container runtime)
+
+Designed and reviewed before the decision for images; built only if a machine without a
+container runtime needs it. It gives the same guarantees with the host's root read-only
+instead of an image.
+
+#### What this machine class offers (checked 2026-12-20 on a Linux 6.18 desktop)
 
 | Feature | Status | Use |
 |---|---|---|
@@ -1645,7 +1910,7 @@ it needs neither root nor a container runtime.
 | Landlock | compiled in but *not active* (not in the LSM list) | optional extra layer once the boot command line enables it |
 | distributions that block unprivileged user namespaces (e.g. Ubuntu 24.04 through AppArmor, also its CI runners) | *expected* | `harness sandbox check` says so; tests skip cleanly there |
 
-### Process tree of a sandboxed command
+#### Process tree of a sandboxed command
 
 ```mermaid
 sequenceDiagram
@@ -1690,7 +1955,7 @@ supervisor instead of `_job`; the engine reads its output and exit status as tod
   SIGTERM/SIGINT/SIGHUP to the command, reaps every child, and exits with the command's status
   (signal deaths as 128+n). When it exits the kernel kills everything left in the namespace.
 
-### The filesystem view
+#### The filesystem view
 
 1. Bind `/` recursively into a new root and make it read-only with
    `mount_setattr(AT_RECURSIVE, MOUNT_ATTR_RDONLY)`. It only adds flags, so the mount flags the
@@ -1712,14 +1977,14 @@ supervisor instead of `_job`; the engine reads its output and exit status as tod
 8. Read-only bind mounts don't stop `connect()` on a unix socket; that's why sockets are hidden,
    not just made read-only.
 
-### Network
+#### Network
 
 A fresh network namespace has only `lo`; the shim brings it up. So `network = "none"` means
 no network **including the host's loopback**: a local model server on `127.0.0.1` is not
 reachable from a command (the model is called by the harness itself, outside, so that's
 fine). A step that needs the network sets `network: host` (the event says so).
 
-### cgroups through systemd
+#### cgroups through systemd
 
 The harness usually runs inside a terminal's scope that already holds processes, where the
 kernel forbids enabling controllers (and an ssh session's scope isn't delegated at all).
@@ -1735,12 +2000,12 @@ the supervisor records the end and exits, and the empty scope ends. A step over 
 reachable user manager (some ssh sessions, containers) the cgroup part is unavailable: fail
 closed, or `cgroups = "off"` explicitly.
 
-### What stays outside
+#### What stays outside
 
 The harness's own git commands (commit), the model's file tools (already `openat2`), and the
 `_job` wrapper. Status commands of a long job run in a sandbox of their own with the same view.
 
-### Rollout and the escape hatch
+#### Rollout and the escape hatch
 
 - `harness sandbox check` (a doctor command) lists every feature, whether it works here, and
   what the config would do; `harness run --dry-run` shows the sandbox of each step.
@@ -1749,7 +2014,7 @@ The harness's own git commands (commit), the model's file tools (already `openat
   `sandbox: off` for one step; either is reported in every run's events and summary.
 - Tests that need user namespaces skip with a clear message where the system blocks them.
 
-### Config
+#### Config
 
 ```toml
 [sandbox]

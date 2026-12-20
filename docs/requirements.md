@@ -304,29 +304,45 @@ loop: **data → adapter → evaluation → profile**.
   trainer command and version, chat template, metrics against the base, status `trained`,
   `promoted` or `rejected`), so a result can be traced and reproduced.
 
-### R23. Sandboxed commands (added 2026-12-20)
-Every command and job the harness starts runs in a sandbox built from kernel features only
-(no container runtime, no root): its own user, mount, PID, IPC and UTS namespaces, and a
-network namespace without interfaces unless the step allows the network.
-- **Filesystem:** the workspace is the only writable tree (bound read-write, or as an overlay
-  whose changes the harness lands); the rest of the host is read-only, recursively; `/tmp` is
-  a private folder under the user's cache, never the host `/tmp`; `/dev` is fresh, with
-  configured devices (for example GPU devices) bound in explicitly; deny paths and the user's
-  runtime sockets (`/run/user/<uid>`: session bus, service manager, agents) are hidden, so a
-  command can't escape through them; the harness's own run files are not writable from inside.
-- **Processes:** the sandbox shim is PID 1 of the command's PID namespace (forwards signals,
-  reaps children); the command runs without capabilities and with `no_new_privs`.
-- **Resources:** each attempt gets its own cgroup (v2, through a transient unit of the user's
-  service manager) with memory, CPU and process limits from the config or the step; stopping
-  a job kills the whole cgroup, so no process escapes it, and closing the terminal doesn't
-  kill a detached job.
-- **Resume:** a detached job keeps running in its sandbox across harness restarts; the harness
-  re-attaches through the cgroup recorded in `state.json`.
-- **Fail closed:** if a requested sandbox feature is missing, the command does not run (a clear
-  error that names the feature), unless the config sets `[sandbox] mode = "off"` (or a step
-  `sandbox: off`) explicitly, which every run then reports. `harness sandbox check` shows what
-  works on the machine.
-- **Optional layers:** Landlock and seccomp filters where the kernel has them active.
+### R23. Sandboxed commands (added 2026-12-20, revised the same day: container images first)
+Every command and job the harness starts runs in a container of a rootless container runtime
+(podman), from an **image the project chooses**, never on the host root (marco, 2026-12-20).
+- **The image is the toolbox:** the harness ships a small base image definition; a project
+  names its own image in `harness.toml` (or a Containerfile the harness builds), usually
+  `FROM` the base with its tools added. A step may name another image (a special toolchain).
+  Images are pinned by digest; the digest goes into the run's state and report.
+- **Filesystem:** the workspace is the only writable tree (bound read-write at the same path
+  as on the host); the image's root is read-only; `/tmp` is a private folder under the user's
+  cache; the workspace's `harness/` folder is read-only and the run folder is not mounted, so
+  a command can't touch the run's own files; host paths a project needs (a toolchain, a data
+  set) are bound in **read-only**, only when listed; devices (for example GPU devices) only
+  when listed. No container runtime socket and none of the user's runtime sockets are mounted.
+- **A container per attempt:** every attempt of every step runs in a container of its own
+  (starting one costs about as much as an exec into a running one); when the command ends,
+  everything it started ends with the container. A long job's container outlives the harness
+  and is re-attached on resume. Protected files (git metadata, the config, the sheets, the fix
+  lists, the image's Containerfile) are read-only inside, and the harness's run files are not
+  visible at all.
+- **Processes and privileges:** no capabilities, `no-new-privileges`, an init as PID 1 that
+  reaps and forwards signals; the user's uid inside (`keep-id`), so files in the workspace
+  keep their owner.
+- **Resources:** memory, CPU, process and disk limits from the config or the step, checked to
+  be in effect; stopping a job stops its container, which kills every process in it (also
+  ones that called `setsid`).
+- **Network:** none by default; a step may ask for user-mode networking (no host loopback) or
+  the host network (a waiver, reported).
+- **One active run per workspace** when the sandbox is on, so no other run writes while a
+  job runs; the identity of protected files is checked at every start.
+- **Only its own containers:** the harness stops or removes only containers whose full id it
+  recorded in this workspace's state; labels and names only narrow a listing, since an image
+  can carry any label. Other containers on the machine (a model server, say) are never
+  touched.
+- **Fail closed:** without a working runtime or image the command does not run (a clear error
+  that names what is missing), unless `[sandbox] mode = "off"` (or a step's `sandbox: off`)
+  says so explicitly, which every run then reports. `harness sandbox check` shows what works.
+- **Native fallback (later):** the same guarantees from kernel features directly (namespaces,
+  cgroups through the user's service manager) for machines without a container runtime;
+  designed (design §14), built only when needed.
 
 ### R24. Model size sets the limits (added 2026-12-20)
 The harness serves local models of any size, so what a model may do comes from its **model
@@ -405,14 +421,25 @@ profile** (R21), not from constants tuned for one size:
 16. **Evaluation gate:** with a fake trainer and a replay model, an adapter that scores below the
     base is rejected and one that beats it by the margin is promoted and registered as a
     profile.
-17. **Sandbox:** a command that tries to write outside the workspace (also under `$HOME`), to
-    a deny path, or to the run's `state.json`, to open a network connection, to reach the
-    user's session bus (e.g. `systemd-run --user`), or to leave a `setsid` background process
-    behind fails in each case; the workspace write lands; `/tmp` is private; a job over its
-    memory limit is killed and reported as `resource_limit`; a detached job keeps running
-    across a harness restart and is killed completely when its step times out; a missing
-    feature stops the step with `sandbox_unavailable`, and `mode = "off"` runs it and is
-    reported.
+17. **Sandbox:** in a test image, a command that tries to write outside the workspace (also
+    under `$HOME`), to `.git` (a hook), `harness.toml` or a sheet, to a read-only host mount,
+    to read the run's `state.json`, to open a network connection, to reach the user's session
+    bus or the container runtime's socket, or to leave a `setsid` background process behind
+    fails in each case (the process is gone before the next step starts); the workspace write
+    lands with the user as owner; `/tmp` is private; a job over its memory limit is reported
+    as `resource_limit`; a detached job keeps running across a harness restart and is killed
+    completely when its step times out; a crash between creating and starting a container
+    neither loses the attempt nor runs it twice; a container whose id is not in the state,
+    even one with the harness's labels, is never stopped or removed; a log over its budget
+    fails the step's check; a moved image tag doesn't change the image a resumed run uses; a
+    socket file in the workspace stops the run; a command that renames the folder of a
+    protected file and puts another one in its place, or creates a file matching `[mcp]
+    sheets`, stops the run; a command over its pids or CPU limit is held to it (fork fails,
+    CPU throttled), and a limit the runtime did not apply stops the step; a command that fills
+    the disk past `disk_min_free` is stopped; a crash at each launch phase (before create,
+    after create, after saving the id, after start) resumes without losing or repeating the
+    attempt; a missing runtime or image stops the step with `sandbox_unavailable`, and
+    `mode = "off"` runs it and is reported.
 
 ### Model profiles (R24)
 

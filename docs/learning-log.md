@@ -4,6 +4,31 @@ Decisions, experiments and lessons while building the harness, newest first. Eac
 what, why, and (for experiments) what we saw. Claims are *checked* (seen, with how) or
 *expected* (not yet seen).
 
+## 2026-12-20: the sandbox becomes a container image
+
+- **Decision** (marco): commands run in rootless podman containers from an image the project
+  chooses, not on the host root; a project can supply its own image (or a Containerfile)
+  to add its tools. The kernel-feature design written earlier the same day stays as the
+  fallback.
+- **Why images:** podman can't share the host root cleanly (`--rootfs /` needs a writable
+  `/run/.containerenv`, an overlay over `/` is refused; *checked*), and an image makes the
+  toolbox explicit and the same on every machine. Host paths a project needs are read-only
+  mounts listed in the config: a visible bridge, not an implicit one.
+- **Split, first draft and revision:** the first draft shared one work container per run for
+  plain commands (exec assumed cheaper than a start) and gave long jobs their own. The design
+  review probed it and found a killed `podman exec` client leaves its process running,
+  `setsid` escapees outlive the command, a resume inherits a crashed run's processes, and
+  per-step limits can't apply. Measured: a container start 0.15-0.27 s, an exec 0.18 s
+  (*checked*). So every attempt gets its own container; the static build for an exec entry
+  is not needed any more.
+- **Also from the reviews:** the writable workspace held `.git`, whose hooks the harness's
+  own host-side `git commit` would run, so `.git` and all protected paths are read-only
+  inside; a read-only `harness/` still showed run files, so it is hidden; image labels are
+  copied into containers, so a label never proves a container is ours: only recorded ids do.
+- **Expected, not yet seen:** whether conmon's k8s-file log with `max-size` is enough for the
+  long-job `expect` checks (they read the whole log), `--memory` and `OOMKilled` under this
+  rootless setup, and `keep-groups` with GPU devices.
+
 ## 2026-12-20: local means any size (R24)
 
 - **Why** (marco): the plans read as if the harness were only for 3B-7B models, because the live
