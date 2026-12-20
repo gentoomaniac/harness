@@ -72,12 +72,7 @@ func (e *Engine) runCommitStep(ctx context.Context, step runsheet.Step, attempt 
 	}
 	defer log.Close()
 
-	name, email := e.opts.Config.Git.Identity()
-	env := []string{
-		"GIT_LITERAL_PATHSPECS=1",
-		"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email,
-		"GIT_COMMITTER_NAME=" + name, "GIT_COMMITTER_EMAIL=" + email,
-	}
+	env := e.gitEnv()
 	git := func(args ...string) (gitRun, error) {
 		argv := append([]string{"git"}, args...)
 		if err := e.event(rundir.EventCommand, step.ID, attempt, map[string]any{"command": strings.Join(argv, " "), "log": logPath}); err != nil {
@@ -166,6 +161,17 @@ func (e *Engine) runCommitStep(ctx context.Context, step runsheet.Step, attempt 
 		return fail(commit, fmt.Sprintf("git commit: exit code %d", commit.result.ExitCode)), unstage()
 	}
 	return stepResult{Command: description, LogPath: logPath}, nil
+}
+
+// gitEnv is the environment of the harness's own git commands: paths are literal, and the
+// author and committer come from [git] author.
+func (e *Engine) gitEnv() []string {
+	name, email := e.opts.Config.Git.Identity()
+	return []string{
+		"GIT_LITERAL_PATHSPECS=1",
+		"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email,
+		"GIT_COMMITTER_NAME=" + name, "GIT_COMMITTER_EMAIL=" + email,
+	}
 }
 
 // stagedNames returns the paths of `git diff --name-only -z` output, relative to the

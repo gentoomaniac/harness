@@ -269,4 +269,5 @@ sheet file, start time, duration.
 | `lock` | held by the process that drives the run |
 | `model/<step>-<n>.json` | one model call: the tool definitions, the whole conversation (system prompt, every message and tool call), tokens and timings per answer, the model's name, digest and chat template if the server tells, nudges and the outcome. Kept as future training data |
 | `judge/round-<n>/` | one judge round: `request.md` (what the judge decides), and, unless `judge.verdict_dir` moves them, `verdict.md` and `fixes.json` |
+| `fixes/round-<n>/` | the transaction of an `apply_fixes` step: `txn.json` (how far it got) and `backup/` (the original of every file it may change; the folder to look in after a `recovery_required` escalation) |
 | `report.md` | the report (a later task) |

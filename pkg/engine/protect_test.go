@@ -12,7 +12,7 @@ import (
 
 // exactFix is a fix list with one exact edit.
 func exactFix(file, old, new string) string {
-	return fmt.Sprintf(`{"edits": [{"file": %q, "old": %q, "new": %q}]}`, file, old, new)
+	return fmt.Sprintf(`{"steps": [{"id": "a", "kind": "edit", "file": %q, "old": %q, "new": %q}]}`, file, old, new)
 }
 
 // A fix list is untrusted: it may not change what drives the run, whatever else the guard allows.

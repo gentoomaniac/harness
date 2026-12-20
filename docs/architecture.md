@@ -213,6 +213,36 @@ flowchart TD
     Person(["person or tool:<br/>harness verdict, then<br/>harness resume"]) -.-> Read
 ```
 
+### Applying a fix list (apply_fixes)
+
+The step changes the project's files and then commits them, so it runs in a transaction kept in
+`<run>/fixes/round-<n>/` (`txn.json` and the originals in `backup/`). The phase is written after
+each stage; a resume looks at it first.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Backup: fix list valid, all exact edits fit in memory
+    Backup --> applying: originals copied and fsynced, then txn.json
+    applying --> applied: exact edits written, edit_from_words steps and their verify done
+    applied --> verified: the step's own verify passed
+    verified --> committing: HEAD recorded, net-changed files only
+    committing --> committed: git commit made (trailer Harness-Run)
+    verified --> committed: nothing changed, nothing to commit
+    applying --> rolled_back: any failure, every file restored from backup
+    applied --> rolled_back: any failure
+    verified --> rolled_back: any failure
+    committing --> rolled_back: commit failed
+    rolled_back --> [*]: step fails, retry starts afresh
+    committed --> [*]: step passes, pending_fixes cleared
+
+    note right of applying
+        A resume in applying, applied or verified restores every file
+        and starts over. In committing it checks HEAD for the trailer:
+        found means committed, else unstage, restore, start over.
+        A restore that fails: recovery_required, no retry, no triage.
+    end note
+```
+
 ## 4. Long jobs: detached, crash-safe, never polled by the model
 
 A full run can take hours, so the harness starts it detached and waits for events. The model is

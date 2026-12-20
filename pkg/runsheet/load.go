@@ -2,7 +2,6 @@ package runsheet
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -96,67 +95,4 @@ func (s *Sheet) validate() error {
 		}
 	}
 	return joinProblems(problems)
-}
-
-// FixList is a fixes.json: the exact edits a judge asks for. The file comes from outside the
-// harness (a person, a model, a tool), so ParseFixList checks everything and ignores fields it
-// does not know.
-type FixList struct {
-	Edits []FixEdit
-}
-
-// FixEdit replaces the one occurrence of Old in File by New. Reason says why, for the people
-// who read the fix list; the harness does not use it.
-type FixEdit struct {
-	File, Old, New, Reason string
-}
-
-// ParseFixList reads a fixes.json: {"edits": [{"file": "", "old": "", "new": "", "reason": ""}]}
-// with 1 to maxEdits edits. `file`, `old` and `new` are required (`new` may be empty, which
-// deletes the text; `old` may not, nor may it equal `new`); `reason` is optional. Every problem
-// found is reported, each naming the edit.
-func ParseFixList(data []byte, maxEdits int) (*FixList, error) {
-	var raw struct {
-		Edits []struct {
-			File   *string `json:"file"`
-			Old    *string `json:"old"`
-			New    *string `json:"new"`
-			Reason string  `json:"reason"`
-		} `json:"edits"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, err
-	}
-	var problems []string
-	switch {
-	case len(raw.Edits) == 0:
-		problems = append(problems, "edits: at least one edit is required")
-	case len(raw.Edits) > maxEdits:
-		problems = append(problems, fmt.Sprintf("edits: %d edits are more than the limit of %d", len(raw.Edits), maxEdits))
-	}
-	var list FixList
-	for i, edit := range raw.Edits {
-		where := fmt.Sprintf("edits[%d]", i)
-		known := len(problems)
-		if edit.File == nil || *edit.File == "" {
-			problems = append(problems, where+": file: required")
-		}
-		if edit.Old == nil || *edit.Old == "" {
-			problems = append(problems, where+": old: required, not empty")
-		}
-		if edit.New == nil {
-			problems = append(problems, where+": new: required (an empty string deletes the text)")
-		}
-		if len(problems) > known {
-			continue
-		}
-		if *edit.Old == *edit.New {
-			problems = append(problems, where+": old and new are the same: nothing would change")
-		}
-		list.Edits = append(list.Edits, FixEdit{File: *edit.File, Old: *edit.Old, New: *edit.New, Reason: edit.Reason})
-	}
-	if err := joinProblems(problems); err != nil {
-		return nil, err
-	}
-	return &list, nil
 }

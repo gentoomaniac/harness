@@ -37,7 +37,7 @@ model never decides that a step passed: only `expect` does. See `[model]` in
 `report` has one field: `failure_names` maps a failure type (`expect_failed`,
 `stale_or_not_fresh`, `timeout`, `killed`, `limit`, `check_failed`, `refused`, `capture_failed`,
 `edit_failed`, `commit_failed`, `job_failed`, `status_unreliable`, `no_finish_step`,
-`invalid_answer`, `awaiting_verdict`, `judge_failed`, `judge_rejected`, `judge_rounds_exhausted`, `fixes_not_applied`) to the sheet's own name, e.g. `expect_failed: F3`.
+`invalid_answer`, `awaiting_verdict`, `judge_failed`, `judge_rejected`, `judge_rounds_exhausted`, `fixes_not_applied`, `recovery_required`) to the sheet's own name, e.g. `expect_failed: F3`.
 
 ## Variables
 
@@ -266,43 +266,71 @@ see `examples/judge`), or a resume after an escalation. The round number lives i
 
 ### `apply_fixes`
 
-Applies the fix list a judge returned: exact edits, all or none, then the step's `verify`, then
-an optional commit of the changed files.
-
-The edits are applied all or none: every `old` text must occur exactly once in its file (after
-the edits before it on the same file), and every path must pass the same checks as an `edit`
-step's. If one edit does not fit, no file is touched and the step fails as `edit_failed` (or
-`refused` for a path), naming the edit by number. If `verify` or the commit fails, the files
-are put back, so a retry starts clean. The commit holds exactly the changed files (the rules
-of the `commit` step apply, including that none of them may have staged changes).
+Applies the fix list a judge returned: the exact edits, the edits the model makes from words,
+the checks, and one commit of the files that really changed.
 
 | Field | Meaning |
 |---|---|
 | `fixes` | path of a `fixes.json`; empty (the usual case) means the fix list of the last judge verdict, and a step with no fix list to apply passes without doing anything |
-| `verify` | a `command` with its `expect`, run after the edits; if it fails the edits are undone |
-| `commit_message` | commit exactly the changed files with this message; no message, no commit |
-| `then` | path of the follow-up run sheet (planned; a sheet that sets it is refused for now) |
+| `verify` | a `command` with its `expect`, run after all edits; if it fails everything is undone |
+| `commit_message` | the commit message if the fix list brings none (default `Apply the judge's fixes`); the harness adds a trailer line `Harness-Run: <run id> round <n>` |
+| `then` | path of a follow-up run sheet (planned; a sheet that sets it is refused for now) |
+
+What happens, in order:
+
+1. All `edit` steps of the list are checked together, all or none: every `old` must occur exactly
+   once in its file (after the edits before it on the same file), and every path must pass the
+   checks of an `edit` step plus the protected paths below. If one does not fit, no file is
+   touched and the step fails as `edit_failed`, naming the edit by number.
+2. The originals of all files the list may touch are copied into the run folder
+   (`fixes/round-<n>/backup/`), then the exact edits are written.
+3. Each `edit_from_words` step of the list runs through the model with its own `verify`, like
+   the sheet's kind of that name (needs a model in the config).
+4. The step's own `verify` runs.
+5. **One commit** of exactly the files whose content differs from the original in the end. A file
+   whose edits cancel out is not committed; if nothing changed there is no commit. The workspace
+   must be a git repository.
+
+If anything after step 2 fails (a `verify`, the model, the commit), every file is put back from
+its backup, so a retry or a person starts from the files as they were. If the harness dies in
+the middle, `harness resume` does the same first: it puts the files back (or, if the commit was
+made, goes on from it) and runs the step again. Files that cannot be put back make the step fail
+as `recovery_required`: it is never retried or triaged, the incident names the backup folder,
+and `harness resume` tries again once you fixed the cause. Unlike the sheet, a fix list is not
+trusted, so these paths are refused: any path with a `.git` component, the workspace's
+`harness/` folder, `harness.toml`, the run sheet and the sheets `then` starts, the fix list and
+the verdict files. Details: [design.md](design.md) §5 and §7.
 
 #### `fixes.json`
 
 The judge's fix list is a JSON file from outside the harness, so it is checked strictly where
 it matters and ignored where it does not: fields the harness does not know are ignored, a
-missing or wrong-typed required field rejects the whole file, and nothing is applied then.
+missing or wrong-typed required field rejects the whole file, and nothing is applied then. It is
+a list of run-sheet steps, of the kinds `edit` (an exact replacement) and `edit_from_words`, in
+the same format, and an optional commit message:
 
 ```json
-{"edits": [
-  {"file": "docs/widget.md", "old": "teh", "new": "the", "reason": "typo"},
-  {"file": "src/main.go", "old": "debug := true\n", "new": ""}
-]}
+{"steps": [
+  {"id": "typo", "kind": "edit", "file": "docs/widget.md", "old": "teh", "new": "the"},
+  {"id": "debug", "kind": "edit", "file": "src/main.go", "old": "debug := true\n", "new": ""},
+  {"id": "rename", "kind": "edit_from_words", "instruction": "Rename the widget in the intro",
+   "files": ["docs/intro.md"], "verify": {"command": "make check", "expect": {"last_line": "^OK$"}}}
+], "commit_message": "Fix the typos the judge found"}
 ```
 
 | Field | Meaning |
 |---|---|
-| `edits` | required; 1 to `limits.fixes_per_round` edits, applied in order |
-| `file` | required; path in the workspace, relative to the working directory; the usual path rules apply (inside the workspace root, not denied) |
-| `old` | required, not empty; must occur exactly once in the file (after the edits before it) |
-| `new` | required; may be empty to delete `old`; not equal to `old` |
-| `reason` | optional, for people |
+| `steps` | required; 1 to `limits.fixes_per_round` steps, each with an `id` (1-64 letters, digits, `_`, `-`; unique) |
+| `commit_message` | optional, at most 1000 bytes; it wins over the step's `commit_message` |
+| `kind` | `edit` or `edit_from_words`; any other kind is refused |
+| `edit`: `file`, `old`, `new` | `file` is a path in the workspace, relative to the working directory; `old` is required, not empty, and occurs exactly once; `new` is required, may be empty (deletes `old`) and differs from `old` |
+| `edit_from_words`: `instruction`, `files`, `anchor`, `verify` | as in the run sheet; `verify` is required |
+| `verify` | on an `edit`, optional; a command that must match the `commands.allow` list like any other |
+
+`on_fail`, `retries` and `timeout` of a step are ignored (the `apply_fixes` step's apply), and
+`known_fixes`, `capture` and `model_tools` are refused. Variables (`${x}`) are not expanded in a
+fix list. A fix list in the old `{"edits": [...]}` format is rejected: write each edit as a step
+of kind `edit`.
 
 ### `report` (planned)
 

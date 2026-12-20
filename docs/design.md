@@ -128,11 +128,17 @@ Details fixed in `pkg/expect` and `pkg/capout`:
 
 Details fixed in `pkg/runsheet`:
 - One flat `Step` type serves all kinds; unknown fields are errors in a sheet. `fixes.json` is
-  different, it comes from outside the harness (a judge, a person, a tool): `{"edits": [{"file",
-  "old", "new", "reason"}]}`, parsed by `ParseFixList`, which ignores unknown fields, rejects a
-  missing required field or a wrong type (and so the whole file), and caps the number of edits.
-  It holds exact edits only: a model-made edit (`edit_from_words`) is not something to take
-  from an untrusted file, and the commit message is the sheet's, not the file's.
+  different, it comes from outside the harness (a judge, a person, a tool): `{"steps": [...],
+  "commit_message": "..."}` (R9). `ParseFixList` reads the steps as R1 steps of kind `edit` and
+  `edit_from_words` only and checks them with the sheet's own rules (`validateStep`: ids that
+  name files, the fields of the kind, `verify` required for `edit_from_words`), plus: `new` of an
+  `edit` must be present (`Step.New` cannot tell missing from empty, so the raw JSON is looked
+  at) and differ from `old`; `known_fixes`, `capture` and `model_tools` are refused; at most
+  `limits.fixes_per_round` steps and a commit message of at most 1000 bytes. Unknown JSON
+  fields are ignored; a missing required field or a wrong type rejects the whole file. The steps
+  come back with defaults filled in and regexes compiled but **variables not expanded**: the
+  list is data, so `${x}` in it is text. `on_fail`, `retries` and `timeout` of a fix step are
+  not used, the `apply_fixes` step's timeout applies.
 - `on_fail: retry` needs `retries > 0`. `capture` is allowed on `command` and `long_command`.
   `known_fixes` entries are `command` or `edit` steps and need no `id`. Step ids (1-64
   letters, digits, `_`, `-`) and the keys of `known_fixes` (`^[a-z0-9][a-z0-9_-]{0,63}$`) name
@@ -287,7 +293,7 @@ for each step from state.current:
   (counted as a retry); `escalate`, `done`, a failing Triager and an unknown fix all end the
   step. Then `on_fail: stop` stops the run (`stopped`, exit 2) and the others escalate.
 - **Failure reasons** (event `step_end.reason`, incident, `Outcome.Reason`): the judge's
-  `awaiting_verdict`, `judge_failed`, `judge_rejected`, `judge_rounds_exhausted` and `fixes_not_applied` (see
+  `awaiting_verdict`, `judge_failed`, `judge_rejected`, `judge_rounds_exhausted`, `fixes_not_applied` and `recovery_required` (see
   "Judge and fix lists" below), `expect_failed`,
   `timeout`, `refused` (policy or parse error; the reason is in the incident),
   `capture_failed`, `edit_failed`, `commit_failed`, `job_failed` (a `fail` pattern, or the job
@@ -514,20 +520,58 @@ or wrongly typed required field is invalid.
   tool `submit_verdict`, §8): it takes the run lock, needs `judge_wait` in the state, checks the
   fix list, and writes `fixes.json` (or removes an older one) and then `verdict.md`. It does not
   resume.
-- `apply_fixes` (as built, task 4) reads the fix list (`fixes`), applies its exact edits with
-  `tools.ApplyEdits` (all or none, §6 `pkg/tools`), runs the step's `verify`, and, when the
-  step has a `commit_message`, commits exactly the changed files through the `commit` kind
-  (which runs `git add -- <files>` and `git commit` internally, not through the allowlisted
-  argv path where both are denied). Any failure after the edits (verify, commit) undoes them,
-  so a retry or a person starts from the files as they were. A missing `old` text, a text that
-  occurs twice, a path the guard refuses, a file over `limits.fix_bytes`, a list that is not
-  valid or longer than `limits.fixes_per_round` fail the step as `edit_failed` (or `refused`
-  for a path) before any file is touched, and the incident names the edit by number.
-  Planned: `then` starts a follow-up sheet as a **new run** whose `state.json` names its
-  `parent` run; the parent ends `done` with `followup=<id>`, the judge round counter is
-  carried over the chain, and a `STALE` status right after the commit is the expected
-  pre-state of that follow-up run (rule 1 above). Until then `then` is refused when the engine
-  starts.
+- **`apply_fixes` (as built)** applies a fix list (R9) in a persistent transaction, so that
+  a failure puts every file back and a crash is repaired on resume. Order: the list is read
+  (`tools.ReadFile`: bounded, no link, one hard link) and parsed; all exact `edit` steps are
+  planned in memory (`tools.PlanEdits`: each `old` exactly once in the result of the edits before
+  it; a path the guard or the protected list (§7) refuses, a file over `limits.fix_bytes`, or
+  an edit that does not fit ends the step as `edit_failed` naming the edit, **before** anything
+  is backed up or written); the files of the exact edits and of the `files` of the
+  `edit_from_words` steps are resolved once and backed up; the exact edits are written; each
+  exact step's own `verify` runs; each `edit_from_words` step runs through the model agent
+  (`runEditFromWordsStep`, with its `verify`, id `<apply step>-<fix id>`); the step's own `verify`
+  runs; then **one commit of exactly the net-changed files**: every file is read back and
+  compared with its original by checksum, and a file whose edits cancel out is not committed;
+  when nothing changed at all there is no commit. The message is the list's `commit_message`,
+  else the step's, else "Apply the judge's fixes", followed by a blank line and the trailer
+  `Harness-Run: <run id> round <n>`. The commit goes through the `commit` kind (`git add --`
+  and `git commit` inside the harness, not through the allowlisted argv path where both are
+  denied). The commit list is the apply result, not a second resolution of the paths.
+- **The fix transaction** (`pkg/engine/fixtxn.go`) lives in `<run>/fixes/round-<n>/` (n is the
+  run's judge round; 0700, files 0600): `backup/<i>` holds the original content of every file
+  and `txn.json` the phase, the file list (path, mode, SHA-256, backup name), HEAD before the
+  commit, the trailer and the net-changed files. The backups are written and fsynced
+  (`WriteFileAtomically`) **before** `txn.json` exists, and `txn.json` before the first file is
+  written. Phases, each written after it was reached:
+
+  ```
+  applying -> applied -> verified -> committing (HEAD recorded) -> committed
+      \______ any failure: restore every file from backup, verify the restore -> rolled_back
+  ```
+
+  A resume that finds the step's transaction in `applying`, `applied` or `verified` restores
+  **every** file from its backup (it does not matter which were written, so a file whose rename
+  worked but whose directory fsync failed is covered, and so is `foo` -> `foo bar`, which must
+  not be applied twice), reads each back to check content and mode, and runs the step from
+  the start. In `committing` it first looks at HEAD: moved, and the message of HEAD has this
+  transaction's trailer line, then the commit was made and the phase becomes `committed`; else
+  it drops what the interrupted commit left in the index (`git reset`) and restores like
+  above. `committed` means the step is done: the resume only clears `pending_fixes` and moves
+  on. `rolled_back` and a transaction of another step start afresh (the folder is replaced).
+  Tests crash the engine at every stage with `testHooks.afterFixStage`.
+- **A rollback that fails latches.** If a file cannot be put back (a backup that does not match
+  its checksum, a write error, a restore that reads back differently), the step fails as
+  `recovery_required`: `handleFailure` escalates it at once like a judge failure, without
+  retry or triage (another try would work on files nobody can vouch for), and also for
+  `on_fail: stop`. The incident names `fixes/round-<n>/backup`. The transaction stays in its
+  phase, so a `harness resume` after the person repaired the cause tries the restore again. An
+  unreadable `txn.json` is `recovery_required` too.
+- **What the fix list may do, in short:** change existing, regular, non-linked files inside the
+  workspace that are not denied, not under `.git`, not on the protected list; nothing else. It
+  can run no command except the `verify` commands the allowlist permits. Known limit: if a
+  target file had uncommitted changes of its own before the fix, the commit holds them too (the
+  original is that file as it was).
+- **Follow-up runs (`then`).** Planned in the next change.
 
 ## 6. Model calls (R2, R5-R7)
 
@@ -614,13 +658,15 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   the context is checked right before the rename. (What remains is the gap between that check
   and the rename: the edit tool is not a lock.) `openat2` needs Linux 5.6; without it
   (`ENOSYS`) the file tools refuse with a message that says so.
-- `ApplyEdits` is the same write path for a **list** of edits (the `apply_fixes` step, §5):
-  all or nothing. Each file is read once (at most `limits.fix_bytes`), its edits are applied in
-  memory in order, each needing its `old` exactly once in the result of the one before; any
-  edit that does not fit ends the call before a file is touched. Then every file is written as
-  above, and a write that fails (the file changed meanwhile, the context ended) puts the files
-  already written back. The caller gets an `undo` for its own later failure (verify, commit);
-  it restores a file only while it still holds what the edits wrote.
+- `PlanEdits` + `EditPlan.Write` are the same write path for a **list** of edits (the
+  `apply_fixes` step, §5). Planning reads each file once (at most `limits.fix_bytes`), applies
+  its edits in memory in order, each needing its `old` exactly once in the result of the one
+  before, and writes nothing; any edit that does not fit gives an error naming it by number.
+  `Write` then replaces every file as above, stopping at the first failure (the file changed
+  since the plan, the context ended). It does not undo: the caller has the originals in its
+  transaction. `ReadWithMode` and `WriteBack` read a file with its permission bits and put a
+  backup back over whatever is there (the file may have been changed or deleted; a symlink on
+  the way is refused, a symlink at the file itself is replaced).
 - **Reads are bounded by the read, not by a look at the size.** Every file an edit changes, and
   every control file read from outside (`tools.ReadFile`: `verdict.md`, `fixes.json`), is read
   with a limit-plus-one read (`readAtMost`) and refused when it is longer: a file that grows
@@ -629,9 +675,9 @@ tools:  read_excerpt, edit (edit_from_words only), finish_step, allowlisted MCP 
   regular file with exactly one hard link, so a verdict cannot be a second name of a file
   somewhere else; symlinks are refused by `openat2` as before.
 - **A rename that worked counts as written.** If the directory fsync after the rename fails,
-  the new content is in place but may not survive a crash (`syncError`). `ApplyEdits` counts
-  such a file as written, so its undo puts it back; the model's `edit` tool answers "edited"
-  with a warning, since telling the model it failed would make it apply the edit a second time.
+  the new content is in place but may not survive a crash (`syncError`). `EditPlan.Write`
+  reports it as a failure of the write, and the fix transaction restores every file of the
+  plan, written or not; the model's `edit` tool answers "edited" with a warning, since telling the model it failed would make it apply the edit a second time.
 - **Arguments are strict about what is required, not about what is extra.** `edit` needs
   `file`, `old`, `new` present and strings (`null` or missing is an invalid call); `read_excerpt`
   needs `file`, and `start`/`lines` are integers if given. Unknown fields are ignored, in every
@@ -886,14 +932,15 @@ Details fixed in `pkg/rundir`:
   `job` (the `execx.Job` fields plus `phase` (`launching`, `started`, `releasing`, `running`), `step_id`, `attempt`,
   `log_path`, `exit_path`, `go_path`, `baseline_id`, and `abort`/`abort_detail` once the engine
   decided to stop it; only while a job is running), `parent`, `followup`, `judge_round`
-  (rounds started), `judge_wait` (`step_id`, `round`, `dir`: set while a verdict is awaited),
-  `pending_fixes` (the fix list the next `apply_fixes` applies),
+  (rounds started), `judge_wait` (`step_id`, `round`, `dir`, `verdict_dir`: set while a verdict is awaited),
+  `pending_fixes` (the fix list the next `apply_fixes` applies; a run cannot end `done` while it is
+  set),
   `started_at`, `ended_at`, `version` (harness build).
 - `events.jsonl`: one flat JSON object per line, fsynced after each append, with `time`
   (RFC 3339, UTC), `type`, `step` and `attempt` where they apply, and the event's own fields.
   Types: `run_start`, `step_start`, `command`, `command_end`, `job_start`, `job_status`,
   `job_end`, `expect`, `step_end`, `retry`, `triage`, `escalation`, `resume`, `run_end`, plus
-  `fixes_applied` (an `apply_fixes` step changed its files), `judge_round` and `verdict` (a judge
+  `fixes_applied` (an `apply_fixes` step committed its files: `edits` = steps, `files`, `commit`), `warning` (something legal and probably unintended, such as an ignored fix list or the restore of an unfinished transaction), `judge_round` and `verdict` (a judge
   round started, and how it was decided), `job_launch` (before a job's wrapper starts), `job_abandoned` (`phase`, `pid`, `killed`) and
   `journal_repaired` (`dropped_bytes`); the fields each carries are listed in section 5
   (Events).
@@ -913,7 +960,7 @@ Failure types in the report are the escalation reasons the harness knows (`expec
 `stale_or_not_fresh`, `no_finish_step`, `invalid_answer`, `timeout`, `killed` (job ended
 without an exit file), `limit`, `check_failed`, `refused`, `capture_failed`, `edit_failed`,
 `commit_failed`, `job_failed`, `status_unreliable`, `awaiting_verdict`, `judge_failed`,
-`judge_rejected`, `judge_rounds_exhausted`, `fixes_not_applied`; `runsheet.FailureTypes` is the
+`judge_rejected`, `judge_rounds_exhausted`, `fixes_not_applied`, `recovery_required`; `runsheet.FailureTypes` is the
 authoritative list).
 A sheet may map them to its own names (for example F1-F6 of [requirements.md](requirements.md) §3) with
 `report.failure_names`.

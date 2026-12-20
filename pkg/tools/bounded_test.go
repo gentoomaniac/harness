@@ -55,16 +55,22 @@ func failDirSync(t *testing.T, failOn int) {
 	t.Cleanup(func() { syncDir = func(dir *os.File) error { return dir.Sync() } })
 }
 
-func TestApplyEditsUndoesAFileWhoseFolderSyncFailed(t *testing.T) {
+func TestPlanWriteReportsAFolderSyncFailureAfterTheRename(t *testing.T) {
 	ws := newWorkspace(t)
 	ws.write("a.txt", "alpha\n")
+	plan, err := planEdits(ws, 1<<20, Edit{File: "a.txt", Old: "alpha", New: "beta"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	failDirSync(t, 1) // the rename of the file worked, the fsync of its folder did not
 
-	if _, err := applyEdits(ws, 1<<20, Edit{File: "a.txt", Old: "alpha", New: "beta"}); err == nil || !strings.Contains(err.Error(), "disk says no") {
+	if err := writePlan(ws, plan); err == nil || !strings.Contains(err.Error(), "disk says no") {
 		t.Fatalf("error = %v", err)
 	}
-	if got := ws.readFile("a.txt"); got != "alpha\n" {
-		t.Errorf("a.txt = %q: a file that was renamed counts as written, so it must be put back", got)
+	// The file is replaced although the write failed: the caller restores every file of the
+	// plan, not only those whose write succeeded.
+	if got := ws.readFile("a.txt"); got != "beta\n" {
+		t.Errorf("a.txt = %q", got)
 	}
 }
 

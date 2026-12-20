@@ -1,7 +1,6 @@
 package runsheet
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -268,21 +267,43 @@ func TestLoadMissingFile(t *testing.T) {
 
 func TestParseFixList(t *testing.T) {
 	list, err := ParseFixList([]byte(`{
-		"edits": [
-			{"file": "docs/widget.md", "old": "teh", "new": "the", "reason": "typo", "confidence": 0.9},
-			{"file": "main.go", "old": "debug := true\n", "new": ""}
+		"steps": [
+			{"id": "typo", "kind": "edit", "file": "docs/widget.md", "old": "teh", "new": "the", "reason": "typo", "confidence": 0.9},
+			{"id": "debug", "kind": "edit", "file": "main.go", "old": "debug := true\n", "new": ""},
+			{"id": "words", "kind": "edit_from_words", "instruction": "Rename the widget", "files": ["a.go"],
+			 "verify": {"command": "make check", "expect": {"last_line": "^OK$"}}, "timeout": "1m", "on_fail": "escalate"}
 		],
+		"commit_message": "Fix typos",
 		"summary": "an unknown field, ignored"
 	}`), 5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []FixEdit{
-		{File: "docs/widget.md", Old: "teh", New: "the", Reason: "typo"},
-		{File: "main.go", Old: "debug := true\n"},
+	if len(list.Steps) != 3 || list.CommitMessage != "Fix typos" {
+		t.Fatalf("list = %+v", list)
 	}
-	if !slices.Equal(list.Edits, want) {
-		t.Errorf("edits = %+v, want %+v", list.Edits, want)
+	typo, debug, words := list.Steps[0], list.Steps[1], list.Steps[2]
+	if typo.ID != "typo" || typo.File != "docs/widget.md" || typo.Old != "teh" || typo.New != "the" {
+		t.Errorf("typo = %+v", typo)
+	}
+	if debug.New != "" || debug.Old != "debug := true\n" {
+		t.Errorf("a deletion keeps its empty new: %+v", debug)
+	}
+	if words.Kind != KindEditFromWords || words.Verify == nil || words.Verify.Command != "make check" || words.Files[0] != "a.go" {
+		t.Errorf("words = %+v", words)
+	}
+	if typo.OnFail != OnFailStop || typo.Timeout.Std() != DefaultTimeout {
+		t.Errorf("defaults not filled in: %+v", typo)
+	}
+}
+
+func TestParseFixListDoesNotExpandVariables(t *testing.T) {
+	list, err := ParseFixList([]byte(`{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "${unknown}", "new": "$$"}]}`), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step := list.Steps[0]; step.Old != "${unknown}" || step.New != "$$" {
+		t.Errorf("step = %+v: a fix list is data, its text is taken literally", step)
 	}
 }
 
@@ -291,16 +312,27 @@ func TestParseFixListErrors(t *testing.T) {
 		name, json, want string
 	}{
 		{"not json", `[`, "unexpected end"},
-		{"not an object", `{"edits": 3}`, "cannot unmarshal"},
-		{"no edits", `{}`, "edits: at least one"},
-		{"empty list", `{"edits": []}`, "edits: at least one"},
-		{"file missing", `{"edits": [{"old": "o", "new": "n"}]}`, "edits[0]: file: required"},
-		{"old empty", `{"edits": [{"file": "f", "old": "", "new": "n"}]}`, "edits[0]: old: required"},
-		{"new missing", `{"edits": [{"file": "f", "old": "o"}]}`, "edits[0]: new: required"},
-		{"new null", `{"edits": [{"file": "f", "old": "o", "new": null}]}`, "edits[0]: new: required"},
-		{"wrong type", `{"edits": [{"file": "f", "old": 1, "new": "n"}]}`, "cannot unmarshal"},
-		{"no change", `{"edits": [{"file": "f", "old": "o", "new": "o"}]}`, "edits[0]: old and new are the same"},
-		{"second edit named", `{"edits": [{"file": "f", "old": "o", "new": "n"}, {"file": "f", "new": "n"}]}`, "edits[1]: old: required"},
+		{"not an object", `{"steps": 3}`, "cannot unmarshal"},
+		{"no steps", `{}`, "steps: at least one"},
+		{"empty list", `{"steps": []}`, "steps: at least one"},
+		{"id missing", `{"steps": [{"kind": "edit", "file": "f", "old": "o", "new": "n"}]}`, "id: required"},
+		{"id with a path", `{"steps": [{"id": "../x", "kind": "edit", "file": "f", "old": "o", "new": "n"}]}`, "id: required"},
+		{"duplicate id", `{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "o", "new": "n"}, {"id": "a", "kind": "edit", "file": "f", "old": "p", "new": "q"}]}`, `step "a": id: duplicate`},
+		{"kind not allowed", `{"steps": [{"id": "a", "kind": "command", "command": "rm -rf /"}]}`, `step "a": kind: "command" is not allowed here`},
+		{"file missing", `{"steps": [{"id": "a", "kind": "edit", "old": "o", "new": "n"}]}`, "file: required"},
+		{"old empty", `{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "", "new": "n"}]}`, "old: required"},
+		{"new missing", `{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "o"}]}`, "new: required"},
+		{"new null", `{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "o", "new": null}]}`, "new: required"},
+		{"wrong type", `{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": 1, "new": "n"}]}`, "cannot unmarshal"},
+		{"no change", `{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "o", "new": "o"}]}`, "old and new are the same"},
+		{"words without verify", `{"steps": [{"id": "a", "kind": "edit_from_words", "instruction": "i", "files": ["f"]}]}`, "verify: required"},
+		{"words without files", `{"steps": [{"id": "a", "kind": "edit_from_words", "instruction": "i", "verify": {"command": "true"}}]}`, "files: required"},
+		{"bad regex in verify", `{"steps": [{"id": "a", "kind": "edit_from_words", "instruction": "i", "files": ["f"], "verify": {"command": "true", "expect": {"contains": "("}}}]}`, "invalid"},
+		{"known fixes", `{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "o", "new": "n", "known_fixes": {"x": [{"kind": "command", "command": "c"}]}}]}`, "not allowed in a fix list"},
+		{"model tools", `{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "o", "new": "n", "model_tools": ["x.y"]}]}`, "not allowed in a fix list"},
+		{"field of another kind", `{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "o", "new": "n", "command": "c"}]}`, "command: not used by kind edit"},
+		{"message too long", `{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "o", "new": "n"}], "commit_message": "` + strings.Repeat("x", 1001) + `"}`, "commit_message"},
+		{"second step named", `{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "o", "new": "n"}, {"id": "b", "kind": "edit", "file": "f", "new": "n"}]}`, `step "b": old: required`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -312,9 +344,9 @@ func TestParseFixListErrors(t *testing.T) {
 	}
 }
 
-func TestParseFixListCapsTheNumberOfEdits(t *testing.T) {
-	_, err := ParseFixList([]byte(`{"edits": [{"file":"a","old":"o","new":"n"},{"file":"b","old":"o","new":"n"}]}`), 1)
-	if err == nil || !strings.Contains(err.Error(), "2 edits are more than the limit of 1") {
+func TestParseFixListCapsTheNumberOfSteps(t *testing.T) {
+	_, err := ParseFixList([]byte(`{"steps": [{"id": "a", "kind": "edit", "file": "f", "old": "o", "new": "n"}, {"id": "b", "kind": "edit", "file": "f", "old": "o", "new": "n"}]}`), 1)
+	if err == nil || !strings.Contains(err.Error(), "2 steps are more than the limit of 1") {
 		t.Errorf("error = %v", err)
 	}
 }

@@ -142,6 +142,13 @@ type testHooks struct {
 	// beforeAbortSignal is called after an abort verdict is saved and before the wrapper is
 	// signalled.
 	beforeAbortSignal func() error
+	// afterFixStage is called after each stage of an apply_fixes transaction: the phases of
+	// fixtxn.go ("applying", "applied", ...) and "wrote <file>" after each file of the exact
+	// edits. Its error ends the run there, as a crash would.
+	afterFixStage func(stage string) error
+	// failFixWrite is called after each file of the exact edits was written; its error makes
+	// the write fail like a full disk would: the step rolls back, nothing crashes.
+	failFixWrite func(rel string) error
 }
 
 // New checks the options and sheet. A sheet with a kind this engine does not run yet is

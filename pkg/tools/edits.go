@@ -5,6 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/gentoomaniac/harness/pkg/pathguard"
 )
@@ -15,70 +19,64 @@ type Edit struct {
 	File, Old, New string
 }
 
-// ApplyEdits applies all edits or none; they come from a fix list, so every path also goes
-// through RelUntrustedEdit (no .git folder, nothing protected). Edits of one file are applied in order, each to the
-// result of the one before. First every edit is checked against the files as they are; only if
-// all fit are the files written, each atomically (see rewriteAt). If a write fails, the files
-// already written are put back. Files go through the guard like every other edit, and one over
-// maxFileBytes is refused.
-//
-// The returned undo puts every file back to its content before the call, as long as nobody
-// changed it since; call it when a later check of the caller fails. It is nil on an error,
-// where it was already called.
-func ApplyEdits(ctx context.Context, guard *pathguard.Guard, workDir string, edits []Edit, maxFileBytes int64) (undo func() error, err error) {
-	var files []string // relative to the workspace root, in order of first use
-	originals := map[string][]byte{}
-	updated := map[string][]byte{}
+// EditPlan is a list of exact edits checked against the files as they are, not yet written.
+// It lets a caller keep the originals somewhere safe before the first byte changes (the
+// apply_fixes transaction does).
+type EditPlan struct {
+	// Files are the files the edits change, relative to the workspace root, in order of first use.
+	Files []string
+	// Original and Updated hold the content of each file before and after all its edits.
+	Original, Updated map[string][]byte
+}
+
+// PlanEdits checks all edits and applies them in memory. Edits of one file are applied in order,
+// each to the result of the one before, and each `old` must occur exactly once there. An edit
+// that does not fit gives an error naming it by number, and nothing else happens. The edits come
+// from a fix list, so every path goes through RelUntrustedEdit (no .git folder, nothing
+// protected) and every file is read once, at most maxFileBytes.
+func PlanEdits(guard *pathguard.Guard, workDir string, edits []Edit, maxFileBytes int64) (*EditPlan, error) {
+	plan := &EditPlan{Original: map[string][]byte{}, Updated: map[string][]byte{}}
 	for i, edit := range edits {
 		rel, err := guard.RelUntrustedEdit(workDir, edit.File)
 		if err != nil {
 			return nil, fmt.Errorf("edit %d: %w", i+1, err)
 		}
-		content, seen := updated[rel]
+		content, seen := plan.Updated[rel]
 		if !seen {
-			if content, err = readBeneath(guard, rel, maxFileBytes, false); err != nil {
+			if content, _, err = readBeneath(guard, rel, maxFileBytes, false); err != nil {
 				return nil, fmt.Errorf("edit %d: %w", i+1, err)
 			}
-			files = append(files, rel)
-			originals[rel] = content
+			plan.Files = append(plan.Files, rel)
+			plan.Original[rel] = content
 		}
-		if updated[rel], err = replaceExactlyOnce(content, rel, edit.Old, edit.New); err != nil {
+		if plan.Updated[rel], err = replaceExactlyOnce(content, rel, edit.Old, edit.New); err != nil {
 			return nil, fmt.Errorf("edit %d: %w", i+1, err)
 		}
 	}
+	return plan, nil
+}
 
-	var written []string
-	undo = func() error {
-		var errs []error
-		for i := len(written) - 1; i >= 0; i-- {
-			rel := written[i]
-			// Not the caller's ctx: undoing must work after a timeout.
-			errs = append(errs, rewriteAt(context.Background(), guard, rel, 0, func(content []byte) ([]byte, error) {
-				if !bytes.Equal(content, updated[rel]) {
-					return nil, errors.New("changed since the edits were applied, so it is not restored")
-				}
-				return originals[rel], nil
-			}))
-		}
-		written = nil
-		return errors.Join(errs...)
-	}
-	for _, rel := range files {
+// Write replaces every file by its updated content, each atomically (see rewriteAt), in order.
+// It stops at the first failure and does not undo: the files written so far stay, one whose
+// folder could not be synced after the rename included, so the caller restores all of Files
+// from its own backup. afterWrite is called after each file; its error stops the writing too.
+// A file that changed since the plan was made is not written.
+func (p *EditPlan) Write(ctx context.Context, guard *pathguard.Guard, maxFileBytes int64, afterWrite func(rel string) error) error {
+	for _, rel := range p.Files {
 		err := rewriteAt(ctx, guard, rel, maxFileBytes, func(content []byte) ([]byte, error) {
-			if !bytes.Equal(content, originals[rel]) {
+			if !bytes.Equal(content, p.Original[rel]) {
 				return nil, errors.New("changed since the edits were checked")
 			}
-			return updated[rel], nil
+			return p.Updated[rel], nil
 		})
-		var notSynced *syncError
-		if err == nil || errors.As(err, &notSynced) {
-			written = append(written, rel) // a file whose folder could not be synced was replaced too
-		}
 		if err != nil {
-			return nil, errors.Join(err, undo())
+			return err
+		}
+		if err := afterWrite(rel); err != nil {
+			return err
 		}
 	}
-	return undo, nil
+	return nil
 }
 
 // ReadFile returns file (relative to workDir), which must be a regular file with a single name
@@ -90,24 +88,63 @@ func ReadFile(guard *pathguard.Guard, workDir, file string, maxBytes int64) ([]b
 	if err != nil {
 		return nil, err
 	}
-	return readBeneath(guard, rel, maxBytes, true)
+	content, _, err := readBeneath(guard, rel, maxBytes, true)
+	return content, err
 }
 
-// readBeneath returns the content of rel, a path relative to the workspace root, which must be
-// a regular file of at most maxBytes, with one hard link if singleLink is set.
-func readBeneath(guard *pathguard.Guard, rel string, maxBytes int64, singleLink bool) ([]byte, error) {
+// ReadWithMode returns the content and the permission bits of rel, a path relative to the
+// workspace root that must be a regular file of at most maxBytes. A symlink on the way is
+// refused. It is how a file is read that is about to be edited.
+func ReadWithMode(guard *pathguard.Guard, rel string, maxBytes int64) ([]byte, os.FileMode, error) {
+	return readBeneath(guard, rel, maxBytes, false)
+}
+
+// WriteBack makes content, with mode, the content of rel (relative to the workspace root): it is
+// written to a temp file next to it and renamed over it, so the file is whole or untouched. Unlike
+// an edit it asks nothing of what is there now (it may have been changed or be gone), which is
+// what putting a backup back needs. A symlink on the way is refused; the file's own name is
+// replaced, link or not.
+func WriteBack(guard *pathguard.Guard, rel string, content []byte, mode os.FileMode) error {
+	root, err := guard.OpenRoot()
+	if err != nil {
+		return err
+	}
+	dirRel, name := filepath.Split(rel)
+	dir, err := pathguard.OpenBeneath(root, filepath.Clean(dirRel), os.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	tempName, err := writeTempFile(dir, name, content, mode)
+	if err != nil {
+		return err
+	}
+	if err := unix.Renameat(int(dir.Fd()), tempName, int(dir.Fd()), name); err != nil {
+		_ = unix.Unlinkat(int(dir.Fd()), tempName, 0)
+		return err
+	}
+	if err := syncDir(dir); err != nil {
+		return &syncError{err}
+	}
+	return nil
+}
+
+// readBeneath returns the content and mode of rel, a path relative to the workspace root, which
+// must be a regular file of at most maxBytes, with one hard link if singleLink is set.
+func readBeneath(guard *pathguard.Guard, rel string, maxBytes int64, singleLink bool) ([]byte, os.FileMode, error) {
 	dir, file, _, err := openFileBeneath(guard, rel)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer dir.Close()
 	defer file.Close()
 	state, err := regularFileState(file)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", rel, err)
+		return nil, 0, fmt.Errorf("%s: %w", rel, err)
 	}
 	if singleLink && state.links != 1 {
-		return nil, fmt.Errorf("%s: has %d hard links; a file from outside must have exactly one name", rel, state.links)
+		return nil, 0, fmt.Errorf("%s: has %d hard links; a file from outside must have exactly one name", rel, state.links)
 	}
-	return readAtMost(file, maxBytes, rel)
+	content, err := readAtMost(file, maxBytes, rel)
+	return content, state.mode, err
 }

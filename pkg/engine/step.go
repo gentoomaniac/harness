@@ -30,6 +30,9 @@ const (
 	ReasonJudgeRejected        = "judge_rejected"
 	ReasonJudgeRoundsExhausted = "judge_rounds_exhausted"
 	ReasonFixesNotApplied      = "fixes_not_applied"
+	// ReasonRecoveryRequired is an apply_fixes step that could not put the files back after a
+	// failure: it is not retried, not triaged, and a person has to look (the backups are named).
+	ReasonRecoveryRequired = "recovery_required"
 	// ReasonStatusUnreliable is a long job whose status output cannot be trusted before the start.
 	ReasonStatusUnreliable = "status_unreliable"
 )
@@ -143,9 +146,10 @@ func (e *Engine) execute(ctx context.Context, step runsheet.Step, attempt int, r
 // handleFailure decides what follows a failed attempt: again=true runs the step once more;
 // otherwise the run ends with the returned outcome.
 func (e *Engine) handleFailure(ctx context.Context, step runsheet.Step, attempt int, result stepResult) (again bool, outcome *Outcome, err error) {
-	if step.Kind == runsheet.KindJudge {
+	if step.Kind == runsheet.KindJudge || result.Reason == ReasonRecoveryRequired {
 		// A failed check is never retried into success (AT 3), and the judge decides nothing
-		// a model could advise on: a person has to look.
+		// a model could advise on: a person has to look. Files that cannot be put back
+		// are the same: another try would work on files nobody can vouch for.
 		outcome, err = e.giveUp(step, attempt, result, "")
 		return false, outcome, err
 	}
@@ -246,7 +250,7 @@ func (e *Engine) applyFix(ctx context.Context, step runsheet.Step, fixID string)
 }
 
 // giveUp ends the run for a failed step: stopped for on_fail stop, else escalated (a judge
-// step is always escalated). Either way
+// step and a recovery_required failure are always escalated). Either way
 // an incident file says why.
 func (e *Engine) giveUp(step runsheet.Step, attempt int, result stepResult, notes string) (*Outcome, error) {
 	incident, err := e.writeIncident(step, attempt, result, notes)
@@ -254,7 +258,7 @@ func (e *Engine) giveUp(step runsheet.Step, attempt int, result stepResult, note
 		return nil, err
 	}
 	outcome := Outcome{Status: rundir.StatusEscalated, Reason: result.Reason, Incident: incident}
-	if step.OnFail == runsheet.OnFailStop && step.Kind != runsheet.KindJudge {
+	if step.OnFail == runsheet.OnFailStop && step.Kind != runsheet.KindJudge && result.Reason != ReasonRecoveryRequired {
 		outcome.Status = rundir.StatusStopped
 	} else if err := e.event(rundir.EventEscalation, step.ID, attempt, map[string]any{"reason": result.Reason, "incident": incident}); err != nil {
 		return nil, err

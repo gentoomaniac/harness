@@ -15,6 +15,16 @@ func judgeExample(t *testing.T) *project {
 	if out, err := exec.Command("cp", "-a", "../../examples/judge/.", work).CombinedOutput(); err != nil {
 		t.Fatalf("copy the example: %v\n%s", err, out)
 	}
+	// The fixes are committed, so the project is a repository.
+	for _, args := range [][]string{
+		{"init", "-q"}, {"add", "."}, {"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "baseline"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = work
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
 	return &project{t: t, dir: work}
 }
 
@@ -64,11 +74,11 @@ func TestJudgeStopWaitsForAVerdictHandedInByHand(t *testing.T) {
 	wantContains(t, "status --json", asJSON, `"judge_wait"`, `"round": 1`)
 
 	// A fix list that is not valid is refused when it is handed in; nothing is written.
-	p.write("bad.json", `{"edits": []}`, 0o644)
+	p.write("bad.json", `{"steps": []}`, 0o644)
 	if _, stderr, code := p.harness("verdict", id, "fail", "--fixes", "bad.json"); code == 0 || !strings.Contains(stderr, "not a valid fix list") {
 		t.Errorf("a bad fix list: exit %d\n%s", code, stderr)
 	}
-	p.write("fixes.json", `{"edits": [{"file": "page.txt", "old": "draft", "new": "final"}]}`, 0o644)
+	p.write("fixes.json", `{"steps": [{"id": "title", "kind": "edit", "file": "page.txt", "old": "draft", "new": "final"}]}`, 0o644)
 	stdout, stderr, code = p.harness("verdict", id, "fail", "--fixes", "fixes.json", "--reason", "title")
 	if code != 0 {
 		t.Fatalf("verdict exit %d\n%s\n%s", code, stdout, stderr)
@@ -141,11 +151,11 @@ func TestAT7FixListThroughTheBinary(t *testing.T) {
 	p.write("judge.sh", `#!/bin/sh
 printf 'CHANGES REQUIRED\n' > "$2/verdict.md"
 cat > "$2/fixes.json" <<'EOF'
-{"edits": [
-  {"file": "a.txt", "old": "broken", "new": "fixed"},
-  {"file": "b.txt", "old": "broken", "new": "fixed"},
-  {"file": "c.txt", "old": "broken", "new": "fixed"},
-  {"file": "d.txt", "old": "broken", "new": "fixed"}
+{"steps": [
+  {"id": "a", "kind": "edit", "file": "a.txt", "old": "broken", "new": "fixed"},
+  {"id": "b", "kind": "edit", "file": "b.txt", "old": "broken", "new": "fixed"},
+  {"id": "c", "kind": "edit", "file": "c.txt", "old": "broken", "new": "fixed"},
+  {"id": "d", "kind": "edit", "file": "d.txt", "old": "broken", "new": "fixed"}
 ]}
 EOF
 `, 0o755)

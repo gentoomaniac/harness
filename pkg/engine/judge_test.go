@@ -52,7 +52,7 @@ steps:
     command: echo after
 `
 
-const pageFixes = `{"edits": [{"file": "page.txt", "old": "draft", "new": "final", "reason": "typo"}]}`
+const pageFixes = `{"steps": [{"id": "title", "kind": "edit", "file": "page.txt", "old": "draft", "new": "final"}]}`
 
 // judgeWorkspace is a git workspace with a page to fix, the fake packet and the fake judge.
 func judgeWorkspace(t *testing.T, mode string) *workspace {
@@ -209,7 +209,7 @@ func TestJudgeStopUnusableVerdictKeepsTheWaitSoItCanBeCorrected(t *testing.T) {
 		{"unknown first line", "looks fine to me\n", "", "must start with APPROVED or CHANGES REQUIRED"},
 		{"binary garbage", "\x00\x01\x02", "", "must start with"},
 		{"fix list that is not json", "CHANGES REQUIRED\n", "not json", "not a valid fix list"},
-		{"fix list without required fields", "CHANGES REQUIRED\n", `{"edits": [{"file": "page.txt"}]}`, "old: required"},
+		{"fix list without required fields", "CHANGES REQUIRED\n", `{"steps": [{"id": "a", "kind": "edit", "file": "page.txt"}]}`, "old: required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -256,9 +256,9 @@ func TestSubmitVerdictRefusesWhatCannotBeUsed(t *testing.T) {
 		want     string
 	}{
 		{"fixes with an approval", true, pageFixes, "takes no fix list"},
-		{"fix list that is not valid", false, `{"edits": []}`, "not a valid fix list"},
-		{"fix list too long", false, `{"edits": [` + strings.Repeat(`{"file":"a","old":"x","new":"y"},`, 20) + `{"file":"a","old":"x","new":"y"}]}`, "more than the limit of 20"},
-		{"fix list too big", false, `{"edits": [{"file":"a","old":"x","new":"` + strings.Repeat("y", 1<<20) + `"}]}`, "over the limit"},
+		{"fix list that is not valid", false, `{"steps": []}`, "not a valid fix list"},
+		{"fix list too long", false, `{"steps": [` + strings.Repeat(`{"id":"a","kind":"edit","file":"a","old":"x","new":"y"},`, 20) + `{"id":"a","kind":"edit","file":"a","old":"x","new":"y"}]}`, "more than the limit of 20"},
+		{"fix list too big", false, `{"steps": [{"id":"a","kind":"edit","file":"a","old":"x","new":"` + strings.Repeat("y", 1<<20) + `"}]}`, "over the limit"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -373,7 +373,7 @@ func TestJudgeCallRunsTheJudgeCommand(t *testing.T) {
 		{"changes required with fixes", "changes required\nplease\n", pageFixes, rundir.StatusDone, "", "final\n"},
 		{"changes required without fixes", "CHANGES REQUIRED\n", "", rundir.StatusEscalated, "judge_rejected", "draft\n"},
 		{"garbage", "I think it is fine.\n", "", rundir.StatusEscalated, "judge_failed", "draft\n"},
-		{"bad fix list", "CHANGES REQUIRED\n", `{"edits": "all of them"}`, rundir.StatusEscalated, "judge_failed", "draft\n"},
+		{"bad fix list", "CHANGES REQUIRED\n", `{"steps": "all of them"}`, rundir.StatusEscalated, "judge_failed", "draft\n"},
 		{"no verdict written", "", "", rundir.StatusEscalated, "judge_failed", "draft\n"},
 	}
 	for _, tt := range tests {
@@ -451,7 +451,7 @@ func TestJudgeStepsAppearInThePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(plan[0].Actions, "\n") + "\n" + strings.Join(plan[1].Actions, "\n")
-	for _, want := range []string{"packet: ./packet.sh", "judge: ./judge.sh {packet} {verdict_dir}", "the last judge verdict", "commit the changed files"} {
+	for _, want := range []string{"packet: ./packet.sh", "judge: ./judge.sh {packet} {verdict_dir}", "the last judge verdict", "commit the files that changed"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("plan lacks %q:\n%s", want, joined)
 		}

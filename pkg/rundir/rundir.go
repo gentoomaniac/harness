@@ -19,7 +19,7 @@ import (
 )
 
 // subdirs every run folder has.
-var subdirs = []string{"outputs", "model", "incidents", "judge"}
+var subdirs = []string{"outputs", "model", "incidents", "judge", "fixes"}
 
 const (
 	harnessDir = "harness"

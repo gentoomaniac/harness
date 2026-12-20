@@ -8,7 +8,7 @@ round=$2
 if grep -q draft "$packet/page.txt"; then
 	printf 'CHANGES REQUIRED\nThe title still says draft.\n' > "$round/verdict.md"
 	cat > "$round/fixes.json" <<'FIXES'
-{"edits": [{"file": "page.txt", "old": "draft", "new": "final", "reason": "the page is done"}]}
+{"steps": [{"id": "title", "kind": "edit", "file": "page.txt", "old": "draft", "new": "final"}]}
 FIXES
 else
 	printf 'APPROVED\n' > "$round/verdict.md"

@@ -461,7 +461,8 @@ offered `done` and `escalate`: a role that is not asked "is it done?" gets no `d
 
 ## Task 4: the judge and fix lists
 
-- **The fix list is not a run sheet.** The first design reused `edit` steps for `fixes.json` and
+- **The fix list is not a run sheet.** (Superseded in round 2 below: it became a list of run-sheet
+  steps after all, with the sheet's rules and a few extra ones.) The first design reused `edit` steps for `fixes.json` and
   rejected unknown fields. But the file comes from a judge, a person or a tool, so strict
   parsing is the wrong kind of strict: a field a newer judge adds (`reason`, `confidence`) should
   not make the whole list useless, while a missing `old` or a wrong type must reject all of it.
@@ -492,3 +493,54 @@ offered `done` and `escalate`: a role that is not asked "is it done?" gets no `d
 - **Open:** a judge, its `apply_fixes` and the next judge are three steps of the sheet. A loop
   ("until approved, at most N rounds") would need `then` (the follow-up run) or a jump back;
   deferred until a project needs it.
+
+## Task 4, round 2: what the reviews found
+
+The first version of the judge and `apply_fixes` passed its own tests and two reviews found it
+wrong in ways the tests could not show, because the tests only did what the author thought of.
+What was found, and what it taught:
+
+- **I built a different R9 than the one written.** The requirement says a fix list holds R1
+  steps (`edit` and `edit_from_words`) and a commit message; I had decided that taking a
+  model-made edit from an untrusted file was unsafe and invented `{"edits": [...]}`. The
+  decision was not mine to make. The safety concern is real, so it moved to where it can be
+  solved: the model's `edit` tool and the fix list's paths go through the same refusals
+  (`.git`, the protected files), the `verify` of every step is a command the allowlist must
+  permit, and the whole thing runs in a transaction. Lesson: when a requirement and my taste
+  differ, say so and ask; do not build my taste and document it as a "decision".
+- **"Verdict from the packet" was not read.** R8 reads `verdict.md` and `fixes.json` back from
+  the packet, and I hard-wired the round folder. `judge.verdict_dir` with placeholders fixes it,
+  and made `{round}` ambiguous (a folder in `judge.command`, a number everywhere else), so
+  `{round}` is the number now and `{verdict_dir}` the folder.
+- **A fix list could rewrite the harness.** Anything the guard allowed was editable: the config,
+  the run sheet, the run's own state, `.git/hooks`. The guard's question (inside the workspace?
+  denied?) is the wrong question for untrusted edits; the right one adds "does this file decide
+  what the harness does next?". The list lives in one place so it cannot drift between the two
+  callers (fix list, model tool).
+- **A verdict could be a link, and a limit could be raced.** `Rel` resolves the last component,
+  so a `verdict.md` symlinked to another workspace file was read; hard links were not looked
+  at; "stat, then ReadAll" lets a file grow past its limit. All three are the same mistake:
+  checking a path or a size in one step and using it in another. The fixes are in the read
+  itself (openat2 with no symlinks, `fstat` of the open file, a limit-plus-one read).
+- **"Done" is a claim, so it needs a check too.** `CHANGES REQUIRED` with a fix list set a
+  pending state that nothing forced anyone to consume: a sheet with a judge and no
+  `apply_fixes` ended `done`, a second judge step judged the unfixed tree. A false pass is the
+  worst bug this tool can have, so the end of the run now looks at the debt.
+- **Undo closures are not crash safety.** The in-memory `undo` of the first version did nothing
+  after a crash between "files written" and "commit made"; a resume then applied the edit a
+  second time (`foo` -> `foo bar` becomes `foo bar bar`: the new text contains the old one, so
+  the edit still "fits"). A transaction on disk (backups first, a phase after each stage,
+  restore everything and start over) is the only thing that is right at every crash point, and
+  "restore all, redo from scratch" is simpler than trying to continue from the middle. The
+  tests crash the engine after every stage; the case that needs the trailer in the commit
+  message (HEAD moved, did we do it?) only exists because that test was written.
+- **A rename that worked is a write.** Counting a file as "written" only after the directory
+  fsync succeeded left a replaced file out of the rollback. With restore-everything the
+  question disappears; with a per-file list it had to be answered correctly once.
+- **Rollback can fail, and then nobody may try again.** A second attempt on files that could
+  not be restored would edit unknown content. The step fails as `recovery_required` and skips
+  retry, triage and `on_fail: stop`, and names the backup folder.
+- **Cost of the rework:** the second pass is bigger than the first. The cheap parts were the
+  checks (placeholders, limits, links); the expensive one was the transaction. The first version
+  was about 70 lines for `apply_fixes`; the transaction is about 250 and its tests are twice
+  that. Worth it: the failure it prevents is silent corruption of a project's files.

@@ -13,9 +13,9 @@ steps:
       - path: out/summary.txt
         contains: '^build: PASS$'
 
-  # The judge asked for changes: apply its exact edits, all or none, check the result, undo
-  # everything if the check fails. Add `commit_message: ...` to commit the changed files (the
-  # workspace must be a git repository then). After an approval this step does nothing.
+  # The judge asked for changes: apply its fix list (exact edits, all or none), check the result,
+  # undo everything if the check fails, then commit the files that changed (the workspace must
+  # be a git repository). After an approval this step does nothing.
   - id: fixes
     title: Apply the judge's fixes
     kind: apply_fixes

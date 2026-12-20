@@ -59,15 +59,19 @@ func (e *Engine) Plan() ([]PlannedAction, error) {
 				action.Actions = append(action.Actions, "wait for a verdict in the round folder (judge mode stop)")
 			}
 		case runsheet.KindApplyFixes:
-			action.Actions = []string{"apply the edits of " + resolved.Fixes + ", all or none"}
-			if resolved.Fixes == "" {
-				action.Actions = []string{"apply the edits of the last judge verdict, all or none"}
+			list := "the last judge verdict's fix list"
+			if resolved.Fixes != "" {
+				list = resolved.Fixes
+			}
+			action.Actions = []string{
+				"apply " + list + " in a transaction: exact edits all or none, then edit_from_words steps",
 			}
 			if resolved.Verify != nil {
 				action.Actions = append(action.Actions, "verify: "+resolved.Verify.Command)
 			}
+			action.Actions = append(action.Actions, "commit the files that changed")
 			if resolved.CommitMessage != "" {
-				action.Actions = append(action.Actions, fmt.Sprintf("commit the changed files: %q", resolved.CommitMessage))
+				action.Actions[len(action.Actions)-1] += fmt.Sprintf(" (message %q unless the list has one)", resolved.CommitMessage)
 			}
 		case runsheet.KindCommit:
 			action.Actions = []string{
