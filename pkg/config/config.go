@@ -37,8 +37,12 @@ const (
 	minOutputBytes = 512
 )
 
-// packetPlaceholder is replaced by the packet path in judge.command.
-const packetPlaceholder = "{packet}"
+// packetPlaceholder is replaced by the packet path in judge.command; RoundPlaceholder by the
+// folder of the judge round, where the judge writes verdict.md and fixes.json.
+const (
+	packetPlaceholder = "{packet}"
+	RoundPlaceholder  = "{round}"
+)
 
 // Config is the content of harness.toml, with defaults filled in and paths made absolute.
 type Config struct {
@@ -83,6 +87,10 @@ type Limits struct {
 	ToolCallsPerResponse int      `toml:"tool_calls_per_response"`
 	ToolCalls            int      `toml:"tool_calls"`
 	ModelCallTimeout     Duration `toml:"model_call_timeout"`
+	// FixesPerRound is the most edits one fixes.json may hold and FixBytes the largest
+	// fixes.json, and the largest file an edit may change.
+	FixesPerRound int `toml:"fixes_per_round"`
+	FixBytes      int `toml:"fix_bytes"`
 }
 
 // Duration is a time span written as a string in the file: "90s", "5m".
@@ -105,7 +113,8 @@ func (d Duration) Std() time.Duration { return time.Duration(d) }
 type Judge struct {
 	// Mode is JudgeModeStop (wait for a verdict handed in from outside) or JudgeModeCall.
 	Mode string `toml:"mode"`
-	// Command is run in mode call; {packet} is replaced by the packet path.
+	// Command is run in mode call; {packet} is replaced by the packet path and {round} by the
+	// round folder. Each placeholder fills a part of one argument: the value never splits.
 	Command string `toml:"command"`
 }
 
@@ -172,6 +181,7 @@ func defaults() Config {
 			Nudges: 2, Triage: 1, ToolRounds: 12, JudgeRounds: 3,
 			OutputLines: 40, OutputBytes: 4096,
 			ToolCallsPerResponse: 8, ToolCalls: 24, ModelCallTimeout: Duration(5 * time.Minute),
+			FixesPerRound: 20, FixBytes: 1 << 20,
 		},
 		Judge: Judge{Mode: JudgeModeStop},
 		Git:   Git{Author: "harness <harness@localhost>", DefaultAuthor: true},
@@ -265,6 +275,8 @@ func (c *Config) validateSimple() []error {
 		{"output_bytes", l.OutputBytes, minOutputBytes},
 		{"tool_calls_per_response", l.ToolCallsPerResponse, 1},
 		{"tool_calls", l.ToolCalls, 1},
+		{"fixes_per_round", l.FixesPerRound, 1},
+		{"fix_bytes", l.FixBytes, 1},
 	}
 	for _, limit := range limits {
 		switch {

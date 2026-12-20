@@ -43,6 +43,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.Limits.Nudges != 2 || cfg.Limits.Triage != 1 || cfg.Limits.ToolRounds != 12 ||
 		cfg.Limits.JudgeRounds != 3 || cfg.Limits.OutputLines != 40 || cfg.Limits.OutputBytes != 4096 ||
+		cfg.Limits.FixesPerRound != 20 || cfg.Limits.FixBytes != 1<<20 ||
 		cfg.Judge.Mode != JudgeModeStop || cfg.Model.API != APIOllama {
 		t.Errorf("defaults differ from design.md: %+v", cfg)
 	}
@@ -70,6 +71,8 @@ output_bytes = 2048
 tool_calls_per_response = 4
 tool_calls = 10
 model_call_timeout = "90s"
+fixes_per_round = 5
+fix_bytes = 4096
 
 [judge]
 mode = "call"
@@ -107,6 +110,7 @@ url = "http://127.0.0.1:9000/mcp"
 	if cfg.Limits != (Limits{
 		Nudges: 0, Triage: 2, ToolRounds: 5, JudgeRounds: 4, OutputLines: 20, OutputBytes: 2048,
 		ToolCallsPerResponse: 4, ToolCalls: 10, ModelCallTimeout: Duration(90 * time.Second),
+		FixesPerRound: 5, FixBytes: 4096,
 	}) {
 		t.Errorf("limits = %+v", cfg.Limits)
 	}
@@ -186,6 +190,8 @@ func TestLoadErrors(t *testing.T) {
 		{"output lines below the minimum", workspace + "[limits]\noutput_lines = 4\n", []string{"limits.output_lines: must be at least 5"}},
 		{"zero tool calls", workspace + "[limits]\ntool_calls = 0\n", []string{"limits.tool_calls: must be greater than 0"}},
 		{"zero tool calls per response", workspace + "[limits]\ntool_calls_per_response = 0\n", []string{"limits.tool_calls_per_response: must be greater than 0"}},
+		{"zero fixes per round", workspace + "[limits]\nfixes_per_round = 0\n", []string{"limits.fixes_per_round: must be greater than 0"}},
+		{"zero fix bytes", workspace + "[limits]\nfix_bytes = 0\n", []string{"limits.fix_bytes: must be greater than 0"}},
 		{"zero model call timeout", workspace + "[limits]\nmodel_call_timeout = \"0s\"\n", []string{"limits.model_call_timeout: must be greater than 0"}},
 		{"a timeout that is no duration", workspace + "[limits]\nmodel_call_timeout = \"soon\"\n", []string{"model_call_timeout"}},
 		{"zero response limit", workspace + "[model]\nmax_response_bytes = 0\n", []string{"model.max_response_bytes: must be greater than 0"}},

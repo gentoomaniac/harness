@@ -664,12 +664,12 @@ answers with it). Without a model nothing changes: a failed step goes straight t
 - **Config details** (`pkg/config`): `harness.toml` is looked up at `--config`, else next to the
   sheet. Defaults: Ollama at `127.0.0.1:11434`, model `gpt-oss:20b`, context 32768, nudges 2,
   triage 1, tool_rounds 12, tool calls 8 per answer / 24 per call, model call timeout 5 min,
-  judge_rounds 3, output 40 lines / 4096 bytes (at least 5 / 512), model answers up to 8 MiB,
+  judge_rounds 3, fixes per round 20, fix file 1 MiB, output 40 lines / 4096 bytes (at least 5 / 512), model answers up to 8 MiB,
   judge mode `stop`.
   Unknown keys are errors. `workspace.root` must exist and is stored absolute and
   symlink-free; `cwd` is relative to it (an absolute one inside it is accepted) and must stay
   inside it after symlinks; `deny` entries are made absolute against the root. `judge.command`
-  must contain `{packet}`. An MCP server has exactly one of `command` and `url`. `[git] author`
+  must contain `{packet}` (and may use `{round}`, §5). An MCP server has exactly one of `command` and `url`. `[git] author`
   (`"Name <email>"`, default `harness <harness@localhost>`) is author and committer of the
   `commit` step: the harness's git runs without the user's git config, so it needs its own.
 - **Parsing** (`execx.Split`): words split on blanks; single quotes are literal; double quotes

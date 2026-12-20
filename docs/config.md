@@ -79,12 +79,14 @@ Counters that bound what a run may spend; reaching one escalates instead of loop
 | `limits.nudges` | 2 | how often a model that answers without the required structured answer is reminded |
 | `limits.triage` | 1 | model triage calls per step after a failure |
 | `limits.tool_rounds` | 12 | tool-call rounds in one model call; greater than 0 |
-| `limits.judge_rounds` | 3 | judge rounds per run |
+| `limits.judge_rounds` | 3 | judge rounds per run; a `judge` step that would start a further round escalates instead |
 | `limits.output_lines` | 40 | lines of command output shown to a model or in an incident; at least 5 |
 | `limits.output_bytes` | 4096 | bytes of the same; at least 512 |
 | `limits.tool_calls_per_response` | 8 | tool calls one answer of the model may hold; the ones beyond are not run. Greater than 0 |
 | `limits.tool_calls` | 24 | tool calls in one model call, all rounds together; greater than 0 |
 | `limits.model_call_timeout` | `5m` | time one model call may take in all, as `90s` or `5m`; an `edit_from_words` step's own `timeout` replaces it. Greater than 0 |
+| `limits.fixes_per_round` | 20 | edits one `fixes.json` may hold; a longer list is rejected whole. Greater than 0 |
+| `limits.fix_bytes` | `1048576` | the largest `fixes.json`, and the largest file an `apply_fixes` edit may change; a bigger one is refused. Greater than 0 |
 
 ## `[judge]`
 
@@ -93,7 +95,7 @@ What happens when a run escalates.
 | Key | Default | Meaning |
 |---|---|---|
 | `judge.mode` | `stop` | `stop`: the run waits for a verdict handed in from outside; `call`: the harness runs `judge.command` |
-| `judge.command` | none | required for mode `call`; must contain `{packet}`, where the packet's path goes |
+| `judge.command` | none | required for mode `call`; split into arguments like every command (no shell), then `{packet}` (the step's `packet_path`, required) and `{round}` (the folder of this judge round) are replaced inside the arguments, so a path with spaces stays one argument. The command must match the `commands.allow` list like any other. It writes `verdict.md` and optionally `fixes.json` into `{round}` |
 
 ## `[[mcp.servers]]`
 
