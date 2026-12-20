@@ -4,18 +4,22 @@
 package report
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"syscall"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/gentoomaniac/harness/pkg/pathguard"
 	"github.com/gentoomaniac/harness/pkg/rundir"
-	"github.com/gentoomaniac/harness/pkg/runsheet"
 )
 
 // Summarizer is the seam for the optional model-written summary (R2): it gets the finished
@@ -205,6 +209,9 @@ func BuildForRun(ctx context.Context, run *rundir.Run, now time.Time) (*Report, 
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	names, sheetErr := sheetFailureNames(run, state)
 	rep, err := Build(ctx, run, names, now)
 	if err != nil {
@@ -246,11 +253,31 @@ func sheetFailureNames(run *rundir.Run, state *rundir.State) (map[string]string,
 	if err != nil {
 		return nil, err
 	}
-	sheet, err := runsheet.Parse(content, state.Vars)
-	if err != nil {
+	return parseFailureNames(content)
+}
+
+// parseFailureNames reads report.failure_names and nothing else of the sheet: no validation and
+// no variable expansion, which could allocate far more than the sheet's size. The path of the
+// sheet comes from state.json, so the sheet is untrusted input, and the names are only labels.
+func parseFailureNames(content []byte) (map[string]string, error) {
+	var sheet struct {
+		Report struct {
+			FailureNames map[string]string `yaml:"failure_names"`
+		} `yaml:"report"`
+	}
+	if err := yaml.NewDecoder(bytes.NewReader(content)).Decode(&sheet); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	return sheet.Report.FailureNames, nil
+	names := sheet.Report.FailureNames
+	if len(names) > maxFailureTypes {
+		return nil, fmt.Errorf("report.failure_names has %d entries, more than the %d the report reads", len(names), maxFailureTypes)
+	}
+	for failureType, name := range names {
+		if runes := []rune(name); len(runes) > maxCellRunes {
+			names[failureType] = string(runes[:maxCellRunes])
+		}
+	}
+	return names, nil
 }
 
 // Write stores the Markdown of the report as report.md of the run.

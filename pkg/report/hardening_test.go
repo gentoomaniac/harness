@@ -225,6 +225,34 @@ func TestAReattachedJobIsNotANewAttemptAndKeepsItsFirstStart(t *testing.T) {
 	}
 }
 
+func TestFailureNamesAreReadWithoutValidatingOrExpandingTheSheet(t *testing.T) {
+	// The steps are invalid and the vars refer to each other; a full parse would reject the first
+	// and expand the second.
+	const sheet = "vars: {a: '${b}${b}', b: '${a}${a}'}\nunknown_key: 1\nreport:\n  failure_names: {expect_failed: F3}\nsteps: [{kind: nope}]\n"
+	names, err := parseFailureNames([]byte(sheet))
+	if err != nil || names["expect_failed"] != "F3" {
+		t.Errorf("names %v, err %v", names, err)
+	}
+
+	long := strings.Repeat("é", 200)
+	names, err = parseFailureNames([]byte("report: {failure_names: {a: " + long + "}}"))
+	if err != nil || len([]rune(names["a"])) != maxCellRunes {
+		t.Errorf("a long name is not cut to %d runes: %d, %v", maxCellRunes, len([]rune(names["a"])), err)
+	}
+
+	var many strings.Builder
+	many.WriteString("report:\n  failure_names:\n")
+	for i := range maxFailureTypes + 1 {
+		fmt.Fprintf(&many, "    t%d: n\n", i)
+	}
+	if _, err := parseFailureNames([]byte(many.String())); err == nil {
+		t.Error("a map of more than the cap was accepted")
+	}
+	if names, err := parseFailureNames(nil); err != nil || len(names) != 0 {
+		t.Errorf("an empty sheet: %v, %v", names, err)
+	}
+}
+
 func TestTheNoteAboutMissingFailureNamesShowsFileNamesAsCode(t *testing.T) {
 	run := journalRun(t, rundir.State{Status: rundir.StatusDone}, "0s run_start -")
 	hostile := "<img src=x onerror=1>.yaml"

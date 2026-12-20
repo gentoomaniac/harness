@@ -1154,7 +1154,11 @@ JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rule
   incident files, 50 verdict rows, 64 failure types. What is beyond is only counted
   (`Report.Omitted`, `+N more` in the report, counts then `≥`); the totals (tokens, calls, time,
   warnings) stay exact. Per-step state exists only for the kept steps.
-- The sheet's `report.failure_names` come from the sheet in `state.json` (see above).
+- The sheet's `report.failure_names` come from the sheet in `state.json` (see above). Only that
+  one field is decoded (a minimal YAML struct): the sheet is not validated and its variables
+  are not expanded, so a sheet that `run` would refuse still gives its names, and a sheet
+  cannot make the report allocate more than the 1 MiB read. At most 64 names, each cut to 80
+  characters; more than 64 give no names and a note.
 - **Escaping:** every text that came from a command, a model, a verdict, an MCP result or a
   sheet (the notes that name a sheet file or quote an error included) is shown in a Markdown **code span**, after `capout.OneLine` (escaped, one line, 80
   characters). In a span a `#`, a link, HTML or emphasis is plain text, so no value can make
