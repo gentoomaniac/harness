@@ -629,3 +629,8 @@ file is the mistake of round 2 again.
   character set already keeps shell and option syntax out; the quoting covers what it leaves
   (`.` and `+` are legal in a value and special in a regex). The difference is stored in
   `state.json`, because a resume is a new process that would otherwise forget it.
+- **The transport's errors carry the URL.** Go's `url.Error` and the SDK's wrapping print the
+  request URL, and a URL in a config often has a token in its query. Redacting only the
+  `user:password@` part (as the model clients do) was not enough; the MCP client now replaces the
+  whole URL and its query by the server's name in every error text, and the test dials a closed
+  port with a secret in the query to see that none of it comes out.

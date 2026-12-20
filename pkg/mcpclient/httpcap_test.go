@@ -44,6 +44,9 @@ func TestOversizedHTTPResponsesAreNotRead(t *testing.T) {
 			if len(problems) != 1 || name == "a message" && !strings.Contains(problems[0], "longer than") {
 				t.Fatalf("problems = %v", problems)
 			}
+			if strings.Contains(problems[0], "hunter2") || strings.Contains(problems[0], httpServer.URL) {
+				t.Errorf("the problem shows the configured URL: %s", problems[0])
+			}
 		})
 	}
 }

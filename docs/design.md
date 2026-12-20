@@ -960,6 +960,11 @@ answers with it). Without a model nothing changes: a failed step goes straight t
   - A server that fails, answers with `isError`, times out or dies is a **tool error** for the
     model ("error: ..."), never an error of the run. A dead server is not restarted within the
     run (its calls keep failing); the next run starts fresh.
+  - **Errors name the server, not its URL:** an error that comes from a server or its transport
+    (a failed connect, a JSON-RPC error, a schema it sent) goes into events, `model/*.json` and
+    the model's tool answer only after the configured URL (whole, without its query, its query
+    and its credentials; a query string may hold a token) is replaced by `<url of <server>>`,
+    and the text is escaped (`capout.Escape`) and cut to 500 characters.
   - **HTTP responses are capped:** the SDK reads response bodies with `io.ReadAll`, so a server
     could send a body as big as memory. The transport gets an `http.Client` whose round tripper
     wraps every response body, error statuses too, in a reader that fails past 8 MiB (like

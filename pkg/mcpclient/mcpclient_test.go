@@ -334,3 +334,28 @@ func TestCatalogLimitsCountPagesAndSizes(t *testing.T) {
 		}
 	})
 }
+
+func TestErrorsNameTheServerNotItsURL(t *testing.T) {
+	httpServer := httptest.NewServer(http.NotFoundHandler())
+	address := httpServer.URL
+	httpServer.Close() // nobody listens: the transport's error carries the URL
+	manager := New([]config.MCPServer{{Name: "docs", URL: address + "/secret-path?token=hunter2"}}, t.TempDir(), 5*time.Second)
+	defer manager.Close()
+	_, problems := manager.Tools(context.Background(), []string{"docs.echo"})
+	if len(problems) != 1 || !strings.Contains(problems[0], "docs") {
+		t.Fatalf("problems = %v", problems)
+	}
+	for _, secret := range []string{"hunter2", "secret-path", address} {
+		if strings.Contains(problems[0], secret) {
+			t.Errorf("the problem shows %q: %s", secret, problems[0])
+		}
+	}
+}
+
+func TestErrorTextFromAServerIsEscapedAndCapped(t *testing.T) {
+	say := errorSayer(config.MCPServer{Name: "docs"})
+	got := say(fmt.Errorf("bad \x1b[31m%s", strings.Repeat("x", 5000)))
+	if strings.ContainsRune(got, 0x1b) || len([]rune(got)) > maxErrorRunes {
+		t.Errorf("error text = %q", got)
+	}
+}

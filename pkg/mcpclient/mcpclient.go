@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +43,8 @@ const (
 	maxSchemaBytes    = 16 << 10
 	maxDescription    = 1 << 10
 	maxToolNameBytes  = 128
+	// maxErrorRunes caps an error text that came from outside.
+	maxErrorRunes = 500
 )
 
 // Manager connects to the configured servers on demand and makes their tools. Make it with
@@ -63,6 +66,8 @@ type Manager struct {
 type connection struct {
 	session *mcp.ClientSession
 	tools   map[string]*mcp.Tool
+	// say makes the text of an error from outside fit to print (see errorSayer).
+	say func(error) string
 	// service is the child process of a stdio server; nil for an HTTP server.
 	service *execx.Service
 	// dead is set when the server was killed because a call or the connecting did not finish
@@ -124,7 +129,7 @@ func (m *Manager) Tools(ctx context.Context, allowed []string) (offered []tools.
 		}
 		tool, found := conn.tools[toolName]
 		if !found {
-			problems = append(problems, fmt.Sprintf("%s: server %q has no such tool (it offers %s)", name, serverName, strings.Join(conn.toolNames(), ", ")))
+			problems = append(problems, fmt.Sprintf("%s: server %q has no such tool (it offers %s)", name, serverName, capout.OneLine(strings.Join(conn.toolNames(), ", "), maxErrorRunes)))
 			continue
 		}
 		made, err := conn.makeTool(name, tool, m.timeout)
@@ -162,22 +167,22 @@ func (m *Manager) connect(ctx context.Context, name string) (conn *connection, n
 
 	transport, service, err := m.dial(server, m.dir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("MCP server %q cannot be started: %w", name, err)
+		return nil, nil, fmt.Errorf("MCP server %q cannot be started: %s", name, errorSayer(server)(err))
 	}
-	conn = &connection{service: service, tools: map[string]*mcp.Tool{}}
+	conn = &connection{service: service, tools: map[string]*mcp.Tool{}, say: errorSayer(server)}
 	release := conn.killWhenDone(ctx)
 	defer release()
 	client := mcp.NewClient(&mcp.Implementation{Name: "harness", Version: "1"}, nil)
 	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
 		conn.stop()
-		return nil, nil, fmt.Errorf("MCP server %q did not answer: %s", name, model.RedactEndpoint(err.Error()))
+		return nil, nil, fmt.Errorf("MCP server %q did not answer: %s", name, conn.say(err))
 	}
 	conn.session = session
 	if notes, err = conn.readCatalog(ctx, name); err != nil {
 		_ = session.Close()
 		conn.stop()
-		return nil, nil, fmt.Errorf("MCP server %q: listing its tools failed: %w", name, err)
+		return nil, nil, fmt.Errorf("MCP server %q: listing its tools failed: %s", name, conn.say(err))
 	}
 	m.conns[name] = conn
 	return conn, notes, nil
@@ -228,6 +233,32 @@ func catalogProblem(tool *mcp.Tool) string {
 	return ""
 }
 
+// errorSayer returns what makes the text of an error fit to print, record and show to the
+// model. An error that came from a server or its transport can carry anything: the transport
+// puts the configured URL into its errors, and a query string or credentials in it may be
+// secrets. So the URL (whole, without its query, its query and its credentials) is replaced
+// by the server's name, and the text is escaped and cut.
+func errorSayer(server config.MCPServer) func(error) string {
+	var secrets []string
+	if parsed, err := url.Parse(server.URL); err == nil && server.URL != "" {
+		secrets = append(secrets, server.URL, parsed.String())
+		if parsed.RawQuery != "" {
+			secrets = append(secrets, parsed.RawQuery)
+		}
+		if parsed.User != nil {
+			secrets = append(secrets, parsed.User.String())
+		}
+	}
+	var pairs []string
+	for _, secret := range secrets {
+		pairs = append(pairs, secret, "<url of "+server.Name+">")
+	}
+	replacer := strings.NewReplacer(pairs...)
+	return func(err error) string {
+		return capout.OneLine(replacer.Replace(err.Error()), maxErrorRunes)
+	}
+}
+
 // stop ends the child process of a stdio server, gracefully.
 func (c *connection) stop() {
 	if c.service != nil {
@@ -271,18 +302,18 @@ func (c *connection) toolNames() []string {
 func (c *connection) makeTool(name string, tool *mcp.Tool, timeout time.Duration) (tools.Tool, error) {
 	schemaJSON, err := json.Marshal(tool.InputSchema)
 	if err != nil {
-		return tools.Tool{}, fmt.Errorf("its input schema cannot be read: %w", err)
+		return tools.Tool{}, fmt.Errorf("its input schema cannot be read: %s", c.say(err))
 	}
 	if tool.InputSchema == nil {
 		schemaJSON = []byte(`{"type":"object"}`)
 	}
 	var schema jsonschema.Schema
 	if err := json.Unmarshal(schemaJSON, &schema); err != nil {
-		return tools.Tool{}, fmt.Errorf("its input schema is not JSON Schema: %w", err)
+		return tools.Tool{}, fmt.Errorf("its input schema is not JSON Schema: %s", c.say(err))
 	}
 	resolved, err := schema.Resolve(nil)
 	if err != nil {
-		return tools.Tool{}, fmt.Errorf("its input schema cannot be used: %w", err)
+		return tools.Tool{}, fmt.Errorf("its input schema cannot be used: %s", c.say(err))
 	}
 	description := capout.OneLine(tool.Description, maxDescription)
 	return tools.Tool{
@@ -304,7 +335,7 @@ func (c *connection) call(ctx context.Context, tool string, schema *jsonschema.R
 		}
 	}
 	if err := schema.Validate(args); err != nil {
-		return "", fmt.Errorf("the arguments do not fit the tool's input schema: %w", err)
+		return "", fmt.Errorf("the arguments do not fit the tool's input schema: %s", c.say(err))
 	}
 	if c.dead.Load() {
 		return "", errors.New("the MCP server was stopped after an earlier call did not finish in time; it is not started again in this run")
@@ -317,7 +348,7 @@ func (c *connection) call(ctx context.Context, tool string, schema *jsonschema.R
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("the MCP server did not answer within %s and was stopped", timeout)
 		}
-		return "", fmt.Errorf("the MCP server failed the call: %w", err)
+		return "", fmt.Errorf("the MCP server failed the call: %s", c.say(err))
 	}
 	text := resultText(result)
 	if result.IsError {
