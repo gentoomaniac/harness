@@ -36,7 +36,7 @@ model never decides that a step passed: only `expect` does. See `[model]` in
 
 `report` has one field: `failure_names` maps a failure type (`expect_failed`,
 `stale_or_not_fresh`, `timeout`, `killed`, `limit`, `check_failed`, `refused`, `capture_failed`,
-`edit_failed`, `commit_failed`, `job_failed`, `status_unreliable`, `no_finish_step`,
+`edit_failed`, `commit_failed`, `job_failed`, `status_unreliable`, `resource_limit`, `sandbox_unavailable`, `no_finish_step`,
 `invalid_answer`, `awaiting_verdict`, `judge_failed`, `judge_rejected`, `judge_rounds_exhausted`, `fixes_not_applied`, `recovery_required`) to the sheet's own name, e.g. `expect_failed: F3`.
 
 ## Variables
@@ -104,6 +104,17 @@ Runs one command (no shell: words split on blanks, quotes allowed, no pipes or `
 |---|---|
 | `command` | required |
 | `expect` | see above |
+| `sandbox` | `off` runs this step on the host even when `[sandbox] mode` is `on`; reported in the run's events. The only value |
+| `image` | a local image for this step (a special toolchain), in place of `[sandbox] image` |
+| `network` | `none`, `pasta` or `host`, in place of `[sandbox] network` |
+| `devices` | devices (`/dev/...`) bound into this step's container, added to `[sandbox] devices` |
+| `memory_max`, `pids_max`, `cpus` | this step's limits, in place of the `[sandbox]` ones; `memory_max` is a size like `2G` |
+
+With `[sandbox] mode = "on"` the step runs in a container of its own (design.md section 14) and
+the last four rows apply; with the sandbox off they are accepted and unused. A step that
+exceeds its memory limit, or whose log passes `[sandbox] log_max`, fails as `resource_limit`;
+one whose container cannot be started or limited as asked fails as `sandbox_unavailable`.
+`long_command` steps do not run in a container yet.
 
 ```yaml
 - id: build

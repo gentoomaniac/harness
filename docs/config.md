@@ -54,6 +54,44 @@ subcommands): see [design.md](design.md) section 7.
 |---|---|---|
 | `git.author` | `harness <harness@localhost>` | `"Name <email>"`, author and committer of the `commit` step. The harness runs git without your own git config, so it needs its own identity; a sheet with a `commit` step and no `git.author` gets a warning |
 
+## `[sandbox]`
+
+Where `command` steps run: in a rootless podman container, one per attempt, from an image you
+choose (design.md section 14). **The sandbox is not complete yet** (the long-job part, the disk
+watch, the socket walk and the identity checks are still to come), so `mode` defaults to `off`
+and existing projects run as before. `mode = "on"` fails closed: a step whose image or podman is
+missing stops with `sandbox_unavailable` and what to do. `harness sandbox check` shows what the
+config would do here.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `sandbox.mode` | `off` | `on` or `off`. A step's `sandbox: off` turns it off for one step; both are reported in the run's events |
+| `sandbox.backend` | `podman` | the only one built |
+| `sandbox.image` | `localhost/harness-base:latest` | a local image; a run never pulls or builds. It is resolved to its image id at the start of a run and containers are created from the id. `harness sandbox build` makes the default one from the `images/base/Containerfile` of this repository |
+| `sandbox.containerfile` | none | a Containerfile of the project (relative to `workspace.root`) that `harness sandbox build` builds into `localhost/harness-<workspace folder>:latest`; commands then run from that image. Read-only inside the container. Not together with `image` |
+| `sandbox.network` | `none` | `none`, `pasta` (user-mode networking: the LAN and the internet, not the host's `127.0.0.1`) or `host` (the host network; a waiver, reported). A step may set its own |
+| `sandbox.mounts` | none | absolute host paths bound read-only into every container, at the same path |
+| `sandbox.devices` | none | devices (`/dev/dri`) bound into every container; a step may add more. A container with devices also gets the user's supplementary groups |
+| `sandbox.memory_max` | `8G` | memory limit of one attempt; a step may set its own. Exceeding it ends the step as `resource_limit` |
+| `sandbox.pids_max` | `512` | process limit of one attempt |
+| `sandbox.cpus` | `4` | CPU limit of one attempt (a quota: `0.5` is half a CPU) |
+| `sandbox.tmp_max` | `1G` | size of the container's own `/tmp` (a tmpfs; its pages count against `memory_max`) |
+| `sandbox.log_max` | `64M` | size of one attempt's raw log; the harness stops an attempt that passes it as `resource_limit`, and its output counts as incomplete (its `expect` fails) |
+| `sandbox.disk_min_free` | `10G` | for a later part: stop an attempt when the workspace's filesystem gets this full. Read, not acted on yet |
+| `sandbox.disk_max` | `20G` | for a later part: the growth of the workspace's filesystem one attempt may cause. Read, not acted on yet |
+| `sandbox.git_drivers` | none | for a later part: git filters and drivers you approve (`["lfs"]`). Read, not acted on yet |
+| `sandbox.socket_walk_max` | `200000` | for a later part: entries walked for unix sockets at the start of a run. Read, not acted on yet |
+| `sandbox.skip_walk` | none | for a later part: folders that walk skips. Read, not acted on yet |
+
+Sizes are a number with an optional `K`, `M`, `G` or `T` (powers of 1024). With `mode = "on"`,
+every `mcp.sheets` glob must start with a folder (`sheets/*.yaml`, not `*.yaml`): those folders
+are mounted read-only, so a command cannot create a sheet that `harness mcp` would later run.
+
+Inside the container the workspace is writable at the same path; `.git` (and a worktree's git
+dir), the config, the sheets, the fix lists, the containerfile and the other protected paths
+are read-only; the workspace's `harness/` folder is hidden; `workspace.deny` paths are hidden;
+`/tmp` is private. Nothing else of the host is there.
+
 ## `[model]`
 
 The chat endpoint for the small judgement calls: triage after a failed step and `edit_from_words`

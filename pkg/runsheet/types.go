@@ -42,13 +42,16 @@ const (
 	DefaultSettle             = time.Minute
 )
 
+// SandboxOff is the one value of a step's `sandbox` field.
+const SandboxOff = "off"
+
 // FailureTypes are the escalation reasons the harness reports; a sheet's
 // report.failure_names may rename them.
 var FailureTypes = []string{
 	"expect_failed", "stale_or_not_fresh", "no_finish_step", "invalid_answer",
 	"timeout", "killed", "limit", "check_failed",
 	"refused", "capture_failed", "edit_failed", "commit_failed", "job_failed",
-	"status_unreliable", "awaiting_verdict", "judge_failed", "judge_rejected", "judge_rounds_exhausted", "fixes_not_applied", "recovery_required",
+	"status_unreliable", "resource_limit", "sandbox_unavailable", "awaiting_verdict", "judge_failed", "judge_rejected", "judge_rounds_exhausted", "fixes_not_applied", "recovery_required",
 }
 
 // Sheet is a run sheet: a named list of steps and the variables they use.
@@ -93,6 +96,16 @@ type Step struct {
 	// command, long_command.
 	Command string        `yaml:"command,omitempty" json:"command,omitempty"`
 	Expect  expect.Expect `yaml:"expect,omitempty" json:"expect,omitempty"`
+
+	// command: where it runs (design.md §14). Sandbox "off" runs the step on the host even when
+	// [sandbox] mode is on; the others replace the [sandbox] values for this step.
+	Sandbox   string   `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+	Image     string   `yaml:"image,omitempty" json:"image,omitempty"`
+	Network   string   `yaml:"network,omitempty" json:"network,omitempty"`
+	Devices   []string `yaml:"devices,omitempty" json:"devices,omitempty"`
+	MemoryMax string   `yaml:"memory_max,omitempty" json:"memory_max,omitempty"`
+	PidsMax   int      `yaml:"pids_max,omitempty" json:"pids_max,omitempty"`
+	CPUs      float64  `yaml:"cpus,omitempty" json:"cpus,omitempty"`
 
 	// long_command.
 	Status   string          `yaml:"status,omitempty" json:"status,omitempty"`

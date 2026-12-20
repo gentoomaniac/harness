@@ -56,6 +56,7 @@ type Config struct {
 	Commands  Commands  `toml:"commands"`
 	MCP       MCP       `toml:"mcp"`
 	Git       Git       `toml:"git"`
+	Sandbox   Sandbox   `toml:"sandbox"`
 }
 
 // Model says which chat endpoint executes the small judgement calls.
@@ -200,6 +201,11 @@ func defaults() Config {
 		Judge: Judge{Mode: JudgeModeStop},
 		MCP:   MCP{CallTimeout: Duration(time.Minute)},
 		Git:   Git{Author: "harness <harness@localhost>", DefaultAuthor: true},
+		Sandbox: Sandbox{
+			Mode: SandboxOff, Backend: BackendPodman, Image: DefaultSandboxImage, Network: NetworkNone,
+			TmpMax: 1 << 30, DiskMinFree: 10 << 30, DiskMax: 20 << 30, LogMax: 64 << 20, MemoryMax: 8 << 30,
+			PidsMax: 512, CPUs: 4, SocketWalkMax: 200_000,
+		},
 	}
 }
 
@@ -253,6 +259,9 @@ func (c *Config) finish() error {
 	var errs []error
 	errs = append(errs, c.validateSimple()...)
 	errs = append(errs, c.resolveWorkspace()...)
+	if len(errs) == 0 {
+		errs = append(errs, c.resolveSandbox()...)
+	}
 	return errors.Join(errs...)
 }
 

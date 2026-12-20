@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gentoomaniac/harness/pkg/config"
 	"github.com/gentoomaniac/harness/pkg/expect"
+	"github.com/gentoomaniac/harness/pkg/sandbox"
 )
 
 // stepID and fixID name files in the run folder (logs, exit files), so they are short and
@@ -121,7 +123,7 @@ var commonFields = []string{
 // kindFields are the fields each kind uses besides the common ones. A field set on a kind that
 // doesn't use it is a mistake (an `expect` on an `edit` would never be checked).
 var kindFields = map[Kind][]string{
-	KindCommand:       {"command", "expect"},
+	KindCommand:       {"command", "expect", "sandbox", "image", "network", "devices", "memory_max", "pids_max", "cpus"},
 	KindLongCommand:   {"command", "expect", "status", "status_id", "fresh", "done", "fail", "poll", "settle"},
 	KindEdit:          {"file", "old", "new", "verify"},
 	KindEditFromWords: {"instruction", "files", "anchor", "verify"},
@@ -159,6 +161,7 @@ func validateKindFields(where string, s Step) []string {
 	switch s.Kind {
 	case KindCommand:
 		need("command", s.Command != "")
+		problems = append(problems, validateSandboxFields(where, s)...)
 	case KindLongCommand:
 		need("command", s.Command != "")
 		need("status", s.Status != "")
@@ -186,6 +189,37 @@ func validateKindFields(where string, s Step) []string {
 	}
 	if s.Verify != nil && s.Verify.Command == "" {
 		problems = append(problems, fmt.Sprintf("%s: verify.command: required", where))
+	}
+	return problems
+}
+
+// validateSandboxFields checks the per-step sandbox settings of a command step.
+func validateSandboxFields(where string, s Step) []string {
+	var problems []string
+	bad := func(field, format string, args ...any) {
+		problems = append(problems, fmt.Sprintf("%s: %s: %s", where, field, fmt.Sprintf(format, args...)))
+	}
+	if s.Sandbox != "" && s.Sandbox != SandboxOff {
+		bad("sandbox", "%q is not allowed; the only value is %q (to run this step on the host)", s.Sandbox, SandboxOff)
+	}
+	if s.Network != "" && !config.ValidNetwork(s.Network) {
+		bad("network", "%q is not one of %s, %s, %s", s.Network, config.NetworkNone, config.NetworkPasta, config.NetworkHost)
+	}
+	for i, device := range s.Devices {
+		if !strings.HasPrefix(device, "/dev/") {
+			bad(fmt.Sprintf("devices[%d]", i), "%q must be a path below /dev", device)
+		}
+	}
+	if s.MemoryMax != "" {
+		if _, err := sandbox.ParseSize(s.MemoryMax); err != nil {
+			bad("memory_max", "%v", err)
+		}
+	}
+	if s.PidsMax < 0 {
+		bad("pids_max", "must not be negative")
+	}
+	if s.CPUs < 0 {
+		bad("cpus", "must not be negative")
 	}
 	return problems
 }

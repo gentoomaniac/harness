@@ -288,3 +288,67 @@ func TestLoadWithWorkspaceReplacesTheRoot(t *testing.T) {
 		t.Errorf("--workspace should stand in for workspace.root: %v", err)
 	}
 }
+
+func TestSandboxDefaultsAndKeys(t *testing.T) {
+	path, workspace := writeConfig(t, "[workspace]\nroot = \"WORKSPACE\"\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Sandbox.Enabled() || cfg.Sandbox.Image != DefaultSandboxImage || cfg.Sandbox.MemoryMax.Bytes() != 8<<30 || cfg.Sandbox.LogMax.Bytes() != 64<<20 {
+		t.Errorf("defaults = %+v", cfg.Sandbox)
+	}
+
+	path, workspace = writeConfig(t, `[workspace]
+root = "WORKSPACE"
+[sandbox]
+mode = "on"
+network = "pasta"
+containerfile = "Containerfile.harness"
+mounts = ["/opt/toolchain"]
+devices = ["/dev/dri"]
+memory_max = "2G"
+log_max = "1M"
+cpus = 0.5
+[mcp]
+sheets = ["sheets/*.yaml", "sheets/sub/*.yaml"]
+`)
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := cfg.Sandbox
+	if !box.Enabled() || box.Network != NetworkPasta || box.MemoryMax.Bytes() != 2<<30 || box.LogMax.Bytes() != 1<<20 || box.CPUs != 0.5 ||
+		box.Containerfile != workspace+"/Containerfile.harness" {
+		t.Errorf("sandbox = %+v", box)
+	}
+	if got := cfg.ImageRef(); got != "localhost/harness-workspace:latest" {
+		t.Errorf("ImageRef() = %q", got)
+	}
+	if got := strings.Join(cfg.SheetFolders(), " "); got != "sheets sheets/sub" {
+		t.Errorf("SheetFolders() = %q", got)
+	}
+}
+
+func TestSandboxErrors(t *testing.T) {
+	tests := []struct{ name, body, want string }{
+		{"mode", "mode = \"maybe\"", "sandbox.mode"},
+		{"backend", "backend = \"native\"", "sandbox.backend"},
+		{"network", "network = \"lan\"", "sandbox.network"},
+		{"size", "memory_max = \"lots\"", "invalid size"},
+		{"zero pids", "pids_max = 0", "sandbox.pids_max"},
+		{"relative mount", "mounts = [\"opt\"]", "sandbox.mounts[0]"},
+		{"device", "devices = [\"/etc\"]", "sandbox.devices[0]"},
+		{"image and containerfile", "image = \"localhost/x:1\"\ncontainerfile = \"C\"", "either image or containerfile"},
+		{"sheet glob without folder", "mode = \"on\"\n[mcp]\nsheets = [\"*.yaml\"]", "static folder prefix"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := "[workspace]\nroot = \"WORKSPACE\"\n[sandbox]\n" + tt.body + "\n"
+			path, _ := writeConfig(t, body)
+			if _, err := Load(path); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Load() = %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+}

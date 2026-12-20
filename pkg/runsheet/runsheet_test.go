@@ -150,6 +150,12 @@ func TestParseErrors(t *testing.T) {
 		{"negative retries", "name: n\nsteps: [{id: a, kind: command, command: c, retries: -1}]", []string{"retries: must not be negative"}},
 		{"bad duration", "name: n\nsteps: [{id: a, kind: command, command: c, timeout: soon}]", []string{`invalid duration "soon"`}},
 		{"negative duration", "name: n\nsteps: [{id: a, kind: command, command: c, timeout: -5m}]", []string{"timeout: must not be negative"}},
+		{"sandbox value", "name: n\nsteps: [{id: a, kind: command, command: c, sandbox: on}]", []string{`sandbox: "on" is not allowed`}},
+		{"bad network", "name: n\nsteps: [{id: a, kind: command, command: c, network: lan}]", []string{`network: "lan" is not one of`}},
+		{"bad device", "name: n\nsteps: [{id: a, kind: command, command: c, devices: [/etc/passwd]}]", []string{"devices[0]"}},
+		{"bad memory", "name: n\nsteps: [{id: a, kind: command, command: c, memory_max: lots}]", []string{"memory_max: invalid size"}},
+		{"negative pids", "name: n\nsteps: [{id: a, kind: command, command: c, pids_max: -1}]", []string{"pids_max: must not be negative"}},
+		{"sandbox field on an edit", "name: n\nsteps: [{id: a, kind: edit, file: f, old: o, network: none}]", []string{"network: not used by kind edit"}},
 		{"command missing command", "name: n\nsteps: [{id: a, kind: command}]", []string{`step "a": command: required for kind command`}},
 		{"long_command needs fields", "name: n\nsteps: [{id: a, kind: long_command, command: c}]", []string{"status: required", "done: required"}},
 		{
@@ -475,5 +481,17 @@ func TestThenMustBeOnTheLastStep(t *testing.T) {
 	_, err := Parse([]byte("name: n\nsteps:\n  - {id: a, kind: apply_fixes, then: next.yaml}\n  - {id: b, kind: command, command: c}\n"), nil)
 	if err == nil || !strings.Contains(err.Error(), "must be the last one") {
 		t.Errorf("error = %v", err)
+	}
+}
+
+func TestCommandSandboxFields(t *testing.T) {
+	sheet, err := Parse([]byte("name: n\nsteps: [{id: a, kind: command, command: c, sandbox: off, image: localhost/x:1, network: pasta, devices: [/dev/dri], memory_max: 2G, pids_max: 9, cpus: 1.5}]"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := sheet.Steps[0]
+	if step.Sandbox != SandboxOff || step.Image != "localhost/x:1" || step.Network != "pasta" || step.Devices[0] != "/dev/dri" ||
+		step.MemoryMax != "2G" || step.PidsMax != 9 || step.CPUs != 1.5 {
+		t.Errorf("step = %+v", step)
 	}
 }
