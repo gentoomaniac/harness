@@ -36,7 +36,7 @@ model never decides that a step passed: only `expect` does. See `[model]` in
 
 `report` has one field: `failure_names` maps a failure type (`expect_failed`,
 `stale_or_not_fresh`, `timeout`, `killed`, `limit`, `check_failed`, `refused`, `capture_failed`,
-`edit_failed`, `commit_failed`, `job_failed`, `status_unreliable`, `resource_limit`, `sandbox_unavailable`, `no_finish_step`,
+`edit_failed`, `commit_failed`, `job_failed`, `status_unreliable`, `resource_limit`, `sandbox_unavailable`, `sandbox_unconfirmed`, `no_finish_step`,
 `invalid_answer`, `awaiting_verdict`, `judge_failed`, `judge_rejected`, `judge_rounds_exhausted`, `fixes_not_applied`, `recovery_required`) to the sheet's own name, e.g. `expect_failed: F3`.
 
 ## Variables
@@ -114,6 +114,9 @@ With `[sandbox] mode = "on"` the step runs in a container of its own (design.md 
 the last four rows apply; with the sandbox off they are accepted and unused. A step that
 exceeds its memory limit, or whose log passes `[sandbox] log_max`, fails as `resource_limit`;
 one whose container cannot be started or limited as asked fails as `sandbox_unavailable`.
+One whose container may still run, because its end could not be confirmed, stops the run at once
+as `sandbox_unconfirmed` (no retry, triage or fix, whatever `on_fail` says); `harness resume`
+deals with the container first.
 `long_command` steps do not run in a container yet.
 
 ```yaml

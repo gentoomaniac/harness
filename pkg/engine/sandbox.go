@@ -390,6 +390,8 @@ func (e *Engine) runInContainer(ctx context.Context, box *stepBox, stepID string
 		}
 	}
 	switch {
+	case errors.Is(err, sandbox.ErrUnconfirmed):
+		return execx.Result{}, &stepFailure{reason: ReasonSandboxUnconfirmed, detail: err.Error()}
 	case errors.Is(err, sandbox.ErrUnavailable):
 		return execx.Result{}, unavailable("%v", err)
 	case err != nil:

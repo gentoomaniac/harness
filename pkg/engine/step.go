@@ -38,6 +38,10 @@ const (
 	// as asked, so the command did not run (design.md §14).
 	ReasonResourceLimit      = "resource_limit"
 	ReasonSandboxUnavailable = "sandbox_unavailable"
+	// ReasonSandboxUnconfirmed is a container that may still run, its end not confirmed: the
+	// run stops at once, with no retry, triage or fix, since anything it did next could
+	// overlap the container; `harness resume` reconciles it first.
+	ReasonSandboxUnconfirmed = "sandbox_unconfirmed"
 	// ReasonStatusUnreliable is a long job whose status output cannot be trusted before the start.
 	ReasonStatusUnreliable = "status_unreliable"
 )
@@ -166,10 +170,11 @@ func (e *Engine) execute(ctx context.Context, step runsheet.Step, attempt int, r
 // handleFailure decides what follows a failed attempt: again=true runs the step once more;
 // otherwise the run ends with the returned outcome.
 func (e *Engine) handleFailure(ctx context.Context, step runsheet.Step, attempt int, result stepResult) (again bool, outcome *Outcome, err error) {
-	if step.Kind == runsheet.KindJudge || result.Reason == ReasonRecoveryRequired {
+	if step.Kind == runsheet.KindJudge || result.Reason == ReasonRecoveryRequired || result.Reason == ReasonSandboxUnconfirmed {
 		// A failed check is never retried into success (AT 3), and the judge decides nothing
 		// a model could advise on: a person has to look. Files that cannot be put back
-		// are the same: another try would work on files nobody can vouch for.
+		// are the same: another try would work on files nobody can vouch for. So is a
+		// container that may still run.
 		outcome, err = e.giveUp(step, attempt, result, "")
 		return false, outcome, err
 	}
@@ -269,7 +274,8 @@ func (e *Engine) applyFix(ctx context.Context, step runsheet.Step, fixID string)
 	return true, "", nil
 }
 
-// giveUp ends the run for a failed step: stopped for on_fail stop, else escalated (a judge
+// giveUp ends the run for a failed step: stopped for on_fail stop (and for a container that may
+// still run), else escalated (a judge
 // step and a recovery_required failure are always escalated). Either way
 // an incident file says why.
 func (e *Engine) giveUp(step runsheet.Step, attempt int, result stepResult, notes string) (*Outcome, error) {
@@ -278,7 +284,7 @@ func (e *Engine) giveUp(step runsheet.Step, attempt int, result stepResult, note
 		return nil, err
 	}
 	outcome := Outcome{Status: rundir.StatusEscalated, Reason: result.Reason, Incident: incident}
-	if step.OnFail == runsheet.OnFailStop && step.Kind != runsheet.KindJudge && result.Reason != ReasonRecoveryRequired {
+	if result.Reason == ReasonSandboxUnconfirmed || (step.OnFail == runsheet.OnFailStop && step.Kind != runsheet.KindJudge && result.Reason != ReasonRecoveryRequired) {
 		outcome.Status = rundir.StatusStopped
 	} else if err := e.event(rundir.EventEscalation, step.ID, attempt, map[string]any{"reason": result.Reason, "incident": incident}); err != nil {
 		return nil, err

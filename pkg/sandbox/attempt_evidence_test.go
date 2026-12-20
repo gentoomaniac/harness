@@ -58,7 +58,7 @@ func TestRunKeepsTheContainerWhenItsOutcomeCannotBeRead(t *testing.T) {
 	}
 	go func() { time.Sleep(20 * time.Millisecond); h.pod.end() }()
 	result, err := h.life.Run(context.Background(), h.spec)
-	if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "kept") || result.Removed {
+	if !errors.Is(err, ErrUnavailable) || !errors.Is(err, ErrUnconfirmed) || !strings.Contains(err.Error(), "kept") || result.Removed {
 		t.Fatalf("result = %+v, %v", result, err)
 	}
 	if h.pod.called("rm") {

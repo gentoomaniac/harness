@@ -92,6 +92,11 @@ type Result struct {
 // missing, or a limit did not take effect. The command did not run.
 var ErrUnavailable = errors.New("sandbox unavailable")
 
+// ErrUnconfirmed marks a container that may still run: its end could not be confirmed, so it
+// stays recorded and the workspace is not safe from it until a resume or `harness sandbox
+// clean` has dealt with it. It comes with ErrUnavailable.
+var ErrUnconfirmed = errors.New("container end unconfirmed")
+
 // Limit reasons and abort reasons written to the state.
 const (
 	LimitLogMax    = "log_max"
@@ -343,7 +348,7 @@ func (l Lifecycle) finish(ctx context.Context, result Result, waitErr error, tim
 
 	container, err := l.Client.Inspect(cleanup, a.ID)
 	if err != nil {
-		return result, errors.Join(waitErr, fmt.Errorf("%w: inspect the ended container, which is kept (resume the run or `harness sandbox clean` removes it): %v", ErrUnavailable, err))
+		return result, errors.Join(waitErr, fmt.Errorf("%w: %w: inspect the ended container %.12s, which is kept and may still run (`harness resume` or `harness sandbox clean` removes it): %v", ErrUnavailable, ErrUnconfirmed, a.ID, err))
 	}
 	// A failed wait or stop says nothing about the container: it may still run. Only a status
 	// the runtime reports as ended lets the record go and the workspace be admitted to others.
@@ -356,7 +361,7 @@ func (l Lifecycle) finish(ctx context.Context, result Result, waitErr error, tim
 			if err != nil {
 				why = "inspecting it failed: " + err.Error()
 			}
-			return result, errors.Join(waitErr, fmt.Errorf("%w: the container %.12s may still run (%s); it stays recorded and blocks other runs in this workspace (resume the run or `harness sandbox clean` removes it)", ErrUnavailable, a.ID, why))
+			return result, errors.Join(waitErr, fmt.Errorf("%w: %w: the container %.12s may still run (%s); it stays recorded and blocks other runs in this workspace (`harness resume` or `harness sandbox clean` removes it)", ErrUnavailable, ErrUnconfirmed, a.ID, why))
 		}
 	}
 	a.Outcome = &Outcome{ExitCode: container.ExitCode, OOMKilled: container.OOMKilled, StartedAt: container.StartedAt, FinishedAt: container.FinishedAt}

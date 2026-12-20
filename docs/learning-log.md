@@ -940,3 +940,9 @@ machine, 2026-12-20):
   the step's timer (armed after them) and the cleanup. Every call but `wait` has a deadline
   now, and the step deadline counts from before `start`: a start that hangs after the process
   was made still ends in a stop at the deadline.
+- **A container that may still run is not an ordinary step failure.** It stayed recorded, but
+  the step failed like any other, so `on_fail: retry`, triage or a known fix could start the
+  next command beside a container that might still be writing. It is its own reason
+  (`sandbox_unconfirmed`) now and ends the run at once; the resume reconciles it before anything
+  else. A fix step that hits it only fails the fix, and the run then ends for the original
+  failure: the container stays recorded either way.
