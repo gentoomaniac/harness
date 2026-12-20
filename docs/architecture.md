@@ -418,3 +418,28 @@ flowchart LR
 ```
 
 Details and the research behind the choices: [design.md](design.md) §12.
+
+## 11. Sandbox: every command in its own box *(planned, R23)*
+
+The harness starts each command through a small shim (the binary itself) in new kernel
+namespaces, inside a cgroup of its own that the user's service manager creates. The command
+sees the workspace read-write, the rest of the host read-only, no network, a private `/tmp`,
+a fresh `/dev`, and none of the user's runtime sockets; the cgroup limits memory, CPU and
+processes and lets the harness kill everything the command started. For a detached job the
+`_job` wrapper stays outside, on the host, so the run's own files stay out of the job's reach.
+
+```mermaid
+flowchart LR
+    Engine["engine"] --> Execx["execx<br/>(policy check)"]
+    Execx -- "1. start, waits" --> Sup["supervisor<br/>(_job: handshake, exit file;<br/>or a waiting _sandbox parent)"]
+    Execx -- "2. StartTransientUnit<br/>around its PID" --> Unit["systemd --user scope<br/>supervisor/ + payload/<br/>(limits on payload/)"]
+    Sup -- "3. go: clone into payload/" --> Shim["harness _sandbox<br/>PID 1 in user+mount+pid+net ns"]
+    Shim --> Cmd["command<br/>(no caps, no_new_privs)"]
+    Cmd -- "rw" --> WS[("workspace")]
+    Cmd -. "ro" .-> Host[("rest of the host,<br/>harness/ folder")]
+    Cmd -. "hidden" .-> Sock(("/run/user sockets,<br/>deny paths"))
+    Cmd -. "none" .-> Net(("network"))
+    Unit -. "cgroup.kill payload/ on stop/timeout" .-> Cmd
+```
+
+Details: [design.md](design.md) §14.

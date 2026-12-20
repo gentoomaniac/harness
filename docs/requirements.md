@@ -1,8 +1,8 @@
 # Requirements
 
 What the harness must do (the "what"); [design.md](design.md) and
-[architecture.md](architecture.md) describe how. Requirement numbers (R1-R22) and acceptance
-tests (AT 1-16) are referenced throughout the docs and the code.
+[architecture.md](architecture.md) describe how. Requirement numbers (R1-R23) and acceptance
+tests (AT 1-17) are referenced throughout the docs and the code.
 
 ## 1. Goal
 
@@ -301,6 +301,30 @@ loop: **data → adapter → evaluation → profile**.
   trainer command and version, chat template, metrics against the base, status `trained`,
   `promoted` or `rejected`), so a result can be traced and reproduced.
 
+### R23. Sandboxed commands (added 2026-12-20)
+Every command and job the harness starts runs in a sandbox built from kernel features only
+(no container runtime, no root): its own user, mount, PID, IPC and UTS namespaces, and a
+network namespace without interfaces unless the step allows the network.
+- **Filesystem:** the workspace is the only writable tree (bound read-write, or as an overlay
+  whose changes the harness lands); the rest of the host is read-only, recursively; `/tmp` is
+  a private folder under the user's cache, never the host `/tmp`; `/dev` is fresh, with
+  configured devices (for example GPU devices) bound in explicitly; deny paths and the user's
+  runtime sockets (`/run/user/<uid>`: session bus, service manager, agents) are hidden, so a
+  command can't escape through them; the harness's own run files are not writable from inside.
+- **Processes:** the sandbox shim is PID 1 of the command's PID namespace (forwards signals,
+  reaps children); the command runs without capabilities and with `no_new_privs`.
+- **Resources:** each attempt gets its own cgroup (v2, through a transient unit of the user's
+  service manager) with memory, CPU and process limits from the config or the step; stopping
+  a job kills the whole cgroup, so no process escapes it, and closing the terminal doesn't
+  kill a detached job.
+- **Resume:** a detached job keeps running in its sandbox across harness restarts; the harness
+  re-attaches through the cgroup recorded in `state.json`.
+- **Fail closed:** if a requested sandbox feature is missing, the command does not run (a clear
+  error that names the feature), unless the config sets `[sandbox] mode = "off"` (or a step
+  `sandbox: off`) explicitly, which every run then reports. `harness sandbox check` shows what
+  works on the machine.
+- **Optional layers:** Landlock and seccomp filters where the kernel has them active.
+
 ## 5. Non-functional
 
 - **Language and size:** Go; one small, readable binary `harness` that runs on the host and
@@ -347,6 +371,14 @@ loop: **data → adapter → evaluation → profile**.
 16. **Evaluation gate:** with a fake trainer and a replay model, an adapter that scores below the
     base is rejected and one that beats it by the margin is promoted and registered as a
     profile.
+17. **Sandbox:** a command that tries to write outside the workspace (also under `$HOME`), to
+    a deny path, or to the run's `state.json`, to open a network connection, to reach the
+    user's session bus (e.g. `systemd-run --user`), or to leave a `setsid` background process
+    behind fails in each case; the workspace write lands; `/tmp` is private; a job over its
+    memory limit is killed and reported as `resource_limit`; a detached job keeps running
+    across a harness restart and is killed completely when its step times out; a missing
+    feature stops the step with `sandbox_unavailable`, and `mode = "off"` runs it and is
+    reported.
 
 ## 7. Out of scope
 

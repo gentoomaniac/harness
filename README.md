@@ -24,7 +24,7 @@ Status: under construction, see [TASKS.md](TASKS.md).
 | [docs/learning-log.md](docs/learning-log.md) | decisions, experiments and lessons (research notes) |
 | [AGENTS.md](AGENTS.md) | rules for agents working on this repo |
 | [TASKS.md](TASKS.md) | task queue and what's done |
-| [docs/requirements.md](docs/requirements.md) | the requirements (R1-R22) and acceptance tests |
+| [docs/requirements.md](docs/requirements.md) | the requirements (R1-R23) and acceptance tests |
 
 ## Build and check
 

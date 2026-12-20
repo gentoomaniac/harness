@@ -1,6 +1,6 @@
 # Tasks
 
-One task at a time: worker, review, merge. **We build the tooling; projects run it** (marco, 2026-12-19): we never start a project's real jobs ourselves, we ask its session for test runs. Delivery is the binary in `~/bin/harness`. Requirements R1-R22 and acceptance tests (AT 1-16) are
+One task at a time: worker, review, merge. **We build the tooling; projects run it** (marco, 2026-12-19): we never start a project's real jobs ourselves, we ask its session for test runs. Delivery is the binary in `~/bin/harness`. Requirements R1-R23 and acceptance tests (AT 1-17) are
 from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design.md](docs/design.md).
 
 | # | Task | Covers | State |
@@ -13,6 +13,7 @@ from [docs/requirements.md](docs/requirements.md); the inside is in [docs/design
 | 3a | Model calls: `model` (Ollama, OpenAI-compatible, replay fake), `tools`, `agent` (tool loop, nudges, `finish_step`; each `model/*.json` stores the rendered request and template id, for R22); triage and `edit_from_words` in the engine | R2, R5-R7; AT 4, 6 | done |
 | 3b | Model roles: `anthropic` client (Messages API, tools, streaming, caching), role router with fallback chains, `[models]`/`[roles]`/`[external]` config, external-call events and limits, `local_only`, judge as a profile | R21; AT 14 | open |
 | 4 | Judge and fixes: `judge` kind, file checks, `apply_fixes`, limits, judge `stop`/`call` | R8, R9; AT 3, 7 | open |
+| 4b | Sandbox: `pkg/sandbox` (`_sandbox` shim as PID 1: user/mount/PID/net/IPC/UTS namespaces, uid 0 inside then a nested namespace back to the user, recursive read-only host via `mount_setattr`, workspace bind or overlay, `harness/` read-only, fresh `/dev`, private tmp, devices, hidden deny paths and `/run/user`, `lo` up), `_job` → `_sandbox` → command, per-attempt transient systemd user scopes with `Delegate=yes` and `CLONE_INTO_CGROUP` (limits, `cgroup.kill`, re-attach on resume, `resource_limit`), `harness sandbox check`, fail closed with `mode = "off"`/`sandbox: off`, `[sandbox]` config; tests skip where user namespaces are blocked | R23; AT 17 | open |
 | 5 | MCP client and `harness mcp` server | R16 | open |
 | 6 | `report.md` metrics; generic examples in `examples/` beyond `hello` (a fake project modelled on the failures F1-F6, used by our own tests); a live smoke test with a fake job | R11; AT 8 prep | open |
 | 7 | AT 8: a real project's run end to end. The project writes and runs its own sheet and config with `~/bin/harness`; it's a test, run only after asking marco; we read the run folder and fix findings | AT 8 | waits for task 6 |

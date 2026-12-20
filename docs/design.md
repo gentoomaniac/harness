@@ -1,7 +1,7 @@
 # Design
 
 How the harness is built and why. The requirements are in
-[requirements.md](requirements.md) (R1-R22, acceptance tests §6);
+[requirements.md](requirements.md) (R1-R23, acceptance tests §6);
 this file is the inside. The same in diagrams: [architecture.md](architecture.md). Living
 document: update it in the same commit as the change it describes. Decisions and what we
 learned go into [learning-log.md](learning-log.md).
@@ -52,6 +52,7 @@ on a file, not project code).
 | `web/` *(planned)* | the web UI source (TypeScript); built into `pkg/server/dist` and embedded (R19) |
 | `vscode/` *(planned)* | the VS Code / VSCodium extension (TypeScript), packaged as a `.vsix` (R20) |
 | `pkg/lora` *(planned)* | dataset export, eval replays, adapter registry (R22) |
+| `pkg/sandbox` *(planned)* | namespaces, mounts, cgroups for every command (R23) |
 | `cmd/harness` | CLI (R14), Kong |
 
 Dependencies point downwards: `cmd` → `engine`/`mcpserver` → `agent` → `model`/`tools`/`mcpclient`
@@ -1152,8 +1153,9 @@ flowchart LR
 **First target:** `qwen2.5:7b-instruct` for the `triage` role (small, good at tool calls,
 mainstream in llama.cpp), then 14b; gpt-oss-20b later. **Risks:** the Ollama adapter path for
 Qwen, a chat-template mismatch between training and serving, a quantized base drifting from
-the trained base, a dataset skewed towards one decision, and fast-moving ROCm versions. The eval gate is what protects against all of
-them: an adapter that doesn't measurably help is never promoted.
+the trained base, a dataset skewed towards one decision, and fast-moving ROCm versions. The
+eval gate is what protects against all of them: an adapter that doesn't measurably help is
+never promoted.
 
 ## 13. Exit codes
 
@@ -1161,3 +1163,145 @@ them: an adapter that doesn't measurably help is never promoted.
 `3` escalated (waits for a person or a verdict), `4` interrupted by SIGINT/SIGTERM (the run is
 not finished and `harness resume` continues it; chosen in task 2b because no other code says
 "not ended"). `--dry-run` exits 0, or 1 if a command would be refused.
+
+## 14. Sandbox (R23, planned)
+
+Today the safety of commands rests on argv allowlists and deny lists (§7), process groups and
+`openat2` for the harness's own file access. That leaves known limits: a process that calls
+`setsid` escapes the group, a "no network" rule is a list of denied programs, and a path check
+can lose a race against another writer. A sandbox built from kernel features closes them, and
+it needs neither root nor a container runtime.
+
+### What this machine class offers (checked 2026-12-20 on a Linux 6.18 desktop)
+
+| Feature | Status | Use |
+|---|---|---|
+| unprivileged user namespaces | *checked*: `unshare -Urmn --pid` works as a normal user | mount, PID, network, IPC, UTS namespaces per job |
+| recursive read-only (`mount_setattr` with `AT_RECURSIVE`, Linux 5.12+) | *checked* by the design review: a plain `remount,bind,ro /` is **not** recursive and leaves `/home` writable | read-only host |
+| cgroup v2 delegated by systemd | *checked*: `cpu memory pids` delegated to the user's service manager; the terminal's own scope holds processes, so controllers can't be enabled there (the "no internal processes" rule) | limits and `cgroup.kill`, through a transient user unit |
+| overlayfs in a user namespace | *expected* (module present; unprivileged since Linux 5.11; on ZFS it needs ZFS 2.2+ and `userxattr`) | copy-on-write workspace (option) |
+| seccomp filters | *checked*: compiled in | block syscalls (later) |
+| Landlock | compiled in but *not active* (not in the LSM list) | optional extra layer once the boot command line enables it |
+| distributions that block unprivileged user namespaces (e.g. Ubuntu 24.04 through AppArmor, also its CI runners) | *expected* | `harness sandbox check` says so; tests skip cleanly there |
+
+### Process tree of a sandboxed command
+
+```mermaid
+sequenceDiagram
+    participant E as engine
+    participant J as supervisor<br/>(harness _job, or a waiting<br/>_sandbox parent for plain steps)
+    participant SD as systemd --user
+    participant S as harness _sandbox<br/>(PID 1 in new namespaces)
+    participant C as command
+    E->>J: start; it waits for the go file (handshake as today), host PID recorded
+    E->>SD: StartTransientUnit harness-<run>-<step>-<n>.scope<br/>with PIDs=[supervisor], Delegate=yes
+    E->>E: in the scope's cgroup: move the supervisor to supervisor/,<br/>create payload/ with memory.max, pids.max, cpu.weight
+    E->>J: go file
+    J->>S: clone into payload/ (CLONE_INTO_CGROUP),<br/>NEWUSER|NEWNS|NEWPID|NEWNET|NEWIPC|NEWUTS,<br/>uid 0 inside mapped to the user, setgroups deny
+    S->>S: build the view (below), bring lo up,<br/>nested user ns back to the user's uid (drops all caps),<br/>no_new_privs (+ seccomp, Landlock if active)
+    S->>C: fork + exec argv (S stays PID 1: forwards signals, reaps, exits with C's status)
+    C-->>J: exit code → J writes the exit file (outside the sandbox)
+    E->>SD: on stop/timeout: cgroup.kill on payload/ only, J records the end, then the unit stops
+```
+
+A plain command (not detached) has the same tree, with a waiting `_sandbox` parent as the
+supervisor instead of `_job`; the engine reads its output and exit status as today.
+
+- **Why a supervisor first:** systemd refuses to create a scope without a process in it
+  ("Scope has no PIDs"; *expected*, from systemd's scope code, to be confirmed when built),
+  so the scope is created around the already started, still waiting supervisor. The go-file
+  handshake (§5) already provides that wait.
+- **Two leaf cgroups:** the kernel's "no internal processes" rule needs the supervisor in a
+  leaf of its own (`supervisor/`); the limits and `cgroup.kill` apply to `payload/` only, so a
+  stop or timeout kills the job but not the supervisor, which still writes the exit file.
+
+- **Nesting `_job` → `_sandbox` → command:** the `_job` wrapper stays on the host, so the
+  recorded PID is a host PID, the go-file handshake and the exit file work as before, and the
+  job can't touch them: inside the sandbox the workspace's `harness/` folder is read-only
+  (the run folder hidden), so a job can't rewrite `state.json`, go files or exit files.
+- **Capabilities:** the shim needs `CAP_SYS_ADMIN` in its user namespace to mount, but a
+  1:1 uid map would lose it at `execve`. So `_sandbox` starts with uid 0 inside (mapped to the
+  user's uid, `setgroups` set to `deny` before the gid map), builds the view, then enters a
+  nested user namespace that maps back to the user's real uid with no capabilities (as
+  bubblewrap does), and only then forks the command. The user's supplementary groups (e.g.
+  `video`, `render`) still count for access checks, so bound GPU devices work.
+- **PID 1:** `_sandbox` stays PID 1 of the new PID namespace as a small init: it forwards
+  SIGTERM/SIGINT/SIGHUP to the command, reaps every child, and exits with the command's status
+  (signal deaths as 128+n). When it exits the kernel kills everything left in the namespace.
+
+### The filesystem view
+
+1. Bind `/` recursively into a new root and make it read-only with
+   `mount_setattr(AT_RECURSIVE, MOUNT_ATTR_RDONLY)`. It only adds flags, so the mount flags the
+   kernel locks in a user namespace (`nosuid`, `nodev`, `noexec`) stay as they are.
+2. The workspace read-write (bind), or an overlay with its upper layer under the run folder.
+3. The workspace's `harness/` read-only, the run folder of this run hidden.
+4. A fresh `/dev`: `null`, `zero`, `full`, `random`, `urandom`, `tty`, a new `pts`, plus the
+   configured devices (e.g. `/dev/dri`, `/dev/kfd`); a fresh `/dev/shm` and `mqueue`.
+5. A new `/proc` (the PID namespace's); `/sys` read-only (GPU runtimes read it).
+6. `/tmp` and `/var/tmp`: a private folder under the user's cache (never the host's tmpfs);
+   `XDG_CACHE_HOME` and `TMPDIR` point there, because `$HOME` is read-only and tools want a
+   cache.
+7. **Hidden:** `/run/user/<uid>` (session bus, the systemd user manager — `systemd-run --user`
+   would escape the sandbox —, agent sockets), the docker/podman sockets, and every deny path:
+   an existing directory gets an empty read-only tmpfs over it, an existing file `/dev/null`.
+   Deny entries that are globs are expanded when the sandbox starts; paths that don't exist
+   are left alone (and can't be created: everything outside the workspace is read-only).
+   Sockets a job really needs are listed in `allow_sockets` and bound back in.
+8. Read-only bind mounts don't stop `connect()` on a unix socket; that's why sockets are hidden,
+   not just made read-only.
+
+### Network
+
+A fresh network namespace has only `lo`; the shim brings it up. So `network = "none"` means
+no network **including the host's loopback**: a local model server on `127.0.0.1` is not
+reachable from a command (the model is called by the harness itself, outside, so that's
+fine). A step that needs the network sets `network: host` (the event says so).
+
+### cgroups through systemd
+
+The harness usually runs inside a terminal's scope that already holds processes, where the
+kernel forbids enabling controllers (and an ssh session's scope isn't delegated at all).
+So every attempt gets a **transient systemd user unit** (`StartTransientUnit` over the user
+bus: a scope with `Delegate=yes`, created around the waiting supervisor's PID); inside it the
+harness makes the leaves `supervisor/` and `payload/`, sets the limits on `payload/`, and the
+shim is started directly into `payload/` with `CLONE_INTO_CGROUP` (Go: `SysProcAttr.UseCgroupFD`). The unit
+belongs to the user's service manager, not to the terminal, so closing the terminal doesn't
+kill a detached job. `state.json` stores the unit name and the absolute cgroup path; a
+resume from any other cgroup re-attaches through that path (`payload/cgroup.procs` not empty = still
+running). Stop and timeout write `cgroup.kill` of `payload/` (catches `setsid` escapees);
+the supervisor records the end and exits, and the empty scope ends. A step over `memory.max` ends with `resource_limit` (from `memory.events`). Without a
+reachable user manager (some ssh sessions, containers) the cgroup part is unavailable: fail
+closed, or `cgroups = "off"` explicitly.
+
+### What stays outside
+
+The harness's own git commands (commit), the model's file tools (already `openat2`), and the
+`_job` wrapper. Status commands of a long job run in a sandbox of their own with the same view.
+
+### Rollout and the escape hatch
+
+- `harness sandbox check` (a doctor command) lists every feature, whether it works here, and
+  what the config would do; `harness run --dry-run` shows the sandbox of each step.
+- **Default on, fail closed:** a missing feature stops the step with `sandbox_unavailable`
+  and the feature's name. `[sandbox] mode = "off"` turns it off for all steps, a step's
+  `sandbox: off` for one step; either is reported in every run's events and summary.
+- Tests that need user namespaces skip with a clear message where the system blocks them.
+
+### Config
+
+```toml
+[sandbox]
+mode = "on"                 # on | off   (a step may set `sandbox: off`)
+workspace = "bind"          # bind | overlay
+network = "none"            # none | host (a step may set its own)
+tmp = "~/.cache/harness/tmp"
+devices = []                # e.g. ["/dev/dri", "/dev/kfd"] for GPU jobs
+read_write = []             # extra writable paths (outside the workspace)
+hide = []                   # extra hidden paths (deny paths and /run/user/<uid> always are)
+allow_sockets = []          # unix sockets bound back in, e.g. an agent socket
+cgroups = "on"              # on | off
+memory_max = "8G"
+pids_max = 512
+cpu_weight = 100
+```

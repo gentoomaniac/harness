@@ -4,6 +4,32 @@ Decisions, experiments and lessons while building the harness, newest first. Eac
 what, why, and (for experiments) what we saw. Claims are *checked* (seen, with how) or
 *expected* (not yet seen).
 
+## 2026-12-20: a sandbox from kernel features
+
+- **Why** (marco): instead of more path checks, give commands a semi-containerised work
+  directory: namespaces, cgroups, a private filesystem view. Every known limit written down
+  during the security reviews of tasks 1b, 2a and 3a (`setsid` escapees, network rules that
+  are only argv lists, races against another writer) has the same root: the command runs in the
+  user's full environment.
+- **Checked on the machine:** unprivileged user namespaces work, systemd delegates `cpu`,
+  `memory` and `pids` to the user's cgroup, overlayfs and seccomp are built, Landlock is built
+  but not active. So a sandbox needs no root and nothing installed: the binary re-execs itself
+  as a shim in new namespaces, like the `_job` wrapper.
+- **Bind, not overlay, by default:** an overlay would let the harness review every write before
+  it lands, but long jobs can write gigabytes into the workspace; overlay is an option per
+  config.
+- **What the design review (Opus) caught before any code:** a plain read-only remount of `/`
+  is not recursive (it left `/home` writable in a test); a 1:1 uid map loses the capability
+  to mount at `execve`, so the shim needs uid 0 inside and a nested namespace back; read-only
+  mounts don't stop `connect()` on unix sockets, and the session bus lets `systemd-run --user`
+  start a process outside any sandbox, so `/run/user/<uid>` is hidden; the command must not
+  be PID 1 of its namespace (signals, zombies); a `_job` wrapper inside the sandbox could
+  rewrite its own state, so it stays outside; and the terminal's cgroup scope can't have
+  controllers enabled, so the cgroups come from transient systemd user units. Its second pass
+  caught that systemd won't create an empty scope: the supervisor starts first and waits (the
+  go-file handshake again), the scope is built around it, and the job goes into a `payload/`
+  leaf so a kill spares the supervisor that writes the exit file.
+
 ## 2026-12-19: the CLI (task 2b)
 
 - **The journal is the display.** `run` does not print from inside the engine: it follows
