@@ -225,6 +225,34 @@ func TestAReattachedJobIsNotANewAttemptAndKeepsItsFirstStart(t *testing.T) {
 	}
 }
 
+func TestTheNoteAboutMissingFailureNamesShowsFileNamesAsCode(t *testing.T) {
+	run := journalRun(t, rundir.State{Status: rundir.StatusDone}, "0s run_start -")
+	hostile := "<img src=x onerror=1>.yaml"
+	if err := os.Mkdir(filepath.Join(run.WorkspaceRoot(), hostile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state, err := run.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.SheetPath = filepath.Join(run.WorkspaceRoot(), hostile)
+	if err := run.SaveState(state); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := BuildForRun(context.Background(), run, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rep.FailureNamesNote, hostile) {
+		t.Fatalf("the note does not name the file: %q", rep.FailureNamesNote)
+	}
+	for _, line := range strings.Split(rep.Markdown(), "\n") {
+		if strings.HasPrefix(line, "- note: ") && !(strings.HasPrefix(line, "- note: `") && strings.HasSuffix(line, "`")) {
+			t.Errorf("the note is not one code span: %q", line)
+		}
+	}
+}
+
 func TestTheSheetIsReadOnlyFromInsideTheWorkspace(t *testing.T) {
 	run := journalRun(t, rundir.State{Status: rundir.StatusDone}, "0s run_start -")
 	const sheet = "name: s\nreport:\n  failure_names: {expect_failed: F3}\nsteps:\n  - id: a\n    kind: command\n    command: \"true\"\n"

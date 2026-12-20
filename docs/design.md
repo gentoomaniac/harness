@@ -1156,7 +1156,7 @@ JSON of `harness report --json`) and `Report.Markdown` renders it. Counting rule
   warnings) stay exact. Per-step state exists only for the kept steps.
 - The sheet's `report.failure_names` come from the sheet in `state.json` (see above).
 - **Escaping:** every text that came from a command, a model, a verdict, an MCP result or a
-  sheet is shown in a Markdown **code span**, after `capout.OneLine` (escaped, one line, 80
+  sheet (the notes that name a sheet file or quote an error included) is shown in a Markdown **code span**, after `capout.OneLine` (escaped, one line, 80
   characters). In a span a `#`, a link, HTML or emphasis is plain text, so no value can make
   a heading, a link, HTML or another table cell. The characters that could end the span or
   the cell are replaced by look-alikes first: a backtick by `'`, `|` by `¦`, `\` by `＼`. A

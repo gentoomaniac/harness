@@ -27,7 +27,7 @@ func (r *Report) Markdown() string {
 	}
 	line("- sheet: %s", clean(r.Sheet))
 	if r.FailureNamesNote != "" {
-		line("- note: %s", safe(r.FailureNamesNote))
+		line("- note: %s", clean(r.FailureNamesNote))
 	}
 	line("- result: %s%s", clean(r.Status), reasonSuffix(r.Reason))
 	line("- unattended: %s", r.Unattended)
