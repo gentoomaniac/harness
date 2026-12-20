@@ -27,6 +27,6 @@ check:
 
 # smoke: the live smoke test against the real Ollama (127.0.0.1:11434, model gpt-oss:20b): the
 # hello example, then one triage call of the flaky-project example, then its report. Not part of
-# check; it needs the model server and takes a minute. Scratch: ~/.cache/local-harness-work/smoke.
+# check; it needs the model server and takes a minute. Scratch: ~/.cache/local-harness-work/smoke.XXXXXX.
 smoke: build
 	scripts/smoke.sh ./harness

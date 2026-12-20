@@ -1106,11 +1106,13 @@ rebuilds `report.md` (below).
 ### The live smoke test
 
 `make smoke` (`scripts/smoke.sh`, not part of `make check`) needs Ollama at 127.0.0.1:11434. It
-copies `examples/hello` and `examples/flaky-project` to `~/.cache/local-harness-work/smoke/`,
+copies `examples/hello` and `examples/flaky-project` to a fresh `mktemp -d` folder
+`~/.cache/local-harness-work/smoke.XXXXXX` (no override: the trap removes exactly that folder),
 runs hello, then `smoke.yaml` of the fake project with `smoke.toml` (model `gpt-oss:20b`): one
 failed check, so one triage call, which should answer `finish_step` with the known fix. It prints
-the run and its report. It fails at once, with a message, if the server does not answer; it never
-retries.
+the run and its report, and exits non-zero if that run does not end done. The endpoint is the
+one in `smoke.toml`, used for the probe too. It fails at once, with a message, if the server
+does not answer; it never retries.
 
 ### The report (`pkg/report`, R11)
 

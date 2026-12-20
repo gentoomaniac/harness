@@ -1,22 +1,26 @@
 #!/bin/bash
 # The live smoke test, run by `make smoke` (not part of `make check`): examples/hello, then one
 # triage step of examples/flaky-project against the real Ollama. It copies the examples into a
-# scratch folder, so the repository stays clean.
+# fresh scratch folder, so the repository stays clean, and removes that folder when it ends.
+# Exits non-zero if the model server does not answer or the flaky-project run does not end done.
 #   scripts/smoke.sh <harness binary>
 set -euo pipefail
 
 harness=$(realpath "$1")
 repo=$(cd "$(dirname "$0")/.." && pwd)
-endpoint=${SMOKE_ENDPOINT:-http://127.0.0.1:11434}
-scratch=${SMOKE_DIR:-$HOME/.cache/local-harness-work/smoke}
+# The endpoint of examples/flaky-project/smoke.toml: the probe and the run must use the same.
+endpoint=http://127.0.0.1:11434
 
 if ! curl -fsS --max-time 5 -o /dev/null "$endpoint/api/tags"; then
-	echo "smoke: Ollama does not answer at $endpoint; start it (or set SMOKE_ENDPOINT) and run again" >&2
+	echo "smoke: Ollama does not answer at $endpoint; start it and run again" >&2
 	exit 1
 fi
 
-rm -rf "$scratch"
-mkdir -p "$scratch"
+scratch_parent=$HOME/.cache/local-harness-work
+mkdir -p "$scratch_parent"
+scratch=$(mktemp -d "$scratch_parent/smoke.XXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+
 cp -a "$repo/examples/hello" "$scratch/hello"
 cp -a "$repo/examples/flaky-project" "$scratch/flaky-project"
 
@@ -25,10 +29,15 @@ echo "== examples/hello (no model)"
 
 echo
 echo "== examples/flaky-project: one triage call to the real model"
-(cd "$scratch/flaky-project" && "$harness" run smoke.yaml --config smoke.toml) || echo "smoke: the run did not end done (exit $?)"
+run_exit=0
+(cd "$scratch/flaky-project" && "$harness" run smoke.yaml --config smoke.toml) || run_exit=$?
 
 echo
 echo "== report"
 (cd "$scratch/flaky-project" && "$harness" report)
-echo
-echo "smoke: runs are in $scratch (delete it when done)"
+
+if [ "$run_exit" -ne 0 ]; then
+	echo
+	echo "smoke: FAILED, the flaky-project run did not end done (exit $run_exit)" >&2
+	exit "$run_exit"
+fi

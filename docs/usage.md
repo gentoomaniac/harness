@@ -131,9 +131,11 @@ $ harness status --json
    block at the end is what you paste into notes. The other sheets of that folder show one
    failure each and must end `escalated`, never `done` (each starts with a comment saying what
    to expect, and which `--config` to use).
-3. **A real model:** `make smoke` runs both against Ollama at `127.0.0.1:11434` with
-   `gpt-oss:20b` (one triage call), then prints the report. It copies the examples to
-   `~/.cache/local-harness-work/smoke/` and needs the model server up.
+3. **A real model:** `make smoke` needs Ollama at `127.0.0.1:11434`. It runs `hello` (no model)
+   and `smoke.yaml` of the fake project, where only the triage step of the failed check uses
+   the model (`gpt-oss:20b`, one call), then prints the report and exits non-zero if that run
+   does not end `done`. It works on copies in a fresh folder under
+   `~/.cache/local-harness-work/smoke.XXXXXX`, which it removes when it ends.
 
 ## Where the harness looks
 
