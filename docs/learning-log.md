@@ -946,3 +946,8 @@ machine, 2026-12-20):
   (`sandbox_unconfirmed`) now and ends the run at once; the resume reconciles it before anything
   else. A fix step that hits it only fails the fix, and the run then ends for the original
   failure: the container stays recorded either way.
+- **The command line refused before the engine reconciled.** `Resume` removes a run's leftover
+  container before any refusal, but `harness resume` read the sheet, checked the run's status
+  and ran `CheckResume` first, so a refused resume (or a refused detached one) left the
+  container running. The reconcile is its own engine call now (`ReconcileContainers`, under the
+  run and workspace locks) that the command line makes before it reads anything else.

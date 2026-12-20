@@ -346,18 +346,11 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 	defer e.workspaceLock.Unlock()
 	// What an earlier process of this run left running goes first, before any refusal below
 	// could end this one with a container still there.
-	if e.sandboxOn() {
-		earlier, err := e.run.LoadState()
-		if err != nil {
-			return Outcome{}, err
-		}
-		e.state = earlier
-		if err := e.reconcileOwnContainers(ctx); err != nil {
-			return Outcome{}, err
-		}
-		if err := e.admitOtherRuns(ctx); err != nil {
-			return Outcome{}, err
-		}
+	if err := e.reconcileEarlier(ctx); err != nil {
+		return Outcome{}, err
+	}
+	if err := e.admitOtherRuns(ctx); err != nil {
+		return Outcome{}, err
 	}
 	state, err := e.checkResumable()
 	if err != nil {
@@ -383,6 +376,39 @@ func (e *Engine) Resume(ctx context.Context) (Outcome, error) {
 		return Outcome{}, err
 	}
 	return e.drive(ctx)
+}
+
+// ReconcileContainers does the first thing Resume does, under the same locks and nothing else: it
+// removes what an earlier process of this run left running. A caller that may refuse a resume
+// before it gets to Resume (a sheet that changed, a run that is finished) calls it first, so the
+// refusal leaves no container behind.
+func (e *Engine) ReconcileContainers(ctx context.Context) error {
+	if !e.sandboxOn() {
+		return nil
+	}
+	if err := e.run.Lock(); err != nil {
+		return err
+	}
+	defer e.run.Unlock()
+	if err := e.takeWorkspace(); err != nil {
+		return err
+	}
+	defer e.workspaceLock.Unlock()
+	return e.reconcileEarlier(ctx)
+}
+
+// reconcileEarlier loads the run's state and removes the containers it records. The caller holds
+// the run and the workspace lock.
+func (e *Engine) reconcileEarlier(ctx context.Context) error {
+	if !e.sandboxOn() {
+		return nil
+	}
+	earlier, err := e.run.LoadState()
+	if err != nil {
+		return err
+	}
+	e.state = earlier
+	return e.reconcileOwnContainers(ctx)
 }
 
 // CheckResume says whether Resume would take up the run, as far as it can be known without the

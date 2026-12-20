@@ -2045,7 +2045,11 @@ to `off`.
   config or anything that could refuse: it stops and removes the container the state records
   and any other container the active list names for this run (event `container_abandoned`),
   so a refused resume never leaves one running. The next step start then runs as a new attempt.
-  A step start still calls `Lifecycle.Abandon` for a leftover of its own run.
+  A step start still calls `Lifecycle.Abandon` for a leftover of its own run. `harness resume`
+  (and the detached and MCP resumes) refuses things before `Resume` is reached (a finished run,
+  a sheet that cannot be read or changed, a config change), so the command line calls
+  `Engine.ReconcileContainers` first, with an engine that has no sheet: the same locks and the
+  same reconcile, nothing else.
 - **CLI and image** (`pkg/cli/sandbox.go`, `images/`): `harness sandbox check` reads `podman
   info` (version, rootless, cgroup version, controllers, pasta), resolves the configured
   images and prints a per-step table; `build` writes the shipped `images/base/Containerfile`

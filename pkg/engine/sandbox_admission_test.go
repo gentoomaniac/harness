@@ -155,3 +155,34 @@ func TestSandboxResumeRemovesALeftoverContainerBeforeItRefuses(t *testing.T) {
 		t.Errorf("active = %v", active)
 	}
 }
+
+// A caller that may refuse a resume before Resume (the command line reading the sheet) removes
+// the leftover container first with ReconcileContainers alone.
+func TestSandboxReconcileContainersRemovesALeftoverContainer(t *testing.T) {
+	ws := sandboxWorkspace(t)
+	ws.script(`sleep 300`)
+	engine, run := ws.boxed(boxedSheet)
+	crash := errors.New("crash")
+	engine.hooks.afterContainerPhase = func(phase sandbox.Phase) error {
+		if phase == sandbox.PhaseRunning {
+			return crash
+		}
+		return nil
+	}
+	if _, err := engine.Run(context.Background()); !errors.Is(err, crash) {
+		t.Fatalf("Run = %v", err)
+	}
+	left := loadState(t, run).Sandbox.Container
+	if left == nil || left.ID == "" {
+		t.Fatalf("the state records %+v", left)
+	}
+	if err := ws.boxedResume(run, boxedSheet).ReconcileContainers(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sandbox.NewClient().Inspect(context.Background(), left.ID); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Errorf("the leftover container survived: %v", err)
+	}
+	if state := loadState(t, run); state.Sandbox.Container != nil || state.Status.Finished() {
+		t.Errorf("state = %+v, want the container forgotten and the run not finished", state)
+	}
+}

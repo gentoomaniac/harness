@@ -26,7 +26,7 @@ type ResumeArgs struct {
 // with the sheet path and variables the run recorded. The engine refuses a finished run, a
 // changed sheet or config, and a run another process drives.
 func (e Env) Resume(ctx context.Context, args ResumeArgs) (int, error) {
-	run, eng, configPath, err := e.resumeEngine(args)
+	run, eng, configPath, err := e.resumeEngine(ctx, args)
 	if err != nil {
 		return 0, err
 	}
@@ -44,16 +44,17 @@ func (e Env) Resume(ctx context.Context, args ResumeArgs) (int, error) {
 // LaunchResume continues a run in a background process, as `harness resume --detach` does, and
 // returns the path of the log of the background process.
 func (e Env) LaunchResume(args ResumeArgs) (logPath string, err error) {
-	run, _, configPath, err := e.resumeEngine(args)
+	run, _, configPath, err := e.resumeEngine(context.Background(), args)
 	if err != nil {
 		return "", err
 	}
 	return e.detachResume(run, configPath, args)
 }
 
-// resumeEngine opens the run, checks that it can be resumed (not finished, nothing changed since
-// it started) and makes the engine that would.
-func (e Env) resumeEngine(args ResumeArgs) (*rundir.Run, *engine.Engine, string, error) {
+// resumeEngine opens the run, removes the containers an earlier process of it left (before any
+// refusal below, as Resume does), checks that it can be resumed (not finished, nothing changed
+// since it started) and makes the engine that would.
+func (e Env) resumeEngine(ctx context.Context, args ResumeArgs) (*rundir.Run, *engine.Engine, string, error) {
 	configPath, err := e.findConfig(args.Config, "")
 	if err != nil {
 		return nil, nil, "", err
@@ -67,6 +68,14 @@ func (e Env) resumeEngine(args ResumeArgs) (*rundir.Run, *engine.Engine, string,
 	}
 	run, err := rundir.Open(cfg.Workspace.Root, cfg.Workspace.Deny, args.RunID)
 	if err != nil {
+		return nil, nil, "", err
+	}
+	// The sheet is not read yet: it may be what refuses the resume.
+	earlier, err := engine.New(engine.Options{Config: cfg, Sheet: &runsheet.Sheet{}, Run: run})
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if err := earlier.ReconcileContainers(ctx); err != nil {
 		return nil, nil, "", err
 	}
 	state, err := run.LoadState()
