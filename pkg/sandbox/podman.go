@@ -175,6 +175,10 @@ type Container struct {
 // Ran reports whether the container's process was ever started.
 func (c Container) Ran() bool { return !c.StartedAt.IsZero() && c.StartedAt.Year() > 1 }
 
+// Stopped reports whether the container has a terminal status: its process is gone and will not
+// come back, so nothing of it can still write to the workspace.
+func (c Container) Stopped() bool { return c.Status == "exited" || c.Status == "stopped" }
+
 // inspectJSON is the part of `podman container inspect` the harness reads.
 type inspectJSON struct {
 	ID    string `json:"Id"`

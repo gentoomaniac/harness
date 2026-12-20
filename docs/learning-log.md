@@ -902,3 +902,10 @@ machine, 2026-12-20):
   releases it for the start. And `Resume` used to clean a leftover container only inside the
   next boxed command, so a resume refused for a changed sheet, or one that escalated on a
   triage, left it running; cleaning now comes first.
+- **"No answer" is not "ended".** The second review found three places where a failed call
+  was read as a finished container: a failed `stop` or `wait` still led to the record being
+  marked ended and dropped from the admission list while the container ran (a failed removal
+  afterwards would then have let a second run into the workspace); a failed `start` was
+  discarded without evidence although the process may have been made; and an inspect that
+  failed for the start time gave the command a full new timeout. Each now needs the
+  runtime's confirmed state, and the fallbacks lean towards the earlier time and the kept record.

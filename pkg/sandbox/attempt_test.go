@@ -24,11 +24,14 @@ type fakeContainer struct {
 	oom       bool
 	createErr string
 	startErr  string
-	startedAt time.Time     // when `podman start` ran
-	runFor    time.Duration // how long after its start the command is reported to have ended
-	ended     chan struct{}
-	endOnce   sync.Once
-	mu        sync.Mutex
+	// startErrRan makes a failing `podman start` leave a running container, as one that
+	// started the process and then failed (a timeout, a cancelled call) would.
+	startErrRan bool
+	startedAt   time.Time     // when `podman start` ran
+	runFor      time.Duration // how long after its start the command is reported to have ended
+	ended       chan struct{}
+	endOnce     sync.Once
+	mu          sync.Mutex
 }
 
 func newFakeContainer() *fakeContainer {
@@ -64,6 +67,9 @@ func (f *fakeContainer) handle(args []string) (Output, error) {
 		f.status = "initialized"
 	case args[0] == "start":
 		if f.startErr != "" {
+			if f.startErrRan {
+				f.status, f.startedAt = "running", time.Now()
+			}
 			return Output{ExitCode: 125, Stderr: []byte(f.startErr)}, nil
 		}
 		f.status = "running"
@@ -365,5 +371,78 @@ func TestAbandon(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRunFailedStartOfARunningContainerSavesTheOutcomeBeforeRemoving(t *testing.T) {
+	h := newHarness(t)
+	h.pod.startErr, h.pod.startErrRan = "Error: timed out", true
+	result, err := h.life.Run(context.Background(), h.spec)
+	if !errors.Is(err, ErrUnavailable) || !result.Removed || !h.pod.called("stop") {
+		t.Fatalf("result = %+v, %v\n%s", result, err, h.pod)
+	}
+	if last := h.saved[len(h.saved)-1]; last.Phase != PhaseEnded || last.Outcome == nil {
+		t.Errorf("the outcome was not saved before the removal: %+v", last)
+	}
+}
+
+func TestRunFailedStartKeepsAContainerThatCannotBeLookedAt(t *testing.T) {
+	h := newHarness(t)
+	h.pod.startErr = "Error: crun: boom"
+	h.pod.answer = func(args []string) (Output, error) {
+		if args[0] == "container" && h.pod.called("start") {
+			return Output{ExitCode: 125, Stderr: []byte("Error: podman is busy")}, nil
+		}
+		return h.pod.handle(args)
+	}
+	result, err := h.life.Run(context.Background(), h.spec)
+	if !errors.Is(err, ErrUnavailable) || result.Removed || h.pod.called("rm") {
+		t.Errorf("result = %+v, %v\n%s", result, err, h.pod)
+	}
+}
+
+func TestRunKeepsTheRecordOfAContainerThatMayStillRun(t *testing.T) {
+	h := newHarness(t)
+	h.spec.Timeout = 30 * time.Millisecond
+	h.pod.answer = func(args []string) (Output, error) {
+		if args[0] == "stop" {
+			return Output{ExitCode: 125, Stderr: []byte("Error: cannot stop")}, nil
+		}
+		return h.pod.handle(args)
+	}
+	result, err := h.life.Run(context.Background(), h.spec)
+	h.pod.end()
+	if !errors.Is(err, ErrUnavailable) || result.Removed || h.pod.called("rm") {
+		t.Errorf("result = %+v, %v\n%s", result, err, h.pod)
+	}
+	for _, saved := range h.saved {
+		if saved.Phase == PhaseEnded {
+			t.Errorf("the attempt was marked ended while its container ran: %+v", saved)
+		}
+	}
+}
+
+func TestRunTimeoutCountsFromBeforeTheStartWhenInspectFails(t *testing.T) {
+	h := newHarness(t)
+	h.spec.Timeout = 400 * time.Millisecond
+	inspects := 0
+	h.pod.answer = func(args []string) (Output, error) {
+		switch {
+		case args[0] == "start":
+			time.Sleep(300 * time.Millisecond)
+		case args[0] == "container" && args[1] == "inspect":
+			if inspects++; inspects == 2 { // the look at the start time, after the check of the limits
+				return Output{ExitCode: 125, Stderr: []byte("Error: podman is busy")}, nil
+			}
+		}
+		return h.pod.handle(args)
+	}
+	begin := time.Now()
+	result, err := h.life.Run(context.Background(), h.spec)
+	if err != nil || result.Attempt.Abort != AbortTimeout {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+	if elapsed := time.Since(begin); elapsed > 600*time.Millisecond {
+		t.Errorf("the container was stopped after %s: the timeout was granted anew", elapsed)
 	}
 }

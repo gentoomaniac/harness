@@ -1942,7 +1942,15 @@ to `off`.
   `sandbox_unavailable` (a resume stops and removes it by id and runs the step again); a
   `podman create` that fails keeps the `launching` record until a lookup by the exact name
   finds nothing or removes an unstarted container with this run's owner label (cancellation
-  can come after the container was made).
+  can come after the container was made). Three more, from the second review: a record is
+  only marked `ended` (and taken off `active.json`, which admission reads) when `podman
+  inspect` reports `exited` or `stopped`; after a failed wait or stop the harness stops once
+  more and inspects again, and if the container may still run it stays recorded and the step
+  fails as `sandbox_unavailable`. A failed `podman start` may have started the command (a
+  timeout, a cancelled call): the container is inspected, and only one confirmed `created`
+  or `initialized` and never started is discarded; any other is stopped, its outcome saved and
+  then removed, one that cannot be inspected is kept. And when the inspect after `start` fails,
+  the timeout counts from the time taken just before `podman start`, never from a fresh start.
 - **`Lifecycle.Abandon`** is the resume of a crashed attempt: by the recorded id it stops (if
   running) and removes whatever is there, or finds nothing. A crash in `launching` has no id:
   the container is looked up by its exact name and removed only when its `harness.owner`
